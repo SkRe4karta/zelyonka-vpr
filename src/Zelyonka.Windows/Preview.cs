@@ -181,6 +181,14 @@ internal static class Preview
             }
             catch (ClientException ex) when (!ex.CanRetry) { }
         }
+        foreach (var marker in new[] { "remote closed", "remote error", "unexpected eof", "write failed",
+            "read failed", "timeout", "reset" })
+        {
+            var guest = new MeetingSignals();
+            Send(guest, "guest state confirmed\nguest control " + marker + "\nguest disconnected");
+            try { guest.RequireLive(); throw new InvalidOperationException("Missing signal from guest control"); }
+            catch (ClientException ex) when (ex.CanRetry && MeetingSignals.ControlCounter(ex.Message) != null) { }
+        }
         var work = Path.Combine(folder, Guid.NewGuid().ToString("N"));
         var store = new ProfileVault(work);
         var sample = Sample(true);

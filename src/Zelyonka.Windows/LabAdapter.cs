@@ -11,15 +11,7 @@ namespace Zelyonka.Windows;
 // WFP session and job, so a client disconnect also cancels the VPN locally.
 internal static class LabAdapter
 {
-    [DllImport("iphlpapi.dll")]
-    private static extern uint GetBestInterface(uint address, out uint index);
-
-    private static uint Route(string destination)
-    {
-        if (GetBestInterface(BitConverter.ToUInt32(IPAddress.Parse(destination).GetAddressBytes()), out uint index) != 0)
-            throw new NetworkInformationException();
-        return index;
-    }
+    private static uint Route(string destination) => TransportHost.RouteIPv4(destination);
 
     internal static async Task<int> Test(Profile profile, string address, CancellationToken outer,
         Profile? guestWire = null, bool transfer = false, bool loss = false,
@@ -58,6 +50,7 @@ internal static class LabAdapter
         {
             if (update.FilterError is { } w) return $"wfp={w.Code:X8} step={w.Step} family={w.Family}";
             var problem = update.Problem ?? "";
+            if (MeetingSignals.ControlCounter(problem) is { } reason) return reason + "=1";
             if (problem.StartsWith(MeetingSignals.PeerTimeout, StringComparison.Ordinal)) return "guest_peer_timeout=1";
             if (problem.StartsWith(MeetingSignals.Socket, StringComparison.Ordinal)) return "guest_socket_failed=1";
             if (problem.StartsWith(MeetingSignals.Transport, StringComparison.Ordinal)) return "guest_connection_failed=1";

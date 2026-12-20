@@ -180,7 +180,9 @@ internal static class Broker
                         json = XrayConfig.Build(p, settings, policy, bridge, kit.Location(CoreKit.MeetingFile(p)));
                         bool recoveryDns = guard != null && GuestChannel.UseRecoveryDns(p, settings);
                         await report(ConnectionStage.Starting, recoveryDns ? Rejoining : "Подключение к встрече", null);
-                        await host.StartRtc(p, bridge, cancel, request.GuestWire, settings.LocalPort, recoveryDns);
+                        uint uplink = adapter && p.Rtc?.Guest == true
+                            ? TransportHost.GuestUplink(settings.UpstreamInterface, p.TunnelName) : 0;
+                        await host.StartRtc(p, bridge, cancel, request.GuestWire, settings.LocalPort, recoveryDns, uplink);
                         if (telemost)
                         {
                             await report(ConnectionStage.Starting, "Телемост · проверка HTTPS", null);

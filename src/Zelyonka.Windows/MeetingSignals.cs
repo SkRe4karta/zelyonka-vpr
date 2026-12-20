@@ -4,7 +4,8 @@ namespace Zelyonka.Windows;
 
 internal enum MeetingPhase
 {
-    Joining, Open, Recovering, Ended, Refused, PeerTimeout, Certificate, Socket, Transport, Disconnected
+    Joining, Open, Recovering, Ended, Refused, PeerTimeout, Certificate, Socket, Transport, Disconnected,
+    RemoteClose, RemoteError, UnexpectedEnd, WriteFailed, ReadFailed, SocketTimeout, Reset
 }
 
 // Consume the pinned olcRTC CLI stream continuously. Only a bounded match
@@ -17,6 +18,23 @@ internal sealed class MeetingSignals
     internal const string Socket = "Телемост не открыл управляющее соединение WebSocket.";
     internal const string Transport = "Гостевое соединение с Телемостом не установлено.";
     internal const string Disconnected = "Телемост закрыл гостевой канал.";
+    private static readonly (MeetingPhase Phase, string Message, string Counter)[] ControlReasons =
+    [
+        (MeetingPhase.RemoteClose, "Сервер Телемоста завершил управляющее соединение.", "guest_remote_closed"),
+        (MeetingPhase.RemoteError, "Сервер Телемоста вернул ошибку управляющего соединения.", "guest_remote_error"),
+        (MeetingPhase.UnexpectedEnd, "Соединение с Телемостом оборвалось без уведомления о закрытии.", "guest_abrupt_end"),
+        (MeetingPhase.WriteFailed, "Телемост не принял служебное сообщение.", "guest_write_failed"),
+        (MeetingPhase.ReadFailed, "Не удалось получить служебное сообщение Телемоста.", "guest_read_failed"),
+        (MeetingPhase.SocketTimeout, "Истекло время ожидания служебного сообщения Телемоста.", "guest_control_timeout"),
+        (MeetingPhase.Reset, "Сброшено подключение TCP к Телемосту.", "guest_control_reset")
+    ];
+
+    internal static string? ControlCounter(string problem)
+    {
+        foreach (var item in ControlReasons)
+            if (problem.StartsWith(item.Message, StringComparison.Ordinal)) return item.Counter;
+        return null;
+    }
     private static readonly (byte[] Marker, MeetingPhase Phase)[] Patterns =
     [
         ("refused: reason="u8.ToArray(), MeetingPhase.Refused),
@@ -27,6 +45,13 @@ internal sealed class MeetingSignals
         ("guest websocket error"u8.ToArray(), MeetingPhase.Socket),
         ("guest connection error"u8.ToArray(), MeetingPhase.Transport),
         ("guest disconnected"u8.ToArray(), MeetingPhase.Disconnected),
+        ("guest control remote closed"u8.ToArray(), MeetingPhase.RemoteClose),
+        ("guest control remote error"u8.ToArray(), MeetingPhase.RemoteError),
+        ("guest control unexpected eof"u8.ToArray(), MeetingPhase.UnexpectedEnd),
+        ("guest control write failed"u8.ToArray(), MeetingPhase.WriteFailed),
+        ("guest control read failed"u8.ToArray(), MeetingPhase.ReadFailed),
+        ("guest control timeout"u8.ToArray(), MeetingPhase.SocketTimeout),
+        ("guest control reset"u8.ToArray(), MeetingPhase.Reset),
         ("Client link reported conference end:"u8.ToArray(), MeetingPhase.Ended),
         (" - tearing down smux session"u8.ToArray(), MeetingPhase.Recovering),
         ("client reconnect attempt="u8.ToArray(), MeetingPhase.Recovering),
@@ -81,6 +106,8 @@ internal sealed class MeetingSignals
 
     internal void RequireLive()
     {
+        foreach (var item in ControlReasons)
+            if (phase == item.Phase) throw new ClientException(item.Message);
         switch (phase)
         {
             case MeetingPhase.PeerTimeout: throw new ClientException(PeerTimeout);

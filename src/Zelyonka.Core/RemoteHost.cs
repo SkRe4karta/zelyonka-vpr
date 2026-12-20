@@ -316,7 +316,7 @@ public static class RemoteHost
             var command = profile.Rtc is { Guest: true, WireProfileId: Guid peer } rtc && profile.Engine == Engine.OlcRtc
                 ? Script("manage.sh", profile.TunnelName, profile.Id.ToString("N"), "guest-path", "none",
                     profile.ServiceDigest, "zv" + peer.ToString("N")[..13], rtc.WirePort.ToString(System.Globalization.CultureInfo.InvariantCulture),
-                    CoreKit.Digest(CoreKit.GuestServer).ToLowerInvariant())
+                    CoreKit.Digest(CoreKit.GuestServer).ToLowerInvariant(), CoreKit.GuestServerV1.ToLowerInvariant())
                 : Script("manage.sh", profile.TunnelName, profile.Id.ToString("N"),
                     observeTraffic ? "observe" : "counters", "none", profile.ServiceDigest,
                     expectedServer, expectedClient, profile.Port.ToString(System.Globalization.CultureInfo.InvariantCulture));

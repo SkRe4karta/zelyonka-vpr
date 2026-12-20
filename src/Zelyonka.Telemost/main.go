@@ -153,12 +153,21 @@ func resolve(host string) (string, error) {
 // No room IDs, link credentials, provider messages or packet contents in logs.
 func observe(f string, _ ...any) {
 	switch f {
+	case "guest state confirmed", "guest state failed", "guest state dns failed",
+		"guest control remote closed", "guest control unexpected eof", "guest control remote error",
+		"guest control reset", "guest control timeout", "guest control read failed", "guest control write failed":
+		if runtime.GOOS == "windows" {
+			fmt.Fprintln(os.Stderr, f)
+		}
 	case "api_ready":
 		fmt.Fprintln(os.Stderr, "guest joined")
 	case "socket_error":
 		fmt.Fprintln(os.Stderr, "guest websocket error")
 	}
 }
+
+// Set by the Windows build. The service uses its native network settings.
+var configureGuest = func(*joiner.TelemostHeadlessJoiner) {}
 
 func main() {
 	log.SetOutput(io.Discard)
@@ -186,6 +195,7 @@ func main() {
 		name = "zelyonka vpr - VPS"
 	}
 	j := joiner.NewTelemostHeadlessJoiner(observe, resolve, m, m, pion.AddTunnelTracks, pion.ReadTrack)
+	configureGuest(j)
 	j.Secret = key
 	j.OnConnected = func(t tunnel.DataTunnel) { m.started.Do(func() { m.start(t) }) }
 	j.Run(cfg.Room.ID, name, cfg.Video.Fps, cfg.Video.Batch)

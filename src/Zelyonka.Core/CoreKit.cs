@@ -10,11 +10,14 @@ public sealed class CoreKit(string root)
         RtcServer = "olcrtc-linux-amd64", AwgServer = "amneziawg-go",
         Guest = "zv-telemost.exe", GuestServer = "zv-telemost-linux-amd64";
     public static string MeetingFile(Profile p) => p.Rtc?.Guest == true ? Guest : Rtc;
+    // Used only to verify the running guest from releases 0.1.9 through 0.1.11.
+    // Installation and local execution still require the current manifest.
+    public const string GuestServerV1 = "63FC7A3D2C3B321F64AF4233F375AF2328ED579251C93E96EB1306A99E3C27FC";
     public static string EngineFile(Engine engine) => engine == Engine.AmneziaWG ? Awg : Xray;
     private static readonly Dictionary<string, string> Pinned = new()
     {
-        [Guest] = "22ED220C92DDE9B8B9F5962D4B5A1DD0F826EAE2471FE492CA5E93D0EE6734A9",
-        [GuestServer] = "63FC7A3D2C3B321F64AF4233F375AF2328ED579251C93E96EB1306A99E3C27FC",
+        [Guest] = "4339FE28DF175D0D1AAF7B6589C27725A8B464FFDCD42D1AFC28FD210DB6FFAA",
+        [GuestServer] = "A4FE987FE0D03F9043CC14EB3BF07B52ECC1C67A221C985E04D087346C8DDBA7",
         [Xray] = "1CA7A2CF61BA2C5D20B21A80D405B57933939751081CB289F07BD8DDF7CC3185",
         [Wintun] = "E5DA8447DC2C320EDC0FC52FA01885C103DE8C118481F683643CACC3220DAFCE",
         [Awg] = "C4BBCE32FA182C8C4BEC1131892DA2DC5343F5E4B314E3E649384B34E6F85FB1",
@@ -64,6 +67,7 @@ public sealed class CoreKit(string root)
             if (name.StartsWith("xray", StringComparison.OrdinalIgnoreCase) || name.StartsWith("v2ray", StringComparison.OrdinalIgnoreCase) ||
                 name.EndsWith("_proxy", StringComparison.OrdinalIgnoreCase) || name.StartsWith("olcrtc", StringComparison.OrdinalIgnoreCase) ||
                 name.Equals("ZV_TELEMOST_RECOVERY_DOH", StringComparison.OrdinalIgnoreCase) ||
+                name.Equals("ZV_TELEMOST_UPLINK", StringComparison.OrdinalIgnoreCase) ||
                 name.Equals("GODEBUG", StringComparison.OrdinalIgnoreCase))
                 info.Environment.Remove(name);
         return info;

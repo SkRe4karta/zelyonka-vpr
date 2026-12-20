@@ -13,6 +13,9 @@ internal sealed class LabSignals
 {
     private static readonly string[] Tokens = [
         "guest joined", "guest media ready", "guest peer timeout", "guest connection error",
+        "guest state confirmed", "guest state failed", "guest state dns failed", "guest control write failed",
+        "guest control remote closed", "guest control remote error", "guest control timeout",
+        "guest control unexpected eof", "guest control read failed", "guest control reset",
         "guest certificate error", "guest admission refused", "guest disconnected", "guest local port busy",
         "handshake initiation", "handshake response", "handshake did not complete", "invalid handshake",
         "receiving keepalive", "sending keepalive", "bind send err", "bind recv err", "no route",

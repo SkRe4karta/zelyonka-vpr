@@ -2,13 +2,17 @@
 package joiner
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"zelyonka.telemost/internal/common"
@@ -31,6 +35,7 @@ type TelemostHeadlessJoiner struct {
 	logFn       func(string, ...any)
 	Secret      []byte
 	OnConnected func(tunnel.DataTunnel)
+	ControlDial func(context.Context, string, string) (net.Conn, error)
 	ResolveFn   ResolveFunc
 	Status      StatusEmitter
 	PCConfig    PeerConnectionConfigurer
@@ -125,7 +130,9 @@ func (j *TelemostHeadlessJoiner) runOnce() error {
 }
 
 func (j *TelemostHeadlessJoiner) makeHTTPClient() *http.Client {
-	return &http.Client{Timeout: 15 * time.Second, Transport: &http.Transport{TLSHandshakeTimeout: 10 * time.Second, MaxIdleConnsPerHost: 2}, CheckRedirect: func(req *http.Request, via []*http.Request) error { return http.ErrUseLastResponse }}
+	return &http.Client{Timeout: 15 * time.Second, Transport: &http.Transport{
+		DialContext: j.ControlDial, TLSHandshakeTimeout: 10 * time.Second, MaxIdleConnsPerHost: 2,
+	}, CheckRedirect: func(req *http.Request, via []*http.Request) error { return http.ErrUseLastResponse }}
 }
 
 func (j *TelemostHeadlessJoiner) apiClient() *tmapi.Client {
@@ -140,7 +147,18 @@ func (j *TelemostHeadlessJoiner) tmRequest(method, path string) ([]byte, int, er
 }
 
 func (j *TelemostHeadlessJoiner) requestStates() error {
-	return j.apiClient().RequestStates(j.joinLink, j.peerID)
+	err := j.apiClient().RequestStates(j.joinLink, j.peerID)
+	if err == nil {
+		j.logFn("guest state confirmed")
+	} else {
+		var dns *net.DNSError
+		if errors.As(err, &dns) {
+			j.logFn("guest state dns failed")
+		} else {
+			j.logFn("guest state failed")
+		}
+	}
+	return err
 }
 
 func (j *TelemostHeadlessJoiner) getConnection() error {
@@ -252,6 +270,7 @@ func (j *TelemostHeadlessJoiner) wsSend(msg interface{}) {
 	if j.ws != nil {
 		j.ws.SetWriteDeadline(time.Now().Add(8 * time.Second))
 		if err := j.ws.WriteJSON(msg); err != nil {
+			j.logFn("guest control write failed")
 			j.ws.Close()
 		}
 	}
@@ -767,6 +786,32 @@ func (j *TelemostHeadlessJoiner) parseICEServersFromHello(sh map[string]interfac
 	j.logFn("telemost-joiner: %d ICE servers from serverHello", len(iceServers))
 }
 
+// Never report the close reason (which may include untrusted room metadata),
+// URL, raw error, local or remote addresses.
+func controlEnd(err error) string {
+	var closeErr *websocket.CloseError
+	var op net.Error
+	switch {
+	case errors.As(err, &closeErr):
+		switch closeErr.Code {
+		case websocket.ClosePolicyViolation:
+			return "guest admission refused"
+		case websocket.CloseNormalClosure, websocket.CloseGoingAway:
+			return "guest control remote closed"
+		case websocket.CloseAbnormalClosure:
+			return "guest control unexpected eof"
+		default:
+			return "guest control remote error"
+		}
+	case errors.Is(err, syscall.ECONNRESET), errors.Is(err, syscall.ECONNABORTED):
+		return "guest control reset"
+	case errors.As(err, &op) && op.Timeout():
+		return "guest control timeout"
+	default:
+		return "guest control read failed"
+	}
+}
+
 func (j *TelemostHeadlessJoiner) connectAndRun() {
 	parsed, err := url.Parse(j.mediaURL)
 	if err != nil {
@@ -783,7 +828,7 @@ func (j *TelemostHeadlessJoiner) connectAndRun() {
 	wsHeader := http.Header{}
 	wsHeader.Set("Origin", TmOrigin)
 	wsHeader.Set("User-Agent", "zelyonka-vpr/0.1")
-	dialer := websocket.Dialer{HandshakeTimeout: 12 * time.Second, ReadBufferSize: 65536, WriteBufferSize: 65536}
+	dialer := websocket.Dialer{HandshakeTimeout: 12 * time.Second, ReadBufferSize: 65536, WriteBufferSize: 65536, NetDialContext: j.ControlDial}
 	ws, _, err := dialer.Dial(j.mediaURL, wsHeader)
 	if err != nil {
 		j.logFn("socket_error")
@@ -839,7 +884,12 @@ func (j *TelemostHeadlessJoiner) connectAndRun() {
 		ws.SetReadDeadline(time.Now().Add(90 * time.Second))
 		_, raw, err := ws.ReadMessage()
 		if err != nil {
-			j.logFn("socket_closed")
+			reason := controlEnd(err)
+			if reason == "guest admission refused" {
+				j.Status.EmitStatusError("status 403")
+			} else {
+				j.logFn(reason)
+			}
 			break
 		}
 		j.handleMessage(raw)

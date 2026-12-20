@@ -39,13 +39,15 @@ internal sealed class TransportHost : IAsyncDisposable
             throw new ClientException("Windows не создала изолированную группу процессов.");
         }
     }
-    private Process Start(string name, params string[] args) => StartCore(name, false, args);
-    private Process StartCore(string name, bool recoveryDns, params string[] args)
+    private Process Start(string name, params string[] args) => StartCore(name, false, 0, args);
+    private Process StartCore(string name, bool recoveryDns, uint uplink, params string[] args)
     {
         locks.Add(kit.OpenVerified(name));
         var info = kit.StartInfo(name, args);
         if (recoveryDns && name == CoreKit.Guest)
             info.Environment["ZV_TELEMOST_RECOVERY_DOH"] = "1";
+        if (uplink != 0 && name == CoreKit.Guest)
+            info.Environment["ZV_TELEMOST_UPLINK"] = uplink.ToString(System.Globalization.CultureInfo.InvariantCulture);
         info.CreateNoWindow = false;
         info.WindowStyle = ProcessWindowStyle.Hidden;
         var child = Process.Start(info) ?? throw new ClientException("Ядро не запустилось.");
@@ -107,7 +109,7 @@ internal sealed class TransportHost : IAsyncDisposable
         catch (SocketException) { throw new ClientException($"Порт {port} занят. Измените его в разделе «DNS и сеть»."); }
     }
     internal async Task StartRtc(Profile profile, LocalBridge bridge, CancellationToken cancel, Profile? wire = null, int reserved = 0,
-        bool recoveryDns = false)
+        bool recoveryDns = false, uint uplink = 0)
     {
         var options = profile.Rtc ?? throw new ClientException("Проверьте параметры встречи.");
         LocalBridge socks = bridge;
@@ -124,7 +126,7 @@ internal sealed class TransportHost : IAsyncDisposable
         string name = "zv-room-" + Guid.NewGuid().ToString("N");
         using var pipe = new NamedPipeServerStream(name, PipeDirection.Out, 1, PipeTransmissionMode.Byte,
             PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly, 0, 8192);
-        var process = StartCore(CoreKit.MeetingFile(profile), recoveryDns, @"\\.\pipe\" + name);
+        var process = StartCore(CoreKit.MeetingFile(profile), recoveryDns, uplink, @"\\.\pipe\" + name);
         process.StandardInput.Close();
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancel);
         timeout.CancelAfter(TimeSpan.FromSeconds(15));
@@ -174,6 +176,32 @@ internal sealed class TransportHost : IAsyncDisposable
         if (!adapter)
             proxyPort = port;
     }
+    [DllImport("iphlpapi.dll")]
+    private static extern uint GetBestInterface(uint address, out uint index);
+
+    internal static uint RouteIPv4(string destination)
+    {
+        var address = IPAddress.Parse(destination);
+        if (address.AddressFamily != AddressFamily.InterNetwork ||
+            GetBestInterface(BitConverter.ToUInt32(address.GetAddressBytes()), out uint index) != 0 || index == 0)
+            throw new NetworkInformationException();
+        return index;
+    }
+
+    // Ask before the tunnel exists, including after a retry. The index is
+    // used by the guest's own HTTPS and WebSocket connections only.
+    internal static uint GuestUplink(string upstream, string tunnel)
+    {
+        var index = upstream == "auto" ? RouteIPv4("1.1.1.1") :
+            (uint)(FindAdapter(upstream)?.GetIPProperties().GetIPv4Properties().Index ?? 0);
+        if (index == 0 || NetworkInterface.GetAllNetworkInterfaces().All(n =>
+            n.OperationalStatus != OperationalStatus.Up || n.NetworkInterfaceType == NetworkInterfaceType.Loopback ||
+            n.Name.Equals(tunnel, StringComparison.OrdinalIgnoreCase) ||
+            !n.Supports(NetworkInterfaceComponent.IPv4) || n.GetIPProperties().GetIPv4Properties().Index != index))
+            throw new ClientException("Сетевой интерфейс для Телемоста недоступен. Проверьте подключение к интернету.");
+        return index;
+    }
+
     internal static NetworkInterface? FindAdapter(string alias) => NetworkInterface.GetAllNetworkInterfaces()
         .FirstOrDefault(n => n.Name.Equals(alias, StringComparison.OrdinalIgnoreCase) && !AdapterSlot.Retired(n));
     private async Task CheckMeetingExit(CancellationToken cancel)

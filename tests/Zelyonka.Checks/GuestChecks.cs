@@ -70,16 +70,18 @@ static partial class Checks
         });
         Check("A parent environment cannot force bootstrap DNS in a core", () =>
         {
-            const string name = "ZV_TELEMOST_RECOVERY_DOH";
-            var original = Environment.GetEnvironmentVariable(name);
-            try
+            foreach (var name in new[] { "ZV_TELEMOST_RECOVERY_DOH", "ZV_TELEMOST_UPLINK" })
             {
-                Environment.SetEnvironmentVariable(name, "1");
-                var isolated = new CoreKit(Path.GetTempPath());
-                foreach (var file in new[] { CoreKit.Guest, CoreKit.Rtc, CoreKit.Xray, CoreKit.Awg })
-                    Expect(!isolated.StartInfo(file).Environment.ContainsKey(name));
+                var original = Environment.GetEnvironmentVariable(name);
+                try
+                {
+                    Environment.SetEnvironmentVariable(name, "1");
+                    var isolated = new CoreKit(Path.GetTempPath());
+                    foreach (var file in new[] { CoreKit.Guest, CoreKit.Rtc, CoreKit.Xray, CoreKit.Awg })
+                        Expect(!isolated.StartInfo(file).Environment.ContainsKey(name));
+                }
+                finally { Environment.SetEnvironmentVariable(name, original); }
             }
-            finally { Environment.SetEnvironmentVariable(name, original); }
         });
         Check("A guest profile references exactly one installed WireGuard peer on the same host", () =>
         {
@@ -237,6 +239,8 @@ static partial class Checks
             Expect(GuestEvidence.Compare(before, after, sockets) is { Verified: true, AutoStart: false });
             string cmd = ManagedService.Command(live, HostAction.Status);
             Expect(!cmd.Contains("@GUESTCHECK@") && cmd.Contains("guest_socket="));
+            Expect(CoreKit.GuestServerV1 != CoreKit.Digest(CoreKit.GuestServer));
+            Expect(cmd.Contains("test \"$live\" = \"$8\" || test \"$live\" = \"$9\""));
         });
         if (args.Length < 2 || args[0] != "--cores") return;
         var kit = new CoreKit(args[1]);

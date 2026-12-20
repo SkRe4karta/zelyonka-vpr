@@ -13,7 +13,8 @@ internal static class LabCheck
     internal static async Task<int> Run(string[] args)
     {
         LabSignals? signals = args is ["--lab-signals", _, "wg" or "awg" or "rtc" or "guest"] or
-            ["--lab-bridge" or "--lab-204", _, "rtc" or "guest"] ? new() : null;
+            ["--lab-bridge" or "--lab-204", _, "rtc" or "guest"] or
+            ["--lab-channel", _, "direct-guest"] ? new() : null;
         int result = await Execute(args, signals);
         signals?.Summary(result);
         return result;
@@ -24,7 +25,8 @@ internal static class LabCheck
         int failure = 10;
         bool endurance = args is ["--lab-endurance", _, "direct-guest"];
         bool recovery = args is ["--lab-recover", _, "direct-guest"];
-        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(endurance ? 445 : recovery ? 290 : 135));
+        bool channel = args is ["--lab-channel", _, "direct-guest"];
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(endurance ? 445 : channel ? 355 : recovery ? 290 : 135));
         var ct = limit.Token;
         try
         {
@@ -139,7 +141,7 @@ internal static class LabCheck
                     p.ServerId == server.Id && p.PendingMeeting == null && !p.Archived);
                 if (args[2] == "direct-guest")
                 {
-                    if (args[0] != "--lab-check" && !recovery && !endurance) return failure;
+                    if (args[0] != "--lab-check" && !recovery && !endurance && !channel) return failure;
                     profile = candidates.Single(p => p.Rtc?.Guest == true);
                     guestWire = GuestChannel.Resolve(state, profile);
                 }
@@ -189,7 +191,7 @@ internal static class LabCheck
                 failure = 17;
                 await worker.StartRtc(profile, bridge, ct, guestWire, local.Port);
             }
-            bool isolated = args[0] is "--lab-bridge" or "--lab-204";
+            bool isolated = args[0] is "--lab-bridge" or "--lab-204" || channel;
             if (isolated && bridge != null)
             {
                 // Isolate the authenticated loopback listener from the Xray hop.
@@ -238,6 +240,25 @@ internal static class LabCheck
                     _ when e.StatusCode.HasValue => 26,
                     _ => 19
                 };
+            }
+            if (channel)
+            {
+                if (!exit.Equals(IPAddress.Parse(address)) || !worker.MeetingReady || worker.Exited) return 21;
+                failure = 61;
+                using var output = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false)) { AutoFlush = true };
+                var elapsed = System.Diagnostics.Stopwatch.StartNew();
+                output.WriteLine("channel_exit=1");
+                for (int i = 1; i <= 8; ++i)
+                {
+                    while (elapsed.Elapsed < TimeSpan.FromSeconds(30 * i))
+                    {
+                        if (worker.Exited || !worker.MeetingReady) return 60;
+                        await Task.Delay(500, ct);
+                    }
+                    if (worker.Exited || !worker.MeetingReady ||
+                        !(await ExitCheck.ReadAsync(local, ct)).Equals(exit)) return 61;
+                    output.WriteLine($"channel_exit={i + 1} elapsed_s={(int)elapsed.Elapsed.TotalSeconds}");
+                }
             }
             return profile.Engine == Engine.Xray || exit.Equals(IPAddress.Parse(address)) ? 0 : 21;
         }
