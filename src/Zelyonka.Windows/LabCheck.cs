@@ -71,7 +71,8 @@ internal static class LabCheck
                 finally { CryptographicOperations.ZeroMemory(buffer); }
             }
             bool transfer = args is ["--lab-transfer", _, "guest"];
-            bool adapter = transfer || args is ["--lab-adapter", _, "wg" or "awg" or "rtc" or "guest" or "xray"];
+            bool loss = args is ["--lab-loss", _, "guest"];
+            bool adapter = transfer || loss || args is ["--lab-adapter", _, "wg" or "awg" or "rtc" or "guest" or "xray"];
             if (args is not ["--lab-check", _, _] && signals == null && !adapter) return failure;
             Profile profile;
             Profile? guestWire = null;
@@ -117,7 +118,7 @@ internal static class LabCheck
                 else profile = candidates.Single(p => p.Rtc?.Guest != true);
             }
             failure = 16;
-            if (adapter) return await LabAdapter.Test(profile, address, ct, guestWire, transfer);
+            if (adapter) return await LabAdapter.Test(profile, address, ct, guestWire, transfer, loss);
             var kit = new CoreKit(Path.Combine(AppContext.BaseDirectory, "cores"));
             var local = TransportHost.NewBridge(0);
             var bridge = profile.Engine == Engine.OlcRtc ? TransportHost.NewBridge(local.Port) : null;

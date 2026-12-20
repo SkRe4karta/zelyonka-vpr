@@ -20,6 +20,17 @@ foreach ($script in Get-ChildItem -LiteralPath $folder -Filter '*.sh' -File) {
     $content | & $shell -n
     if ($LASTEXITCODE -ne 0) { throw "Invalid shell syntax in $($script.Name)" }
     Write-Output "PASS  syntax $($script.Name)"
+    if ($script.Name -eq 'guest-trial.sh') {
+        # A shell only parses the outer script. The recovery script is
+        # written from literal here-document text and must be checked too.
+        $parts = $content.Replace("`r`n", "`n").Split("<<'ZV_REVERT'`n", [StringSplitOptions]::None)
+        if ($parts.Length -ne 2) { throw 'Expected one guest recovery script.' }
+        $parts = $parts[1].Split("`nZV_REVERT`n", [StringSplitOptions]::None)
+        if ($parts.Length -ne 2 -or !$parts[0].StartsWith('#!/bin/sh')) { throw 'Missing guest recovery script.' }
+        $parts[0] | & $shell -n
+        if ($LASTEXITCODE -ne 0) { throw 'Invalid syntax in guest recovery script.' }
+        Write-Output 'PASS  syntax guest recovery script'
+    }
 }
 $routes = @(
     @('default via 203.0.113.1 dev eth0', 0),

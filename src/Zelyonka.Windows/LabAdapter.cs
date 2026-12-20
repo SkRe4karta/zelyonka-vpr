@@ -22,7 +22,7 @@ internal static class LabAdapter
     }
 
     internal static async Task<int> Test(Profile profile, string address, CancellationToken outer,
-        Profile? guestWire = null, bool transfer = false)
+        Profile? guestWire = null, bool transfer = false, bool loss = false)
     {
         using var log = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false)) { AutoFlush = true };
         if (!new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator))
@@ -48,10 +48,17 @@ internal static class LabAdapter
         using var end = CancellationTokenSource.CreateLinkedTokenSource(outer);
         end.CancelAfter(TimeSpan.FromSeconds(98));
         var ready = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var lost = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        int awaitingLoss = 0;
         string? failure = null;
         void Observe(SessionReply update)
         {
             if (update.Stage == ConnectionStage.Running) ready.TrySetResult(true);
+            if (update.Stage == ConnectionStage.Repair && update.FilterError == null && Volatile.Read(ref awaitingLoss) == 1)
+            {
+                lost.TrySetResult(true);
+                return;
+            }
             if (update.Stage is ConnectionStage.Repair or ConnectionStage.Failed)
             {
                 failure = update.FilterError is { } w ? $"wfp={w.Code:X8} step={w.Step} family={w.Family}" :
@@ -61,6 +68,28 @@ internal static class LabAdapter
             }
         }
         var run = SessionController.Exchange(new(profile, settings, policy, false, guestWire), Observe, end.Token);
+        async Task<int> ProbeLoss(Func<bool> routed)
+        {
+            Volatile.Write(ref awaitingLoss, 1);
+            if (!routed()) return 52;
+            // The test coordinator stops its second participant. The client
+            // never needs to kill another process or control a VPS service.
+            log.WriteLine("awaiting_loss=1");
+            var outcome = await Task.WhenAny(lost.Task, run).WaitAsync(TimeSpan.FromSeconds(55), end.Token);
+            if (outcome != lost.Task) return 52;
+            log.WriteLine("repair=1");
+            bool Guarded() => !run.IsCompleted && failure == null && Route("1.1.1.1") == original &&
+                TransportHost.FindAdapter(profile.TunnelName) is null or { OperationalStatus: OperationalStatus.Down };
+            for (int i = 0; i < 20 && !Guarded(); i++) await Task.Delay(150, end.Token);
+            if (!Guarded()) return 53;
+            var tcp = await Denied(log, false, end.Token);
+            if (!Guarded()) return 53;
+            var udp = await Denied(log, true, end.Token);
+            if (!tcp || !udp || !Guarded()) return 53;
+            log.WriteLine("guard_held=1");
+            return 0;
+        }
+
         int result = 43;
         try
         {
@@ -90,7 +119,7 @@ internal static class LabAdapter
                     log.WriteLine($"dns={Convert.ToInt32(resolved)} stable={Convert.ToInt32(stable)}");
                     if (exitOk && resolved && stable)
                     {
-                        if (!transfer) result = 0;
+                        if (!transfer && !loss) result = 0;
                         else
                         {
                             bool Routed() => Route("1.1.1.1") == index && Route("9.9.9.9") == index &&
@@ -101,8 +130,16 @@ internal static class LabAdapter
                                 a.DuplicateAddressDetectionState == DuplicateAddressDetectionState.Preferred);
                             if (await LabDns.Probe(source.Address, Routed, log, end.Token))
                             {
-                                result = 50;
-                                if (await Transfer(log, Routed, ip, end.Token)) result = 0;
+                                if (loss)
+                                {
+                                    result = 52;
+                                    result = await ProbeLoss(Routed);
+                                }
+                                else
+                                {
+                                    result = 50;
+                                    if (await Transfer(log, Routed, ip, end.Token)) result = 0;
+                                }
                             }
                         }
                     }
@@ -149,6 +186,29 @@ internal static class LabAdapter
         }
         catch (Exception) { log.WriteLine("after_https=0"); return 49; }
         return restored ? result : 48;
+    }
+
+    // Explicit --lab-loss only. A timeout, routing failure, or refused
+    // connection is inconclusive. Require an actual local WSAEACCES.
+    private static async Task<bool> Denied(TextWriter log, bool udp, CancellationToken ct)
+    {
+        string kind = udp ? "udp53" : "tcp443";
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        limit.CancelAfter(TimeSpan.FromSeconds(4));
+        using var socket = new Socket(AddressFamily.InterNetwork, udp ? SocketType.Dgram : SocketType.Stream,
+            udp ? ProtocolType.Udp : ProtocolType.Tcp);
+        try
+        {
+            await socket.ConnectAsync(IPAddress.Parse("1.1.1.1"), udp ? 53 : 443, limit.Token);
+            if (udp) await socket.SendAsync(LabDns.Question(), SocketFlags.None, limit.Token);
+            log.WriteLine($"{kind}_allowed=1");
+            return false;
+        }
+        catch (SocketException e)
+        {
+            log.WriteLine($"{kind}_socket={e.SocketErrorCode}");
+            return e.SocketErrorCode == SocketError.AccessDenied;
+        }
     }
 
     // Explicit --lab-transfer only. No local files, cookies, proxies or redirects.
