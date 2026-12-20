@@ -9,6 +9,7 @@ internal sealed partial class MainWindow
     private void Power(int index,Profile? p)
     {
         if(p==null){AddProfile(index);return;}
+        if(demo){CheckProfile(p);return;}
         if(session.Busy)
         {
             if(p.Id!=session.ProfileId){JumpToActive();Toast("Остановите текущее подключение перед сменой профиля.");}

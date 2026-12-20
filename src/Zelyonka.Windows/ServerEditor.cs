@@ -61,6 +61,7 @@ internal sealed partial class MainWindow
     {
         bool manage=target!=null;
         var original=current==null?new Server():Data.Copy(current);
+        if(demo && current==null)original.Address="203.0.113.1";
         var label=Box(original.Name);
         var address=Box(original.Address);
         var port=Box(original.Port.ToString(),5);
@@ -72,16 +73,17 @@ internal sealed partial class MainWindow
         var prompt=Txt("",13.5,"Ink",true,true);
         var choose=IconButton("folder","Открыть файл",()=>
         {
+            if(Previewing){DemoInfo();return;}
             var file=new OpenFileDialog{Title="Закрытый ключ SSH",CheckFileExists=true,Filter="Закрытый ключ|*.*"};
             if(file.ShowDialog(this)==true)path.Text=file.FileName;
         },"Accent");
         var key=Field("Ключ SSH",Between(path,choose.MarginOf(5,0,0,0)),"Путь хранится с профилем. Содержимое ключа на VPS не отправляется.");
-        bool auth=deploy!=null||manage;
+        bool auth=!demo&&(deploy!=null||manage);
         var fields=V(manage?Card(V(Txt(original.Name,15,"Ink",true),Gap(5),Detail(target!.Title+"  ·  "+target.TunnelName+".service"))).MarginOf(0,0,0,14):null,
             manage?null:Field("Название VPS",label,"Можно оставить пустым. Тогда будет использовано «Мой VPS»."),
             manage?null:Columns(Field("IP или домен VPS",address).MarginOf(0,0,10,0),Field("SSH-порт",port),0,103),
             Field("Пользователь",login,manage?null:"Root или пользователь с sudo без запроса дополнительного пароля."),
-            Field("Способ входа",method),key,
+            demo?Note("Демо · вводить пароль или выбирать ключ не нужно. Подключения по SSH не будет.","lock"):Field("Способ входа",method),demo?null:key,
             auth?V(prompt,Gap(6),secret,Gap(8),Detail("Используется для этой операции и не сохраняется."),Gap(12)):null);
         void DrawMethod()
         {
@@ -93,7 +95,7 @@ internal sealed partial class MainWindow
         if(!manage)fields.AddViews(Advanced(V(Field("Отдельный адрес VPN",publicAddr,"Пустое поле — использовать адрес VPS. Порт туннеля сохранится при смене IP.")),"Публичный адрес для клиентов"));
         if(current?.Fingerprint.Length>0)fields.AddViews(Gap(10),Field("Сохранённый ключ хоста",Box(current.Fingerprint).ReadOnlyField(),
             "Если ключ изменится, клиент остановит подключение до отправки пароля."));
-        if(current!=null&&!auth)
+        if(current!=null&&deploy==null&&!manage)
         {
             var linked=Data.Profiles.Where(p=>p.ServerId==current.Id).ToArray();
             if(linked.Length>0)
@@ -105,18 +107,29 @@ internal sealed partial class MainWindow
                 Commit(s=>s.Servers.RemoveAll(x=>x.Id==original.Id));Back();
             },true),"remove","danger"));
         }
-        fields.AddViews(Gap(12),Note(auth?"До подтверждения установки выполняется проверка без записи файлов. Для входа потребуется доступ к указанному серверу.":
+        if(!demo)fields.AddViews(Gap(12),Note(auth?"До подтверждения установки выполняется проверка без записи файлов. Для входа потребуется доступ к указанному серверу.":
             "При сохранении клиент запросит только открытый ключ SSH. Данные входа для этой проверки не нужны.","lock"));
         string caption=manage?action switch{HostAction.Status=>"Проверить службу",HostAction.Start=>"Запустить службу",
             HostAction.Stop=>"Остановить службу",HostAction.Restart=>"Перезапустить",_=>"Изменить встречу"}:
             deploy==null?current==null?"Добавить VPS":"Изменить VPS":"Доступ к VPS";
-        var proceed=ActionButton(auth?manage?"Продолжить":"Проверить VPS":"Сверить отпечаток",()=>Safe(Verify),"lock");
+        var proceed=ActionButton(demo?deploy!=null?"Посмотреть план":"О деморежиме":auth?manage?"Продолжить":"Проверить VPS":"Сверить отпечаток",()=>Safe(Verify),"lock");
         void Verify()
         {
             var host=Data.Copy(original);
             host.Name=string.IsNullOrWhiteSpace(label.Text)?"Мой VPS":label.Text;
             host.Address=address.Text;host.EndpointOverride=publicAddr.Text;host.Port=Validate.Port(port.Text);
             host.Username=login.Text;host.Login=(LoginKind)method.SelectedIndex;host.KeyPath=host.Login==LoginKind.Key?path.Text:"";
+            if(demo)
+            {
+                if(deploy==null){DemoInfo();return;}
+                RemoteHost.ValidateServer(host);
+                var plan=ProvisionPlan.Prepare(host,deploy);
+                var report=plan.Review("platform=debian 12\npanel=yes\nforward=0\npackages=python3-minimal\nzv=checked");
+                PopUp(V(Txt("Пример плана установки",19,"Ink",true,true),Gap(10),
+                    Detail("Вымышленный VPS · SSH и установка отключены.","Accent"),Gap(12),
+                    Detail(report.Summary(plan)),Gap(18),ActionButton("Закрыть",Dismiss)),515);
+                return;
+            }
             RemoteHost.ValidateServer(host);
             if(auth&&host.Login==LoginKind.Key&&host.KeyPath=="")throw new ClientException("Сначала выберите ключ SSH.");
             if(auth&&host.Login==LoginKind.Password&&secret.Password.Length==0)throw new ClientException("Укажите пароль SSH.");

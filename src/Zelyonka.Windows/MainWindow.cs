@@ -35,12 +35,14 @@ internal sealed partial class MainWindow : Window
     private bool updating;
     private bool layoutWide;
 
-    internal MainWindow(ClientState state,ProfileVault? store)
+    private readonly bool demo;
+    internal MainWindow(ClientState state,ProfileVault? store,bool demoMode=false)
     {
-        Data=state;vault=store;
+        if(demoMode&&store!=null)throw new InvalidOperationException("Demo cannot use a real vault.");
+        Data=state;vault=store;demo=demoMode;
         tab=Pref.LastTab;
         ApplyTheme(Pref.Theme);
-        Title="zelyonka vpr";
+        Title=demo?"zelyonka vpr · Демо":"zelyonka vpr";
         FontFamily=new FontFamily("Segoe UI Variable Text, Segoe UI");FontSize=14;
         Foreground=Ink();Background=Ink("Surface");
         UseLayoutRounding=true;SnapsToDevicePixels=true;
@@ -74,7 +76,14 @@ internal sealed partial class MainWindow : Window
         Closing+=ClosingWindow;
         Closed+=(_,_)=>CleanUp();
         Loaded+=(_,_)=>{
-            if(Previewing || started)return;
+            if(started)return;
+            if(demo)
+            {
+                started=true;
+                Toast("Демо · вымышленные профили. Изменения останутся в этом окне.");
+                return;
+            }
+            if(Previewing)return;
             started=true;
             ConfigureTray();
             pulse.Tick+=(_,_)=>Tick();
@@ -221,15 +230,23 @@ internal sealed partial class MainWindow : Window
     private void RenderChrome()
     {
         var title=H(Icon("logo",23,"Accent"),Gap(11),Txt("zelyonka vpr",19.5).MarginOf(0,0,0,2));
-        if(Previewing && previewLabel)title.Children.Add(Badge("Демо","Muted","Soft").MarginOf(8));
+        if(demo || Data.Profiles.Count==0)
+        {
+            var demoButton=Btn(Txt("Демо",11.6,"Accent",true),DemoInfo,"selected",
+                demo?"О деморежиме":"Открыть демо без подключения");
+            demoButton.Padding=new Thickness(7,3,7,3);demoButton.MinHeight=24;
+            title.Children.Add(demoButton.MarginOf(7));
+        }
         title.Margin=new Thickness(Wide?21:15,0,0,0);
         var expand=Btn(H(Icon("panel",14,"Accent"),Gap(6),Txt(Wide?"Компактно":"Развернуть",11.8,"Accent",true)),
             ToggleWindow,"selected","Размер окна · Ctrl+M");
         expand.MinHeight=31;expand.Padding=new Thickness(8,5,8,5);
         var controls=H(expand,Gap(7),IconButton("min","Свернуть",()=>WindowState=WindowState.Minimized,size:15),
             IconButton(WindowState==WindowState.Maximized?"restore":"max","Изменить размер",Maximize,size:14),
-            IconButton("cross",Pref.TrayOnClose?"Скрыть в трей":"Закрыть",Close,size:15)).MarginOf(0,0,9,0);
-        var bar=Between(title,controls);bar.Background=Ink("Clear");
+            IconButton("cross",!demo&&Pref.TrayOnClose?"Скрыть в трей":"Закрыть",Close,size:15)).MarginOf(0,0,9,0);
+        var brand=new Viewbox{Child=title,Stretch=Stretch.Uniform,StretchDirection=StretchDirection.DownOnly,
+            HorizontalAlignment=HorizontalAlignment.Left,Margin=new Thickness(0,0,9,0)};
+        var bar=Between(brand,controls);bar.Background=Ink("Clear");
         bar.MouseLeftButtonDown+=(_,e)=>{
             if(e.ClickCount==2)Maximize();
             else if(e.LeftButton==MouseButtonState.Pressed)DragMove();
@@ -251,7 +268,23 @@ internal sealed partial class MainWindow : Window
         footer.Child=Frame(nav,Line());
         void Maximize()=>WindowState=WindowState==WindowState.Maximized?WindowState.Normal:WindowState.Maximized;
     }
-    internal bool previewLabel;
+    private void DemoInfo()
+    {
+        if(demo)
+        {
+            PopUp(V(Txt("Деморежим",19,"Ink",true),Gap(10),
+                Detail("В этом окне можно менять вымышленные профили, проверять настройки и разбирать маршруты. Подключения к сети, управление VPS, чтение буфера кнопкой импорта и обмен файлами отключены."),
+                Gap(9),Detail("Изменения исчезнут при закрытии окна. Используйте только тестовые данные."),
+                Gap(17),ActionButton("Понятно",Dismiss)));
+            return;
+        }
+        if(Previewing)return;
+        Safe(()=>{
+            var start=new System.Diagnostics.ProcessStartInfo(Path.Combine(AppContext.BaseDirectory,"Zelyonka.exe")){UseShellExecute=false};
+            start.ArgumentList.Add("--demo");
+            using var child=System.Diagnostics.Process.Start(start);
+        });
+    }
     private void RenderBody()
     {
         HideToast();

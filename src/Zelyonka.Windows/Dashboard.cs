@@ -137,7 +137,7 @@ internal sealed partial class MainWindow
         var top=H(Card(dot,ready?"Tint":"Clear",8,4),Gap(3),Txt(status,13.2,color,true).Limit(284)).Centered();
         var button=Btn(Icon(busy?"refresh":"power",Wide?50:46,ready?"Over":"Accent"),
             ()=>{if(state.Busy&&!here)JumpToActive();else Power(index,current);}, "ghost",
-            here?"Остановить подключение":state.Busy?"К активному профилю":current==null?"Добавить профиль":"Подключить профиль");
+            here?"Остановить подключение":state.Busy?"К активному профилю":current==null?"Добавить профиль":demo?"Проверить без подключения":"Подключить профиль");
         button.Padding=new Thickness(0);button.VerticalAlignment=VerticalAlignment.Center;
         button.HorizontalAlignment=HorizontalAlignment.Center;button.MinHeight=0;
         var outer=new Grid();
@@ -160,7 +160,7 @@ internal sealed partial class MainWindow
         button.MouseEnter+=(_,_)=>Scale(1.045);button.MouseLeave+=(_,_)=>Scale(1);
         button.PreviewMouseLeftButtonDown+=(_,_)=>Scale(.96);
         button.PreviewMouseLeftButtonUp+=(_,_)=>Scale(1.045);
-        var action=here?busy?"Отменить":"Отключить":state.Busy?"К активному профилю":current==null?"Настроить":"Подключить";
+        var action=here?busy?"Отменить":"Отключить":state.Busy?"К активному профилю":current==null?"Настроить":demo?"Проверить":"Подключить";
         var label=Txt(action,20,"Ink",true).Centered();
         var group=V(top,Gap(Wide?20:15),button,Gap(16),label);
         counters=null;

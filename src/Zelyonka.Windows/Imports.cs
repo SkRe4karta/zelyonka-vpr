@@ -15,6 +15,18 @@ internal sealed partial class MainWindow
     }
     private void ImportFile(int index)
     {
+        if(Previewing)
+        {
+            if(!demo)return;
+            if(index==1)
+            {
+                var test=WireConfig.Parse(Preview.ExampleWire()).CreateProfile("Учебный туннель");
+                Push(()=>ReviewProfiles([test]));
+            }
+            else ReviewXray(XrayImport.Parse(Preview.ExampleUri));
+            Toast("Использован встроенный пример.");
+            return;
+        }
         var dialog=new OpenFileDialog{Title=index==1?"Выберите конфигурацию WireGuard":"Открыть конфигурацию Xray",
             Filter=index==1?"Конфигурации и архивы|*.conf;*.zip;*.txt|Все файлы|*.*":"Подписки и конфигурации|*.json;*.txt;*.url;*.b64;*.yaml;*.yml|Все файлы|*.*",
             CheckFileExists=true,Multiselect=false};
@@ -49,7 +61,7 @@ internal sealed partial class MainWindow
         raw.Height=116;
         var name=Box("",80);
         var auto=Switch("Обновлять узлы автоматически",Pref.AutoRefreshNew);
-        var paste=ActionButton("Вставить",()=>Safe(()=>PasteImport(raw)),"clipboard","soft");
+        var paste=ActionButton(demo?"Вставить пример":"Вставить",()=>Safe(()=>PasteImport(raw)),"clipboard","soft");
         var open=ActionButton("Из файла",()=>ImportFile(0),"file","soft");
         var advanced=V();
         var refresh=Box(Pref.SubscriptionHours.ToString(),3);
@@ -176,7 +188,7 @@ internal sealed partial class MainWindow
         var name=Box("Мой туннель");
         var raw=Box("",524288,true);raw.Height=190;
         var form=V(Field("Название",name),Field("Конфигурация",ProtectedImport(raw),"WireGuard или AmneziaWG определяется по полям. Команды PostUp и PreDown запрещены."),
-            ActionButton("Вставить из буфера",()=>Safe(()=>PasteImport(raw)),"clipboard","soft"));
+            ActionButton(demo?"Вставить пример":"Вставить из буфера",()=>Safe(()=>PasteImport(raw)),"clipboard","soft"));
         return Editor("Импорт туннеля",form,ActionButton("Проверить",()=>Safe(()=>{
             var item=WireConfig.Parse(raw.Text).CreateProfile(name.Text);
             Push(()=>ReviewProfiles([item]));
@@ -191,6 +203,15 @@ internal sealed partial class MainWindow
             return;
         }
         var copy=Data.Copy(source);
+        if(demo)
+        {
+            if(copy.Url!="https://feed.example.org/demo"){DemoInfo();return;}
+            Commit(state=>Subscriptions.Merge(state,copy,ExampleFeed()));
+            Go(0);
+            if(copy.PendingPolicy!=null)Push(()=>ReviewPolicy(copy.Id));
+            Toast("Использован встроенный пример подписки.");
+            return;
+        }
         int timeout=Pref.DownloadTimeout;
         Work("Получаю список серверов…",ct=>Subscriptions.FetchAsync(copy,timeout,ct),result=>
         {

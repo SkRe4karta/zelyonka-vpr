@@ -36,15 +36,19 @@ internal sealed partial class MainWindow
             yield return ("compact-"+k,false,i%2==0,3,w=>w.OpenSettings(k));
         }
     }
-    private Subscription PreviewSubscription()
+    internal Subscription PreviewSubscription()
     {
         var source=new Subscription{Name="Пример",Url="https://feed.example.org/demo"};
+        Subscriptions.Merge(Data,source,ExampleFeed());
+        return source;
+    }
+    private static ImportResult ExampleFeed()
+    {
         var result=XrayImport.Parse("trojan://synthetic@vpn.example.org:443?security=tls&type=grpc#example");
         result.Proposals.Add(new PolicyProposal{Dns=["9.9.9.9"],Items=[
             new(){Kind=RuleKind.Network,Value="203.0.113.0/24",Action=PathChoice.Block},
             new(){Kind=RuleKind.DomainTree,Value="office.example.net",Action=PathChoice.Direct}
         ]});
-        Subscriptions.Merge(Data,source,result);
-        return source;
+        return result;
     }
 }

@@ -40,6 +40,14 @@ public partial class App : Application
                 }
                 return;
             }
+            if(e.Args is ["--demo"])
+            {
+                var demo=Preview.Demo();
+                MainWindow=demo;
+                DispatcherUnhandledException+=HandleError;
+                demo.Show();
+                return;
+            }
             mutex=new Mutex(true,@"Local\zelyonka-vpr-"+Suffix,out ownsMutex);
             activate=new EventWaitHandle(false,EventResetMode.AutoReset,@"Local\zelyonka-open-"+Suffix);
             if(!ownsMutex){activate.Set();Shutdown(0);return;}

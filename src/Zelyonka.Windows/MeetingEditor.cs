@@ -23,10 +23,17 @@ internal sealed partial class MainWindow
             "После замены ключа обновите обе стороны подключения.","Заменить",()=>key.Password=RtcConfig.NewKey()),"Accent",19);
         var manual=V(Field("Ссылка участника или ID",ProtectedImport(room)).MarginOf(0,0,0,4),roomHelp,Gap(12));
         var created=Detail("Создастся встреча без комнаты ожидания. Присоединиться сможет любой, у кого есть ссылка.","Warn");
-        var automatic=V(Field("Client ID приложения Яндекс OAuth",linkId,"Для приложения нужно право "+Telemost.Scope+"."),
+        var automatic=demo?V(Note("В этом окне можно попробовать создать профиль с вымышленным ID встречи. Вход в Яндекс и создание встречи отключены."),Gap(12)):V(Field("Client ID приложения Яндекс OAuth",linkId,"Для приложения нужно право "+Telemost.Scope+"."),
             Detail("Адрес возврата"),Box(Telemost.Callback).ReadOnlyField().MarginOf(0,5,0,10),created,Gap(10));
         Action? refreshMeeting=null;
-        var create=ActionButton("Создать через Яндекс ID",()=>Safe(()=>{
+        var create=ActionButton(demo?"Подставить пример встречи":"Создать через Яндекс ID",()=>Safe(()=>{
+            if(demo)
+            {
+                room.Text="https://telemost.yandex.ru/j/12345678901234";
+                auto=false;refreshMeeting?.Invoke();
+                Toast("Демо · подставлен пример. Встреча не создавалась.");
+                return;
+            }
             var id=Validate.Text(linkId.Text,"Client ID",80);
             if(id.Length<12)throw new ClientException("Сначала укажите Client ID приложения.");
             Confirm("Создать встречу в Телемосте?","Откроется браузер Яндекса. Будет создана встреча без ожидания и автоматической записи. Доступ приложению нужен только на создание встреч.","Создать",()=>

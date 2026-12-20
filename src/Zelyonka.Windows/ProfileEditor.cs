@@ -144,6 +144,7 @@ internal sealed partial class MainWindow
         WriteConfig(p.TunnelName+".yaml","YAML|*.yaml",RtcConfig.Build(p.Rtc!)),true);
     private void WriteConfig(string name,string filter,string text)
     {
+        if(Previewing){DemoInfo();return;}
         var dialog=new SaveFileDialog{FileName=name,Filter=filter,OverwritePrompt=true,AddExtension=true};
         if(dialog.ShowDialog(this)!=true)return;
         File.WriteAllText(dialog.FileName,text.Replace("\r\n","\n"),new UTF8Encoding(false));Toast("Файл сохранён.");

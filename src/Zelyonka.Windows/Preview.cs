@@ -14,7 +14,7 @@ internal static class Preview
         {
             var state=Sample(sample);
             state.Settings=new Preferences{Expanded=wide,Theme=theme,LastTab=tab,Advanced=true};
-            var win=new MainWindow(state,null){previewLabel=sample};
+            var win=new MainWindow(state,null,sample && name is not ("telemost" or "server" or "service" or "import"));
             if(width.HasValue)win.Width=width.Value;
             if(height.HasValue)win.Height=height.Value;
             navigate?.Invoke(win);
@@ -29,6 +29,7 @@ internal static class Preview
             using var stream=File.Create(Path.Combine(folder,name+".png"));file.Save(stream);
         }
         Capture("start",false,Theme.Light,0,false);
+        Capture("narrow",false,Theme.Dark,0,false,width:408,height:536);
         Capture("empty",true,Theme.Dark,0,false);
         Capture("rtc",true,Theme.Dark,2);
         Capture("small",false,Theme.Light,2);
@@ -38,6 +39,21 @@ internal static class Preview
         Capture("options",false,Theme.Light,3);
         foreach(var scene in MainWindow.Scenes())
             Capture(scene.Name,scene.Wide,scene.Dark?Theme.Dark:Theme.Light,scene.Tab,true,scene.Show);
+    }
+    internal static MainWindow Demo()
+    {
+        var state=Sample(true);
+        state.Settings=new Preferences{Expanded=true,Theme=Theme.Dark,LastTab=2,Advanced=true,TrayOnClose=false};
+        var window=new MainWindow(state,null,true);
+        window.PreviewSubscription();
+        return window;
+    }
+
+    internal const string ExampleUri="vless://12345678-9abc-4def-b123-123456789abc@sample.example.org:443?security=tls&type=ws#Stockholm";
+    internal static string ExampleWire()
+    {
+        string Key()=>Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
+        return $"[Interface]\nAddress = 10.77.0.2/32\nPrivateKey = {Key()}\n[Peer]\nPublicKey = {Key()}\nEndpoint = 203.0.113.1:51820\nAllowedIPs = 0.0.0.0/0";
     }
     private static ClientState Sample(bool fill)
     {
@@ -53,8 +69,7 @@ internal static class Preview
             s.Profiles.Add(profile);
             var x=XrayImport.Parse("vless://12345678-9abc-4def-b123-123456789abc@node.example.org:443?security=tls&type=ws#demo").Profiles[0];
             x.Name=city;x.Region=country;x.Favorite=country=="FI";s.Profiles.Add(x);
-            string key()=>Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
-            var wg=WireConfig.Parse($"[Interface]\nAddress = 10.77.0.2/32\nPrivateKey = {key()}\n[Peer]\nPublicKey = {key()}\nEndpoint = 203.0.113.1:51820\nAllowedIPs = 0.0.0.0/0")
+            var wg=WireConfig.Parse(ExampleWire())
                 .CreateProfile(city,country!="DE");
             wg.Region=country;wg.ServerId=server.Id;wg.UseServerAddress=true;s.Profiles.Add(wg);
         }

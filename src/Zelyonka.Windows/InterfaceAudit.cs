@@ -147,6 +147,32 @@ internal sealed partial class MainWindow
         Click("Подключить профиль");
         Expect("pending deployment cannot start a session",!app.session.Busy && app.modal.Visibility!=Visibility.Visible);
         app.CleanUp();
+        app=Preview.Demo();
+        view=(FrameworkElement)app.Content;
+        new WindowInteropHelper(app).EnsureHandle();
+        Arrange();
+        Expect("demo is isolated from the real vault and defaults to Telemost",app.demo&&app.vault==null&&app.tab==2&&
+            app.Data.Pick(2)?.Rtc?.Service==ServiceKind.Telemost&&
+            Walk<Button>(app.body).Any(b=>AutomationProperties.GetName(b)=="Проверить без подключения"));
+        app.Go(0);
+        app.Fetch(app.Data.Subscriptions.Single());
+        Expect("demo subscription review without a network request",app.operation==null&&app.pages.Count==1&&app.Data.Subscriptions.Single().PendingPolicy!=null);
+        app.Go(0);Click("Добавить подписку");Click("Вставить пример");Click("Продолжить");Click("Добавить выбранные");
+        Expect("demo paste uses a fixture",app.Data.Profiles.Any(p=>p.Host=="sample.example.org"));
+        app.Go(2);
+        app.NewRtc(true);
+        Click("Подставить пример встречи");Click("Далее  ·  Выбрать VPS");Click("VPS");Click("Посмотреть план");
+        Expect("Telemost install preview without credentials or network",app.operation==null&&
+            app.modal.Visibility==Visibility.Visible&&Walk<TextBlock>(app.modal).Any(v=>v.Text.Contains("debian 12")));
+        Click("Закрыть");
+        app.Go(1);app.NewWire(Engine.AmneziaWG);
+        Click("Выбрать VPS");Click("VPS");Click("Посмотреть план");
+        Expect("AmneziaWG preview with no remote changes",app.operation==null&&
+            app.modal.Visibility==Visibility.Visible&&Walk<TextBlock>(app.modal).Any(v=>v.Text.Contains("iptables")));
+        Click("Закрыть");app.Go(1);
+        app.BackupState();Arrange();
+        Expect("demo does not export secrets",app.modal.Visibility==Visibility.Visible&&Walk<TextBlock>(app.modal).Any(v=>v.Text=="Деморежим"));
+        app.CleanUp();
         return passed;
     }
 }

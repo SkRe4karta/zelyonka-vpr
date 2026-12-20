@@ -220,6 +220,7 @@ internal sealed partial class MainWindow
         if(Pref.Advanced)group.AddViews(Gap(12),Setting("Внешний интерфейс",Pref.UpstreamInterface=="auto"?"Автоматически":Pref.UpstreamInterface,ChooseInterface),
             Detail("Выбор сетевого подключения Windows для выхода из адаптера. Если выбранный интерфейс недоступен, подключение остановится."),Gap(12),
             Row("Проверить остаточные настройки","Восстановить прокси, если прежний сеанс завершился аварийно.",()=>{
+            if(Previewing){DemoInfo();return;}
             if(session.Busy)throw new ClientException("Остановите сеанс перед восстановлением.");
             Toast(session.RecoverProxy()?"Прежние настройки прокси восстановлены.":"Ожидающих изменений прокси нет.");
         },"refresh","line"));
@@ -258,7 +259,7 @@ internal sealed partial class MainWindow
 
     private void ChooseInterface()
     {
-        var names=System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces()
+        List<string> names=demo?["Wi-Fi","Ethernet"]:System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces()
             .Where(n=>n.NetworkInterfaceType!=System.Net.NetworkInformation.NetworkInterfaceType.Loopback &&
                 n.OperationalStatus==System.Net.NetworkInformation.OperationalStatus.Up && n.Name!="auto" &&
                 !Data.Profiles.Any(p=>p.TunnelName==n.Name))
@@ -328,12 +329,14 @@ internal sealed partial class MainWindow
     }
     private void BackupState()
     {
+        if(Previewing){DemoInfo();return;}
         var dialog=new SaveFileDialog{FileName="zelyonka-"+DateTime.Now.ToString("yyyy-MM-dd")+".vpr",Filter="Зашифрованная копия|*.vpr",OverwritePrompt=true};
         if(dialog.ShowDialog(this)!=true)return;
         ProfileVault.Atomic(dialog.FileName,ProfileVault.Protect(Data));Toast("Зашифрованная копия сохранена.");
     }
     private void RestoreState()
     {
+        if(Previewing){DemoInfo();return;}
         if(session.Busy)throw new ClientException("Перед восстановлением отключитесь.");
         var file=new OpenFileDialog{Filter="Резервная копия|*.vpr",CheckFileExists=true};
         if(file.ShowDialog(this)!=true)return;
@@ -356,6 +359,7 @@ internal sealed partial class MainWindow
             Option("Уведомления Windows",Pref.ShowNotifications,on=>Pref.ShowNotifications=on),Line(),
             Option("Свернуть после запуска подключения",Pref.MinimizeOnConnect,on=>Pref.MinimizeOnConnect=on),Line(),
             Option("Показывать избранное первым",Pref.ShowFavoritesFirst,on=>Pref.ShowFavoritesFirst=on),
+            Line(),Row(demo?"О деморежиме":"Открыть демо","Вымышленные профили в отдельном окне без подключения",DemoInfo,"monitor"),
             Caption("Соединение"),ReconnectOptions(),Gap(9),
             Note("Ctrl+1…4 — вкладки   ·   Ctrl+M — размер окна\nCtrl+N — добавить   ·   Ctrl+O — открыть файл\nEsc — назад   ·   Ctrl+Q — выход","monitor"),
             Gap(15),Detail("zelyonka vpr  ·  0.1.0  ·  Windows x64"));

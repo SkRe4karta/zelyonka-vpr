@@ -39,6 +39,11 @@ internal sealed partial class MainWindow
 
     private void PasteImport(TextBox raw)
     {
+        if(Previewing)
+        {
+            if(demo)raw.Text=raw.MaxLength==XrayImport.Limit?Preview.ExampleUri:Preview.ExampleWire();
+            return;
+        }
         uint before=GetClipboardSequenceNumber();
         string value=Clipboard.GetText().Trim();
         if(value.Length==0)throw new ClientException("Скопируйте ссылку или текст конфигурации.");

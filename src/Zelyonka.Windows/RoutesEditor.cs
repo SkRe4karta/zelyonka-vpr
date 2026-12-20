@@ -197,7 +197,8 @@ internal sealed partial class MainWindow
     {
         var previous=modal.Child;
         var paths=new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach(var process in Process.GetProcesses())
+        if(Previewing)paths.UnionWith([@"C:\Program Files\Example\Browser.exe",@"C:\Games\Sample\Game.exe"]);
+        else foreach(var process in Process.GetProcesses())
         {
             using(process)
             {
@@ -219,6 +220,7 @@ internal sealed partial class MainWindow
     }
     private void PickExe(TextBox target)
     {
+        if(Previewing){target.Text=@"C:\Program Files\Example\Browser.exe";return;}
         var file=new OpenFileDialog{Title="Выбрать программу",Filter="Приложения Windows|*.exe",CheckFileExists=true};
         if(file.ShowDialog(this)==true)target.Text=file.FileName;
     }
