@@ -41,7 +41,9 @@ public static class XrayConfig
             int mtu=Validate.Number((p.Mtu??(p.Tab==1?1420:1500)).ToString(),"MTU",ipv6?1280:576,9000);
             string[] routes=ipv6?["0.0.0.0/0","::/0"]:["0.0.0.0/0"];
             string[] gateway=ipv6?["198.18.96.1/30","fd75:76:7072::1/126"]:["198.18.96.1/30"];
-            string[] guard=policy.OnFailure==FailPolicy.Off?["dns","misconfigtun"]:
+            // The independent broker guards both processes. Xray's all-process
+            // filter would also deny the separate meeting transport its own sockets.
+            string[] guard=rtc?["windnsclient","misconfigtun"]:policy.OnFailure==FailPolicy.Off?["dns","misconfigtun"]:
                 [settings.AllowLan?"allexceptlan":"all","misconfigtun"];
             ins.Add(Node(new{tag="adapter",protocol="tun",settings=new{
                 name=p.TunnelName,desc="zelyonka vpr",mtu,gateway,dns,

@@ -100,6 +100,11 @@ internal static class Broker
         var bridge=p.Engine==Engine.OlcRtc?LocalBridge.Ephemeral(settings.LocalPort==19117?19118:19117):null;
         var json=XrayConfig.Build(p,settings,policy,bridge,kit.Location(CoreKit.Rtc));
         await report(ConnectionStage.Starting,"Проверка настроек",null);
+        if(!request.Audit && p.Engine!=Engine.OlcRtc)
+        {
+            await report(ConnectionStage.Starting,"Подготовка адресов сервера",null);
+            json=await SessionBootstrap.PrepareAsync(json,p.Engine,System.Net.Dns.GetHostAddressesAsync,cancel);
+        }
         await kit.ValidateAsync(p.Engine,json,cancel);
         if(request.Audit)return;
         if(adapter&&!new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator))
@@ -147,7 +152,7 @@ internal static class Broker
                 {
                     guard?.Detach();
                     if(uptime.Elapsed>TimeSpan.FromMinutes(2))attempt=0;
-                    if(attempt++>=tries)
+                    if(ex is ClientException{CanRetry:false} || attempt++>=tries)
                     {
                         if(guard==null)throw;
                         await report(ConnectionStage.Repair,"Защита активна · сеть ограничена",Feedback.Explain(ex)+" Отключите сеанс, чтобы снять защиту.");

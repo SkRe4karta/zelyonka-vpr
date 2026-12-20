@@ -196,4 +196,7 @@ public sealed class RtcOptions
     };
 }
 
-public sealed class ClientException(string message) : Exception(message);
+public sealed class ClientException(string message,bool canRetry=true) : Exception(message)
+{
+    public bool CanRetry { get; }=canRetry;
+}

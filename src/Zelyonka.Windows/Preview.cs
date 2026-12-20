@@ -70,6 +70,19 @@ internal static class Preview
     private static void Audit(string folder)
     {
         if(!WfpGuard.LayoutValid)throw new InvalidOperationException("WFP structure sizes");
+        using(var listener=new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback,0))
+        {
+            listener.Start(1);
+            int port=((System.Net.IPEndPoint)listener.LocalEndpoint).Port;
+            if(!ListenerOwner.IsReady(port,Environment.ProcessId))throw new InvalidOperationException("Owned listener missing");
+            try{ListenerOwner.IsReady(port,-1);throw new InvalidOperationException("Foreign listener accepted");}
+            catch(ClientException ex) when(!ex.CanRetry){}
+            listener.Stop();
+            if(ListenerOwner.IsReady(port,Environment.ProcessId))throw new InvalidOperationException("Stopped listener accepted");
+        }
+        bool Refused(string s)=>MeetingExit.IsRefusalAsync(new MemoryStream(System.Text.Encoding.UTF8.GetBytes(s))).GetAwaiter().GetResult();
+        if(!Refused(new string('x',4090)+"refused: reason=link_unknown") || Refused("connection refused"))
+            throw new InvalidOperationException("Meeting refusal handling");
         var work=Path.Combine(folder,Guid.NewGuid().ToString("N"));
         var store=new ProfileVault(work);
         var sample=Sample(true);
@@ -89,6 +102,7 @@ internal static class Preview
         if(result.Stage!=ConnectionStage.Checked)throw new InvalidOperationException("Audit helper failed: "+result.Problem);
         var ui=MainWindow.AuditInterface();
         File.WriteAllText(Path.Combine(folder,"audit.log"),"PASS CurrentUser DPAPI, backup rotation, integrity, WFP native layouts, named pipe IPC, broker validation-only mode\n"+
+            "PASS Port ownership and rejection of foreign listeners\nPASS Meeting refusal handling\n"+
             string.Join("\n",ui.Select(msg=>"PASS UI "+msg)));
     }
     private static void WriteIcon(string folder)

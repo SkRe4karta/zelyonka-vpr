@@ -26,6 +26,8 @@ internal sealed partial class MainWindow
             _=>$"Для доступа через прокси настройте приложение на 127.0.0.1:{settings.LocalPort}. Остальная система выходит напрямую."
         };
         bool protectedAdapter=p.Access==AccessMode.Adapter&&policy.OnFailure!=FailPolicy.Off;
+        if(p.Engine!=Engine.OlcRtc && (p.Tab==1||!System.Net.IPAddress.TryParse(p.Host,out _)))
+            coverage+=" Доменные имена самих серверов Windows разрешит до запуска туннеля.";
         var directCount=policy.Effective().Count(r=>r.Action==PathChoice.Direct);
         string fail=protectedAdapter?Protection[(int)policy.OnFailure]+". При остановке ядра блокировка сохраняется, пока работает помощник. Для снятия нажмите «Отключить».":
             "Общесистемная защита при обрыве выключена.";

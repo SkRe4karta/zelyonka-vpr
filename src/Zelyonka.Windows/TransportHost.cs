@@ -17,6 +17,8 @@ internal sealed class TransportHost : IAsyncDisposable
     private readonly SafeFileHandle job;
     private readonly List<Process> children=[];
     private readonly List<FileStream> locks=[];
+    private Process? meeting;
+    private Task<bool>? refused;
     private readonly CoreKit kit;
     internal bool Exited=>children.Any(p=>p.HasExited);
     internal TransportHost(CoreKit cores)
@@ -41,7 +43,12 @@ internal sealed class TransportHost : IAsyncDisposable
         }
         children.Add(child);
         _=Drain(child.StandardOutput.BaseStream);
-        _=Drain(child.StandardError.BaseStream);
+        if(name==CoreKit.Rtc)
+        {
+            meeting=child;
+            refused=MeetingExit.IsRefusalAsync(child.StandardError.BaseStream);
+        }
+        else _=Drain(child.StandardError.BaseStream);
         return child;
     }
     private static async Task Drain(Stream source)
@@ -91,7 +98,7 @@ internal sealed class TransportHost : IAsyncDisposable
         }
         catch(OperationCanceledException) when(!cancel.IsCancellationRequested)
         {throw new ClientException("olcRTC не прочитал параметры встречи.");}
-        await RequireReady(()=>TcpReady(bridge.Port),TimeSpan.FromSeconds(70),"Не удалось открыть канал olcRTC. Проверьте встречу и сервер.",cancel);
+        await RequireReady(()=>ListenerOwner.IsReady(bridge.Port,process.Id),TimeSpan.FromSeconds(70),"Не удалось открыть канал olcRTC. Проверьте встречу и сервер.",cancel);
     }
     internal async Task StartXray(Profile profile,string json,int port,CancellationToken cancel)
     {
@@ -106,13 +113,17 @@ internal sealed class TransportHost : IAsyncDisposable
         var child=Start(CoreKit.EngineFile(profile.Engine),"run","-format","json","-config","stdin:");
         await child.StandardInput.WriteAsync(json.AsMemory(),cancel);
         child.StandardInput.Close();
-        await RequireReady(()=>adapter?FindAdapter(profile.TunnelName)?.OperationalStatus==OperationalStatus.Up:TcpReady(port),
+        await RequireReady(()=>adapter?FindAdapter(profile.TunnelName)?.OperationalStatus==OperationalStatus.Up:ListenerOwner.IsReady(port,child.Id),
             TimeSpan.FromSeconds(30),adapter?"Не удалось запустить TUN. Проверьте права и Wintun.":"Не удалось создать локальный прокси.",cancel);
     }
     internal static NetworkInterface? FindAdapter(string alias)=>NetworkInterface.GetAllNetworkInterfaces()
         .FirstOrDefault(n=>n.Name.Equals(alias,StringComparison.OrdinalIgnoreCase));
-    private static bool TcpReady(int port)=>IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners()
-        .Any(ep=>ep.Address.Equals(IPAddress.Loopback)&&ep.Port==port);
+    private async Task CheckMeetingExit(CancellationToken cancel)
+    {
+        if(meeting?.HasExited==true && refused!=null &&
+            await Task.WhenAny(refused,Task.Delay(1000,cancel))==refused && await refused)
+            throw new ClientException("Сервис отклонил вход во встречу. Проверьте ссылку и права доступа. Повторные попытки остановлены.",false);
+    }
     private async Task RequireReady(Func<bool> ready,TimeSpan timeout,string error,CancellationToken cancel)
     {
         var clock=Stopwatch.StartNew();
@@ -126,6 +137,7 @@ internal sealed class TransportHost : IAsyncDisposable
             }
             await Task.Delay(170,cancel);
         }
+        await CheckMeetingExit(cancel);
         throw new ClientException(error);
     }
     internal async Task Supervise(Profile profile,CancellationToken cancel)
@@ -140,6 +152,7 @@ internal sealed class TransportHost : IAsyncDisposable
                 if(lost>=3)throw new ClientException("Адаптер остановлен.");
             }
         }
+        await CheckMeetingExit(cancel);
         throw new ClientException("Сетевое ядро завершило работу.");
     }
     public async ValueTask DisposeAsync()
