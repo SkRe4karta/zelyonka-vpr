@@ -1,0 +1,134 @@
+using System.Net;
+using System.Net.NetworkInformation;
+using System.Net.Sockets;
+using System.Runtime.InteropServices;
+using System.Security.Principal;
+using System.Text;
+
+namespace Zelyonka.Windows;
+
+// Real, explicit, bounded Windows adapter test. The broker owns the dynamic
+// WFP session and job, so a client disconnect also cancels the VPN locally.
+internal static class LabAdapter
+{
+    [DllImport("iphlpapi.dll")]
+    private static extern uint GetBestInterface(uint address, out uint index);
+
+    private static uint Route(string destination)
+    {
+        if (GetBestInterface(BitConverter.ToUInt32(IPAddress.Parse(destination).GetAddressBytes()), out uint index) != 0)
+            throw new NetworkInformationException();
+        return index;
+    }
+
+    internal static async Task<int> Test(Profile profile, string address, CancellationToken outer)
+    {
+        using var log = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false)) { AutoFlush = true };
+        if (!new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator))
+        { log.WriteLine("admin=0"); return 40; }
+        using var own = new Mutex(false, @"Local\zelyonka-vpr-" + WindowsIdentity.GetCurrent().User!.Value, out var created);
+        if (!created) { log.WriteLine("client_busy=1"); return 41; }
+        if (TransportHost.FindAdapter(profile.TunnelName) is { } existing)
+        {
+            log.WriteLine($"adapter_busy=1 state={existing.OperationalStatus} type={existing.NetworkInterfaceType} " +
+                $"v4={Convert.ToInt32(existing.Supports(NetworkInterfaceComponent.IPv4))} v6={Convert.ToInt32(existing.Supports(NetworkInterfaceComponent.IPv6))}");
+            return 41;
+        }
+        var original = Route("1.1.1.1");
+        log.WriteLine("if_before=" + original);
+        IPAddress? before = null;
+        try { before = await ExitCheck.ReadAsync(null, outer); }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or FormatException or InvalidDataException)
+        { log.WriteLine("baseline_https=0"); }
+        if (before == null) return 42;
+        profile.Access = AccessMode.Adapter;
+        var settings = new Preferences { AllowLan = true, AutoReconnect = false, UseIPv6 = false };
+        var policy = new RoutingPolicy { Mode = TrafficMode.All, OnFailure = FailPolicy.Selective };
+        using var end = CancellationTokenSource.CreateLinkedTokenSource(outer);
+        end.CancelAfter(TimeSpan.FromSeconds(98));
+        var ready = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        string? failure = null;
+        void Observe(SessionReply update)
+        {
+            if (update.Stage == ConnectionStage.Running) ready.TrySetResult(true);
+            if (update.Stage is ConnectionStage.Repair or ConnectionStage.Failed)
+            {
+                failure = update.FilterError is { } w ? $"wfp={w.Code:X8} step={w.Step} family={w.Family}" :
+                    update.Problem?.Contains("olcRTC", StringComparison.Ordinal) == true ? "rtc_failed=1" : "broker_failed=1";
+                ready.TrySetResult(false);
+            }
+        }
+        var run = SessionController.Exchange(new(profile, settings, policy, false), Observe, end.Token);
+        int result = 43;
+        try
+        {
+            var signal = await Task.WhenAny(ready.Task, run).WaitAsync(end.Token);
+            if (signal == run) Observe(await run);
+            if (signal == ready.Task && await ready.Task)
+            {
+                log.WriteLine("broker=running wfp=attached");
+                var adapter = TransportHost.FindAdapter(profile.TunnelName) ?? throw new NetworkInformationException();
+                var index = adapter.GetIPProperties().GetIPv4Properties().Index;
+                for (int i = 0; i < 25 && Route("1.1.1.1") != index; i++) await Task.Delay(200, end.Token);
+                bool routed = Route("1.1.1.1") == index && Route("9.9.9.9") == index && index != original;
+                log.WriteLine($"tun_route={Convert.ToInt32(routed)} if_tun={index}");
+                result = 44;
+                if (routed)
+                {
+                    result = 45;
+                    var ip = await ExitCheck.ReadAsync(null, end.Token);
+                    bool exitOk = profile.Engine == Engine.Xray ? !ip.Equals(before) : ip.Equals(IPAddress.Parse(address));
+                    log.WriteLine($"https=1 exit_expected={Convert.ToInt32(exitOk)}");
+                    result = 46;
+                    using var dns = CancellationTokenSource.CreateLinkedTokenSource(end.Token);
+                    dns.CancelAfter(TimeSpan.FromSeconds(12));
+                    var answers = await Dns.GetHostAddressesAsync("one.one.one.one", AddressFamily.InterNetwork, dns.Token);
+                    bool resolved = answers.Length > 0 && answers.All(Networks.IsPublic);
+                    bool stable = Route("1.1.1.1") == index && !run.IsCompleted && failure == null;
+                    log.WriteLine($"dns={Convert.ToInt32(resolved)} stable={Convert.ToInt32(stable)}");
+                    if (exitOk && resolved && stable) result = 0;
+                }
+            }
+        }
+        catch (Exception e) { log.WriteLine("test_error=" + e.GetType().Name); }
+        finally
+        {
+            end.Cancel();
+            try
+            {
+                var final = await run.WaitAsync(TimeSpan.FromSeconds(24));
+                if (final.Stage == ConnectionStage.Failed) Observe(final);
+            }
+            catch (Exception e) { log.WriteLine("stop_error=" + e.GetType().Name); result = 47; }
+            if (failure != null)
+            {
+                log.WriteLine(failure);
+                if (result == 0) result = 43;
+            }
+        }
+        bool restored = false;
+        for (int i = 0; i < 60; i++)
+        {
+            var remaining = TransportHost.FindAdapter(profile.TunnelName);
+            uint after = Route("1.1.1.1");
+            // PnP can retain an inactive Wintun object until this test process
+            // leaves. Require the physical route, a down/absent tunnel, and
+            // independently verify egress below. Report the PnP state as well.
+            restored = (remaining == null || remaining.OperationalStatus == OperationalStatus.Down) && after == original;
+            if (i is 0 or 20 or 59 || restored)
+                log.WriteLine($"if_after={after} adapter_after={remaining?.OperationalStatus.ToString() ?? "None"}");
+            if (restored) break;
+            await Task.Delay(250);
+        }
+        log.WriteLine($"restored={Convert.ToInt32(restored)}");
+        try
+        {
+            using var check = new CancellationTokenSource(TimeSpan.FromSeconds(14));
+            var outside = await ExitCheck.ReadAsync(null, check.Token);
+            log.WriteLine($"after_https=1 original_exit={Convert.ToInt32(outside.Equals(before))}");
+            if (!outside.Equals(before)) return 49;
+        }
+        catch (Exception) { log.WriteLine("after_https=0"); return 49; }
+        return restored ? result : 48;
+    }
+}

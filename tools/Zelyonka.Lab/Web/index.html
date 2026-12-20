@@ -25,6 +25,7 @@
 <div @LAPTOP_TESTS@>
 <div class="actions"><button data-run="pc-login">Проверить вход</button><button data-run="pc-copy">Передать ZIP</button><button data-run="pc-audit">Проверить сборку</button></div>
 <div class="actions"><button data-run="pc-import">Передать профили VPS</button></div>
+<div class="actions"><button data-run="pc-sync">Сверить и обновить канал Телемоста</button></div>
 </div>
 <output role="status"></output>
 </section>
@@ -33,6 +34,13 @@
 <h2><span>↗</span>Трафик с ноутбука</h2>
 <p>Для собственных профилей проверяется ключ SSH через туннель без авторизации. Один запрос HTTPS к 1.1.1.1 проверяет выход в интернет. Адаптеры и прокси Windows не меняются.</p>
 <div class="actions"><button data-run="pc-wg">Тест WireGuard</button><button data-run="pc-awg">Тест AmneziaWG</button><button data-run="pc-rtc">Тест olcRTC</button><button data-run="pc-xray">Тест Xray по ссылке выше</button></div>
+<output role="status"></output>
+</section>
+<section @ADAPTER_TESTS@>
+<h2>Проверка VPN на ноутбуке</h2>
+<p>На время теста весь внешний трафик IPv4 ноутбука пойдёт через выбранный VPN. Включатся Wintun и WFP. Локальная сеть останется доступна. Отключение по таймеру или при завершении проверки.</p>
+<label><input id="live" type="checkbox"> Разрешаю временно изменить сеть ноутбука для одного теста</label>
+<div class="actions"><button data-run="live-wg">VPN WireGuard</button><button data-run="live-awg">VPN AmneziaWG</button><button data-run="live-rtc">VPN Телемост</button><button data-run="live-xray">VPN Xray из подписки</button></div>
 <output role="status"></output>
 </section>
 <section id="server">
@@ -47,6 +55,18 @@
 </div>
 <label>Пароль SSH сервера<input id="vpass" type="password" autocomplete="off" placeholder="Только для одной операции"></label>
 <div class="actions"><button class="primary" data-run="review">Проверить до установки</button><button data-run="status">Статус службы</button><button data-run="counters">Счётчики служб</button></div>
+<div class="actions"><button data-run="measure">Сопоставить тест этого ПК и счётчики VPS</button></div>
+<div class="actions"><button data-run="peer">Сравнить ответы UDP по сети и на VPS</button></div>
+<div class="actions"><button data-run="filtermap">Проверить цепочки nftables</button></div>
+<div @INGRESS@>
+<label><input id="allowport" type="checkbox"> Разрешаю входящий IPv4 на выбранный UDP-порт профиля в цепочке inet <code id="inet">@CHAIN@</code>. Правило привязывается к внешнему интерфейсу и перезапускам службы.</label>
+<button data-run="ingress">Применить правило UDP</button>
+</div>
+<div id="rtc-tools" hidden>
+<label><input id="rtc-ok" type="checkbox"> Разрешаю перезапуск службы olcRTC. Ссылка и ключ останутся прежними.</label>
+<div class="actions"><button data-run="rtc-restart">Перезапустить olcRTC</button><button data-run="rtc-ice">Выбрать внешний IPv4 для ICE</button><button data-run="rtc-auto">Вернуть автоматический ICE</button></div>
+<div class="actions"><button data-run="rtc-data">DataChannel</button><button data-run="rtc-sei">SEI</button><button data-run="rtc-light">VP8 · 20 кадров</button><button data-run="rtc-single">VP8 · 25 кадров</button><button data-run="rtc-small">VP8 · 384 байта</button><button data-run="rtc-vp8">VP8 · 30 кадров</button></div>
+</div>
 <output role="status"></output>
 <div id="approval" hidden>
 <p>Для установки ещё раз введите пароль SSH сервера. Ключи профиля шифруются средствами Windows для текущего пользователя.</p>

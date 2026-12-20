@@ -23,10 +23,14 @@ internal sealed class TransportHost : IAsyncDisposable
     private int meetingPort;
     private int proxyPort;
     private readonly CoreKit kit;
+    private readonly LabSignals? metrics;
+    private readonly List<Task> collectors = [];
     internal bool Exited => children.Any(p => p.HasExited);
-    internal TransportHost(CoreKit cores)
+    internal bool MeetingReady => meeting != null && !meeting.HasExited && ListenerOwner.IsReady(meetingPort, meeting.Id);
+    internal TransportHost(CoreKit cores, LabSignals? diagnostic = null)
     {
         kit = cores;
+        metrics = diagnostic;
         job = CreateJobObjectW(0, null);
         var limits = new ExtendedLimits { Basic = new BasicLimits { Flags = 0x2000 } };
         if (job.IsInvalid || !SetInformationJobObject(job, 9, ref limits, (uint)Marshal.SizeOf<ExtendedLimits>()))
@@ -50,12 +54,18 @@ internal sealed class TransportHost : IAsyncDisposable
             throw new ClientException("Ядро не удалось привязать к сеансу. Запуск остановлен.");
         }
         children.Add(child);
-        _ = Drain(child.StandardOutput.BaseStream);
+        if (metrics != null)
+            collectors.Add(metrics.Collect(child.StandardOutput.BaseStream));
+        else
+            _ = Drain(child.StandardOutput.BaseStream);
         if (name == CoreKit.Rtc)
         {
             meeting = child;
-            observations = signals.ObserveAsync(child.StandardError.BaseStream);
+            observations = metrics?.Collect(child.StandardError.BaseStream) ?? signals.ObserveAsync(child.StandardError.BaseStream);
+            if (metrics != null) collectors.Add(observations);
         }
+        else if (metrics != null)
+            collectors.Add(metrics.Collect(child.StandardError.BaseStream));
         else
             _ = Drain(child.StandardError.BaseStream);
         return child;
@@ -107,7 +117,9 @@ internal sealed class TransportHost : IAsyncDisposable
             await pipe.WaitForConnectionAsync(timeout.Token);
             if (!ChannelIdentity.ClientIs(pipe, process.Id))
                 throw new ClientException("Конфигурацию запросил посторонний процесс.");
-            var config = Encoding.UTF8.GetBytes(RtcConfig.Build(options, bridge));
+            string text = RtcConfig.Build(options, bridge);
+            if (metrics != null) text = text.Replace("\"debug\": false", "\"debug\": true", StringComparison.Ordinal);
+            var config = Encoding.UTF8.GetBytes(text);
             try
             {
                 await pipe.WriteAsync(config, timeout.Token);
@@ -143,7 +155,7 @@ internal sealed class TransportHost : IAsyncDisposable
             proxyPort = port;
     }
     internal static NetworkInterface? FindAdapter(string alias) => NetworkInterface.GetAllNetworkInterfaces()
-        .FirstOrDefault(n => n.Name.Equals(alias, StringComparison.OrdinalIgnoreCase));
+        .FirstOrDefault(n => n.Name.Equals(alias, StringComparison.OrdinalIgnoreCase) && !AdapterSlot.Retired(n));
     private async Task CheckMeetingExit(CancellationToken cancel)
     {
         if (meeting?.HasExited == true && observations != null)
@@ -233,6 +245,7 @@ internal sealed class TransportHost : IAsyncDisposable
                 // On Windows a listening socket can disappear slightly later
                 // than its process. Never kill a process that reused the port.
                 await ListenerOwner.WaitForRelease(proxyPort, meetingPort, stop.Token).ConfigureAwait(false);
+                if (collectors.Count > 0) await Task.WhenAll(collectors).WaitAsync(stop.Token).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
             {

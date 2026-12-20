@@ -1,4 +1,6 @@
 using System.Net;
+using System.Diagnostics;
+using System.Text.RegularExpressions;
 using System.Security.Cryptography;
 using Zelyonka.Windows;
 
@@ -97,6 +99,121 @@ internal sealed class Deployment(IPAddress address, string pin, CoreKit kit)
             lines.Add(profile.Engine + " · " + string.Join("   ", data.Select(p => $"{p.Key}={p.Value}")));
         }
         return new(lines.Count > 0 ? string.Join("\n", lines) : "Нет служб стенда.");
+    }
+
+    internal async Task<Outcome> Ingress(Input input, string target, CancellationToken ct)
+    {
+        var state = vault.Load();
+        var server = Target(state);
+        var profile = state.Profiles.Single(p => p.Engine == Parse(input.Engine));
+        if (!input.Confirm || input.Ticket != target || profile.Tab != 1 || input.Port != profile.Port)
+            throw new ClientException("Сверьте протокол, порт профиля и цепочку.");
+        var parts = target.Split('/');
+        if (!await RemoteHost.OpenIngressAsync(server, input.Secret, profile, parts[0], parts[1], ct))
+            throw new ClientException("Сервер не подтвердил правило.");
+        return new($"Подтверждено · inet {target} · UDP {profile.Port} · {profile.TunnelName}");
+    }
+
+    internal async Task<Outcome> Conference(Input input, string task, CancellationToken ct)
+    {
+        var state = vault.Load();
+        var server = Target(state);
+        var profile = state.Profiles.Single(p => p.Engine == Engine.OlcRtc);
+        if (!input.Confirm || input.Engine != "rtc" || profile.PendingInstall || profile.PendingMeeting != null)
+            throw new ClientException("Сначала сверьте статус службы olcRTC и подтвердите перезапуск.");
+        var action = HostAction.Restart;
+        if (task != "rtc-restart")
+        {
+            var edit = state.Copy(profile);
+            var options = edit.Rtc!;
+            if (options.Service != ServiceKind.Telemost) throw new ClientException("Нужна комната Телемоста.");
+            if (task is "rtc-auto" or "rtc-ice")
+                options.ServerIceAddress = task == "rtc-ice" ? address.ToString() : "";
+            else
+            {
+                options.Transport = task switch { "rtc-data" => RtcTransport.DataChannel, "rtc-sei" => RtcTransport.Sei, _ => RtcTransport.Vp8 };
+                (options.Frames, options.BatchSize, options.MaxPayload) = task switch
+                {
+                    "rtc-light" => (20, 8, 960),
+                    "rtc-single" => (25, 1, 0),
+                    "rtc-small" => (30, 1, 384),
+                    _ => (30, 64, 0)
+                };
+            }
+            if (RtcConfig.Build(options) == RtcConfig.Build(profile.Rtc!))
+                throw new ClientException("Этот режим уже выбран.");
+            ManagedService.Stage(profile, edit);
+            vault.Save(state);
+            action = HostAction.ReplaceMeeting;
+        }
+        return Save(state, profile, await RemoteHost.ManageAsync(server, input.Secret, 25, profile, action, ct));
+    }
+
+    internal async Task<Outcome> FilterMap(Input input, CancellationToken ct)
+    {
+        var state = vault.Load();
+        return new(await RemoteHost.FilterMapAsync(Target(state), input.Secret, state.Profiles.First(p=>p.Engine == Engine.WireGuard), ct));
+    }
+
+    internal async Task<Outcome> Peer(Input input, CancellationToken ct)
+    {
+        var state = vault.Load();
+        var server = Target(state);
+        var profile = state.Profiles.Single(p => p.Engine == Parse(input.Engine));
+        if (profile.Engine is not (Engine.WireGuard or Engine.AmneziaWG) || profile.Host != server.Address)
+            throw new ClientException("Проверка доступна для управляемого профиля WireGuard или AmneziaWG.");
+        var before = await RemoteHost.CountersAsync(server, input.Secret, 20, profile, ct);
+        int outside = await PeerProbe.Network(kit, profile, ct);
+        var after = await RemoteHost.CountersAsync(server, input.Secret, 20, profile, ct);
+        var batch = await PeerProbe.Batch(kit, profile, ct);
+        try
+        {
+            int inside = await RemoteHost.TestLocalPeerAsync(server, input.Secret, profile, batch, ct);
+            return new($"Получено по сети, байт · {outside}\nОтвет на самом VPS, байт · {inside}\n" +
+                $"Вход · {after["INPUT"] - before["INPUT"]} пакетов, {after["input_bytes"] - before["input_bytes"]} байт",
+                Ok: outside > 0 && inside > 0);
+        }
+        finally { CryptographicOperations.ZeroMemory(batch); }
+    }
+
+    internal async Task<Outcome> Measure(Input input, CancellationToken ct)
+    {
+        var state = vault.Load();
+        var server = Target(state);
+        var engine = Parse(input.Engine);
+        var profile = state.Profiles.Single(p => p.Engine == engine);
+        var first = await RemoteHost.CountersAsync(server, input.Secret, 20, profile, ct);
+        var exe = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(kit.Location(CoreKit.Xray))!, "..", "Zelyonka.exe"));
+        var start = new ProcessStartInfo(exe) {
+            ArgumentList = { "--lab-signals", address.ToString(), input.Engine },
+            UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true
+        };
+        var observe = RemoteHost.CountersAsync(server, input.Secret, 20, profile, ct, observeTraffic: true);
+        await Task.Delay(2500, ct);
+        using var process = Process.Start(start) ?? throw new ClientException("Сборка не запустилась.");
+        string events;
+        try
+        {
+            var stdout = process.StandardOutput.ReadToEndAsync(ct);
+            var stderr = process.StandardError.BaseStream.CopyToAsync(Stream.Null, ct);
+            await process.WaitForExitAsync(ct);
+            await stderr;
+            events = (await stdout).Trim();
+            if (events.Length > 2048 || !Regex.IsMatch(events, @"\Aresult=[0-9]+( [a-z0-9_]+=[0-9]+)*\z"))
+                events = "Этап " + process.ExitCode;
+        }
+        finally { if (!process.HasExited) process.Kill(entireProcessTree: true); }
+        var during = await observe;
+        var last = await RemoteHost.CountersAsync(server, input.Secret, 20, profile, ct);
+        var delta = new[] { "INPUT", "input_bytes", "checksum_errors", "FORWARD", "nat", "rx", "tx", "in_bytes", "out_bytes" }
+            .Where(k => first.ContainsKey(k) && last.ContainsKey(k))
+            .Select(k => k + "=" + (last[k] - first[k]));
+        var line = during.TryGetValue("udp_in", out var incoming)
+            ? $"UDP за 14 с · вход {incoming}, выход {during["udp_out"]}\n" : "";
+        if (during.TryGetValue("trace_samples", out var seen))
+            line += $"HTTPS на VPS · замеров {seen}, отправлено {during["trace_tx"]}, получено {during["trace_rx"]} байт\n";
+        return new($"{engine} · {events}\n" + line + "Изменение · " + string.Join(" ", delta) +
+            "\nИтог · " + string.Join(" ", last.Select(p => $"{p.Key}={p.Value}")), Ok: process.ExitCode == 0);
     }
 
     private Outcome Save(ClientState state, Profile profile, ServiceReport result)

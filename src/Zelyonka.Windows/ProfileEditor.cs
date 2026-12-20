@@ -117,7 +117,8 @@ internal sealed partial class MainWindow
         if (p.Tab == 1)
             actions.AddViews(Gap(7), Row("Экспорт .conf", "Файл содержит закрытые ключи", () => ExportWire(p), "file", "line"));
         if (p.Engine == Engine.OlcRtc)
-            actions.AddViews(Gap(7), Row("Экспорт для сервера", "Конфигурация olcRTC с ключом встречи", () => ExportRtc(p), "file", "line"));
+            actions.AddViews(Gap(7), Row("Проверить канал HTTPS", "Проверка через встречу без смены маршрутов Windows", () => Safe(() => CheckMeeting(p)), "globe", "line"),
+                Gap(7), Row("Экспорт для сервера", "Конфигурация olcRTC с ключом встречи", () => ExportRtc(p), "file", "line"));
         actions.AddViews(Gap(15), ActionButton(p.Archived ? "Восстановить" : "Переместить в архив", () =>
         {
             Commit(state =>
@@ -196,6 +197,41 @@ internal sealed partial class MainWindow
         File.WriteAllText(dialog.FileName, text.Replace("\r\n", "\n"), new UTF8Encoding(false));
         Toast("Файл сохранён.");
     }
+    private void CheckMeeting(Profile p)
+    {
+        if (p.PendingInstall || p.PendingMeeting != null)
+            throw new ClientException("Сначала проверьте статус службы на VPS.");
+        if (session.Busy)
+            throw new ClientException("Перед проверкой встречи отключите текущий сеанс.");
+        var options = Data.Copy(p.Rtc!);
+        var target = p.Managed ? Data.Servers.Single(s => s.Id == p.ServerId).Address : "";
+        Confirm("Проверить канал встречи?",
+            "Клиент войдёт во встречу, запросит внешний IP через olcRTC у Cloudflare (1.1.1.1) и выйдет. " +
+            "Адаптер, DNS и прокси Windows останутся без изменений. Проверка не применяет правила маршрутизации.",
+            "Проверить", () => Work("Проверяю передачу HTTPS через olcRTC…", async ct =>
+            {
+                var bridge = TransportHost.NewBridge(0);
+                await using var worker = new TransportHost(kit);
+                await worker.StartRtc(options, bridge, ct);
+                try
+                {
+                    var observed = await ExitCheck.ReadAsync(bridge, ct);
+                    if (!worker.MeetingReady)
+                        throw new ClientException("Канал встречи закрылся во время проверки.");
+                    if (!System.Net.IPAddress.TryParse(target, out var expected))
+                        return "HTTPS через встречу работает. Адрес выхода не сверялся.";
+                    if (!observed.Equals(expected))
+                        throw new ClientException("HTTPS работает, но внешний IP отличается от адреса VPS. Проверьте NAT и маршрут.");
+                    return "HTTPS через встречу работает. Внешний IP совпал с VPS.";
+                }
+                catch (Exception e) when (!ct.IsCancellationRequested &&
+                    e is HttpRequestException or OperationCanceledException or InvalidDataException)
+                {
+                    throw new ClientException("Канал встречи открылся, но проверить HTTPS через него не удалось.");
+                }
+            }, message => { Log(message); Toast(message); }));
+    }
+
     private void CheckProfile(Profile p)
     {
         var policy = Data.Copy(Data.Policy(p));

@@ -50,7 +50,7 @@ internal sealed class Laptop
         client.ConnectionInfo.Timeout = TimeSpan.FromSeconds(15);
         try { await client.ConnectAsync(ct); }
         catch (Exception) when (changed) { throw new ClientException("Ключ ноутбука изменился. Вход отменён."); }
-        catch (SshAuthenticationException) { throw new ClientException("Ноутбук не принял временный ключ."); }
+        catch (SshAuthenticationException) { throw new ClientException("Ноутбук не принял ключ стенда."); }
     }
 
     private static async Task<string> Run(SshClient client, string task, CancellationToken ct, byte[]? body = null)
@@ -59,7 +59,7 @@ internal sealed class Laptop
         // In particular, never interpolate the subscription or profile data.
         using var cmd = client.CreateCommand("powershell.exe -NoLogo -NoProfile -NonInteractive -Command \"" +
             "$ErrorActionPreference='Stop';" + task.ReplaceLineEndings(" ") + "\"");
-        cmd.CommandTimeout = TimeSpan.FromMinutes(3);
+        cmd.CommandTimeout = TimeSpan.FromSeconds(205);
         var work = cmd.ExecuteAsync(ct);
         if (body != null)
         {
@@ -88,6 +88,15 @@ internal sealed class Laptop
                 31 or 32 or 33 or 34 => "Проверка содержимого сборки не пройдена.",
                 36 => "Ошибка проверки WPF. Отчёт сохранён на ноутбуке.",
                 37 => "Ошибка проверки локального прокси. Отчёт сохранён на ноутбуке.",
+                39 => "Конфигурация встречи отличается. Сверьте профиль ноутбука и VPS.",
+                40 => "Для проверки адаптера нужен сеанс администратора.",
+                41 => "Сначала отключите другой сеанс клиента на ноутбуке.",
+                42 => "Недоступен исходный адрес выхода для сравнения.",
+                43 => "Не удалось запустить защищённый адаптер.",
+                44 => "Windows не выбрала маршрут через VPN.",
+                45 => "Запрос HTTPS через адаптер не прошёл.",
+                46 => "Не подтверждены адрес выхода, DNS или состояние сеанса.",
+                47 or 48 or 49 => "Проверьте отключение и восстановление сети на ноутбуке.",
                 _ => "Ноутбук остановил проверку · этап " + cmd.ExitStatus
             });
         return cmd.Result.Trim();
@@ -200,13 +209,21 @@ internal sealed class Laptop
 
     private async Task<Outcome> Profiles(SshClient client, string mode, string url, CancellationToken ct)
     {
+        bool live = mode.StartsWith("live-", StringComparison.Ordinal);
+        if (live) mode = mode[5..];
         string arg = mode switch
         {
-            "import" => "--lab-import " + server,
-            "wg" or "awg" or "rtc" or "xray" => "--lab-check " + server + " " + mode,
+            "import" when !live => "--lab-import " + server,
+            "sync" when !live => "--lab-rtc-sync " + server,
+            "wg" or "awg" or "rtc" or "xray" => (live ? "--lab-adapter " : "--lab-check ") + server + " " + mode,
             _ => throw new ClientException("Нет такой операции.")
         };
         byte[]? data = null;
+        if (mode == "sync")
+        {
+            var profile = ProfileVault.Lab(server).Load().Profiles.Single(p => p.Engine == Engine.OlcRtc);
+            data = JsonSerializer.SerializeToUtf8Bytes(MeetingTuning.From(profile));
+        }
         if (mode == "import")
         {
             var state = ProfileVault.Lab(server).Load();
@@ -222,17 +239,32 @@ internal sealed class Laptop
                 $start=New-Object Diagnostics.ProcessStartInfo;
                 $start.FileName=$exe;$start.Arguments='{{arg}}';
                 $start.UseShellExecute=$false;$start.CreateNoWindow=$true;$start.RedirectStandardInput=$true;
+                $start.RedirectStandardOutput=$true;
                 $p=[Diagnostics.Process]::Start($start);
+                $reading=$p.StandardOutput.ReadToEndAsync();
                 try{ {{(data == null ? "" : "[Console]::OpenStandardInput().CopyTo($p.StandardInput.BaseStream);")}} }
                 finally{$p.StandardInput.Close()};
-                if(!$p.WaitForExit(150000)){exit 38};
+                if(!$p.WaitForExit(184000)){if(!$p.HasExited){$p.Kill()};exit 38};
+                if({{(live ? "$true" : "$false")}}){
+                    $summary=$reading.GetAwaiter().GetResult().Trim();
+                    if($summary.Length -gt 2048 -or $summary -notmatch '^[a-zA-Z0-9_ =\r\n]*$'){exit 38};
+                    'result='+$p.ExitCode; $summary; exit 0
+                };
                 if($p.ExitCode -ne 0){exit $p.ExitCode};
                 'ok'
                 """, ct, data);
+            if (live)
+            {
+                if (output.Length > 2100 || !Regex.IsMatch(output, @"\Aresult=[0-9]+[a-zA-Z0-9_ =\r\n]*\z"))
+                    throw new ClientException("Нет отчёта о работе адаптера.");
+                bool ok = output.StartsWith("result=0\n", StringComparison.Ordinal) || output.StartsWith("result=0\r\n", StringComparison.Ordinal);
+                return new(mode.ToUpperInvariant() + " · " + output, Ok: ok && output.Contains("restored=1", StringComparison.Ordinal));
+            }
             if (output != "ok") throw new ClientException("Нет подтверждения от ноутбука.");
             return new(mode switch
             {
                 "import" => "Тестовые профили переданы по SSH и сохранены через DPAPI на ноутбуке.",
+                "sync" => "Канал Телемоста на ноутбуке совпадает с конфигурацией VPS. Ссылка и ключ сохранены.",
                 "xray" => "Первый профиль Xray · получен ответ HTTPS через локальный прокси.",
                 _ => $"{mode.ToUpperInvariant()} · получен ответ HTTPS. Внешний IP совпал с VPS."
             });

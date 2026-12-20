@@ -28,20 +28,145 @@ current=$(digest)
 if [ -f "$folder/transition" ] && [ "$action" != restart ]; then exit 31; fi
 case "$action" in
     status) ;;
-    counters)
+    ingress)
+        # Only the exact installer-generated network hook may be extended.
+        port=$6
+        case "$port" in ''|*[!0-9]*) exit 25 ;; esac
+        systemctl is-active --quiet "$unit.service" || exit 24
+        test -f "$folder/network" && test ! -L "$folder/network" || exit 25
+        test -d "/sys/class/net/$unit" && test -s "/run/$unit.wan" || exit 25
+        wan=$(cat "/run/$unit.wan")
+        command -v python3 >/dev/null && command -v nft >/dev/null || exit 36
+        file="$folder/ingress.py"
+        test ! -L "$file" || exit 25
+        tmp=$(mktemp "$folder/helper.XXXXXXXX")
+        next=$(mktemp "$folder/hook.XXXXXXXX")
+        trap 'if [ -f "$tmp" ]; then unlink "$tmp"; fi; if [ -f "$next" ]; then unlink "$next"; fi' EXIT
+        cat > "$tmp"
+        printf '%s  %s\n' "$7" "$tmp" | sha256sum -c - >/dev/null || exit 22
+        if [ -e "$file" ]; then cmp -s "$file" "$tmp" || exit 25; fi
+        checksum=$(sha256sum "$folder/network" | awk '{print $1}')
+        if [ "$checksum" = "$8" ] || [ "$checksum" = "$9" ]; then
+            sed '/^if .*then unlink .*wan/i\python3 -I "$folder/ingress.py" "$op" "$unit" "$wan" "$port"' "$folder/network" > "$next"
+            /bin/sh -n "$next" || exit 25
+            test "$(grep -c 'ingress.py' "$next")" = 1 || exit 25
+        else
+            sed '/^python3 -I .*ingress.py/d' "$folder/network" > "$next"
+            sum=$(sha256sum "$next" | awk '{print $1}')
+            { [ "$sum" = "$8" ] || [ "$sum" = "$9" ]; } && test -f "$file" || exit 25
+            : > "$next"
+        fi
+        python3 -I "$tmp" up "$unit" "$wan" "$port" || exit 36
+        python3 -I "$tmp" check "$unit" "$wan" "$port" || exit 36
+        if [ ! -e "$file" ]; then mv "$tmp" "$file"; fi
+        if [ -s "$next" ]; then mv -f "$next" "$folder/network"; fi
+        echo 'zv=ingress'
+        exit 0
+        ;;
+    filtermap)
+        # Report base-chain policy and placement, without dumping user rules.
+        if ! command -v nft >/dev/null; then echo unavailable; exit 0; fi
+        nft -j list ruleset | python3 -I -c '
+import json, sys, re
+objects = json.load(sys.stdin)["nftables"]
+for o in objects:
+    c = o.get("chain", {})
+    if c.get("family") not in ("inet","ip") or c.get("hook") not in ("input","forward","output"):
+        continue
+    names = [c[k] for k in ("family","table","name","hook","policy")]
+    if not all(re.fullmatch(r"[a-zA-Z0-9_-]{1,48}", x) for x in names):
+        continue
+    rules = [r["rule"] for r in objects if "rule" in r and all(r["rule"].get(k) == c[k] for k in ("family","table")) and r["rule"]["chain"] == c["name"]]
+    closes = sum(any("drop" in e or "reject" in e for e in r.get("expr",[])) for r in rules)
+    print(*names, int(c["prio"]), len(rules), closes)
+'
+        exit 0
+        ;;
+    checklocal)
+        # A single diagnostic batch of encrypted client datagrams. Only the
+        # managed local UDP listener is eligible. No forwarding or payload logs.
+        port=$6
+        case "$port" in ''|*[!0-9]*) exit 25 ;; esac
+        test "$port" -ge 1024 && test "$port" -le 65535 || exit 25
+        grep -q "^port=$port$" "$folder/network" || exit 25
+        test -d "/sys/class/net/$unit" || exit 25
+        python3 -I -c '
+import socket, sys
+with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+    s.connect(("127.0.0.1", int(sys.argv[1])))
+    s.settimeout(3)
+    for packet in range(9):
+        prefix = sys.stdin.buffer.read(2)
+        if not prefix:
+            break
+        n = int.from_bytes(prefix, "big")
+        if not 0 < n <= 2048:
+            sys.exit(25)
+        data = sys.stdin.buffer.read(n)
+        if len(data) != n:
+            sys.exit(25)
+        s.send(data)
+    try:
+        print(len(s.recv(4096)))
+    except socket.timeout:
+        print(0)
+' "$port"
+        exit 0
+        ;;
+    counters|observe)
         # The ownership, unit, and digest checks above apply here as well.
         # Return only numbers. Never expose peer keys, logs or endpoint addresses.
         restarts=$(systemctl show -p NRestarts --value "$unit.service")
         printf 'restarts=%s\n' "$restarts"
         stats="/sys/class/net/$unit/statistics"
         if [ -d "$stats" ]; then
+            if [ "$action" = observe ]; then
+                port=$8
+                case "$port" in ''|*[!0-9]*) exit 25 ;; esac
+                test "$port" -ge 1024 && test "$port" -le 65535 || exit 25
+                grep -q "^port=$port$" "$folder/network" || exit 25
+                if command -v tcpdump >/dev/null && command -v timeout >/dev/null; then
+                    # Restrict to this service on its uplink. Only emit packet
+                    # counts per direction, never endpoints or payloads.
+                    wan=$(cat "/run/$unit.wan")
+                    timeout 14 tcpdump -p -nn -t -q -s 48 -i "$wan" -c 1000 "ip and udp port $port" 2>/dev/null |
+                      awk -v end="[.]"$port"$" '
+                        $1=="IP" && $2 ~ end {outgoing++}
+                        $1=="IP" && substr($4,1,length($4)-1) ~ end {incoming++}
+                        END {print "udp_in=" (incoming+0); print "udp_out=" (outgoing+0)}'
+                fi
+            fi
             printf 'rx=%s\ntx=%s\n' "$(cat "$stats/rx_packets")" "$(cat "$stats/tx_packets")"
             printf 'rx_errors=%s\n' "$(cat "$stats/rx_errors")"
+            if command -v nft >/dev/null; then
+                nft list ruleset 2>/dev/null | awk '
+                  /hook input / {inc++; if ($0 ~ /policy drop/) drop++}
+                  /hook output / {out++; if ($0 ~ /policy drop/) dropout++}
+                  /hook forward / {fwd++}
+                  END {print "nft_in=" (inc+0);print "nft_drop=" (drop+0);print "nft_out=" (out+0);print "nft_dropout=" (dropout+0);print "nft_forward=" (fwd+0)}'
+            fi
+            if command -v iptables-legacy-save >/dev/null; then
+                iptables-legacy-save -c 2>/dev/null | awk '
+                  /^:INPUT DROP/ {policy=1}
+                  /-A INPUT / && /-j (REJECT|DROP)/ {n++}
+                  END {print "legacy_drop=" (policy+0);print "legacy_deny=" (n+0)}'
+            fi
+            if command -v iptables-nft-save >/dev/null; then
+                iptables-nft-save -c 2>/dev/null | awk '
+                  /-A INPUT / && /-j (REJECT|DROP)/ {n++}
+                  END {print "nft_deny=" (n+0)}'
+            fi
+            ip -4 rule show | awk 'END {print "policy_rules=" NR}'
+            awk '$1=="Udp:" && $2=="InDatagrams" { for(i=2;i<=NF;i++) if($i=="InErrors") c=i; next }
+                 $1=="Udp:" && c && $c ~ /^[0-9]+$/ {printf "udp_errors=%.0f\n", $c}' /proc/net/snmp
+            ss -H -uan "sport = :$8" | awk 'END {print "bound=" NR}'
             for chain in INPUT FORWARD; do
                 iptables -w 4 -t filter -nvxL "$chain" | awk -v unit="$unit" -v key="$chain" '
-                    index($0, "/* " unit " */") {sum+=$1; n++}
-                    END {printf "%s=%.0f\n%s_rules=%d\n", key, sum, key, n}'
+                    index($0, "/* " unit " */") {sum+=$1; bytes+=$2; n++}
+                    END {printf "%s=%.0f\n%s_rules=%d\n", key, sum, key, n; if(key=="INPUT") printf "input_bytes=%.0f\n", bytes}'
             done
+            awk '$1=="Udp:" && $2=="InDatagrams" { for(i=2;i<=NF;i++) if($i=="InCsumErrors") c=i; next }
+                 $1=="Udp:" && c && $c ~ /^[0-9]+$/ {printf "checksum_errors=%.0f\n", $c}' /proc/net/snmp
             iptables -w 4 -t nat -nvxL POSTROUTING | awk -v unit="$unit" '
                 index($0, "/* " unit " */") {sum+=$1; n++}
                 END {printf "nat=%.0f\nnat_rules=%d\n", sum, n}'
@@ -75,6 +200,8 @@ with socket.socket(socket.AF_UNIX) as s:
                     print(name + "=" + str(int(v)))
             if k == b"last_handshake_time_sec" and v.isdigit():
                 print("handshake=" + str(int(int(v) > 0)))
+            if k == b"endpoint":
+                print("endpoint=" + str(int(bool(v))))
             if k == b"public_key":
                 print("peer_ok=" + str(int(hashlib.sha256(base64.b64encode(bytes.fromhex(v.decode("ascii")))).hexdigest() == sys.argv[2])))
 PY
@@ -82,6 +209,25 @@ PY
         else
             pid=$(systemctl show -p MainPID --value "$unit.service")
             if [ "$pid" -gt 0 ] && command -v ss >/dev/null; then
+                if [ "$action" = observe ]; then
+                    # Restrict the measurement to this unit's HTTPS lab probe.
+                    # Only TCP byte totals are reported. Do not collect payloads.
+                    i=0
+                    while [ "$i" -lt 55 ]; do
+                        ss -HtnipO 'dst 1.1.1.1 and dport = :443' 2>/dev/null || :
+                        i=$((i + 1))
+                        sleep 0.6
+                    done | awk -v pid="$pid" '
+                        index($0, "pid=" pid ",") {
+                            seen++
+                            for(i=1;i<=NF;i++) {
+                                split($i,val,":")
+                                if(val[1]=="bytes_sent" && val[2]+0>sent) sent=val[2]+0
+                                if(val[1]=="bytes_received" && val[2]+0>recv) recv=val[2]+0
+                            }
+                        }
+                        END {print "trace_samples=" (seen+0); print "trace_tx=" (sent+0); print "trace_rx=" (recv+0)}'
+                fi
                 ss -Htanp | awk -v pid="$pid" 'index($0, "pid=" pid ",") && $1=="ESTAB" {n++} END {print "tcp=" (n+0)}'
                 ss -Huanp | awk -v pid="$pid" 'index($0, "pid=" pid ",") {n++} END {print "udp=" (n+0)}'
             fi

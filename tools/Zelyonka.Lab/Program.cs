@@ -4,6 +4,13 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using Zelyonka.Lab;
 
+if (args is ["record-host", var ip, var fingerprint, var path] && IPAddress.TryParse(ip, out var remote))
+{
+    using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(16));
+    try { await StandKey.Record(remote, fingerprint, path, timeout.Token); Console.WriteLine("OK"); }
+    catch (Exception ex) { Console.WriteLine(LabTests.Explain(ex)); Environment.ExitCode = 1; }
+    return;
+}
 if (args is ["probe", var address] && IPAddress.TryParse(address, out var host))
 {
     try { Console.WriteLine(await LabTests.PublicKey(host, CancellationToken.None)); }
@@ -29,9 +36,13 @@ using (kit.OpenVerified(CoreKit.Xray)) { }
 var vps = Address("--vps");
 var laptop = Address("--laptop");
 string pin = Pin("--pin");
+var chain = options.GetValueOrDefault("--inet-input", "");
+if (chain != "" && !Regex.IsMatch(chain, @"\A[A-Za-z][A-Za-z0-9_]{0,40}/[A-Za-z][A-Za-z0-9_]{0,40}\z"))
+    throw new ArgumentException("Expected table/chain");
 var deploy = vps == null ? null : new Deployment(vps, pin, kit);
 var second = laptop != null && vps != null && options.ContainsKey("--key") ?
     new Laptop(laptop, vps, Pin("--laptop-pin"), options) : null;
+bool adapterTests = second != null && options.GetValueOrDefault("--adapter-tests") == "on";
 var builder = WebApplication.CreateSlimBuilder(new WebApplicationOptions { Args = [], EnvironmentName = "Production" });
 builder.Logging.ClearProviders();
 builder.Configuration.Sources.Clear();
@@ -52,7 +63,10 @@ string FileText(string name)
 var html = FileText("index.html").Replace("@CSRF@", csrf)
     .Replace("@VPS@", vps?.ToString() ?? "не задан")
     .Replace("@PIN@", pin == "" ? "Нет закреплённого ключа" : pin)
+    .Replace("@CHAIN@", chain)
+    .Replace("@INGRESS@", chain.Length == 0 ? "hidden" : "")
     .Replace("@LAPTOP_TESTS@", second == null ? "hidden" : "")
+    .Replace("@ADAPTER_TESTS@", adapterTests ? "" : "hidden")
     .Replace("@LAPTOP@", laptop?.ToString() ?? "не задан");
 var js = FileText("lab.js");
 var css = FileText("lab.css");
@@ -91,13 +105,21 @@ app.MapPost("/run/{task}", async Task<Outcome> (string task, HttpContext ctx) =>
         {
             "demo" or "xray" => new(await LabTests.SubscriptionCheck(kit, input.Secret, task == "demo", ct)),
             "laptop" when laptop != null => new("Ответ SSH · " + await LabTests.PublicKey(laptop, ct)),
-            "pc-login" or "pc-copy" or "pc-audit" or "pc-import" or "pc-wg" or "pc-awg" or "pc-rtc" or "pc-xray"
+            "live-wg" or "live-awg" or "live-rtc" or "live-xray" when adapterTests && input.Confirm && second != null =>
+                await second.Test(task, input, ct),
+            "pc-login" or "pc-copy" or "pc-audit" or "pc-import" or "pc-sync" or "pc-wg" or "pc-awg" or "pc-rtc" or "pc-xray"
                 when second != null => await second.Test(task[3..], input, ct),
             "vps" when vps != null => new("Ответ SSH · " + await LabTests.PublicKey(vps, ct)),
             "review" when deploy != null => await deploy.Review(input, ct),
             "install" when deploy != null => await deploy.Install(input, ct),
             "status" when deploy != null => await deploy.Status(input, ct),
             "counters" when deploy != null => await deploy.Counters(input, ct),
+            "measure" when deploy != null => await deploy.Measure(input, ct),
+            "peer" when deploy != null => await deploy.Peer(input, ct),
+            "filtermap" when deploy != null => await deploy.FilterMap(input, ct),
+            "ingress" when deploy != null && chain != "" => await deploy.Ingress(input, chain, ct),
+            "rtc-restart" or "rtc-ice" or "rtc-auto" or "rtc-data" or "rtc-sei" or "rtc-light" or "rtc-single" or "rtc-small" or "rtc-vp8"
+                when deploy != null => await deploy.Conference(input, task, ct),
             _ => new("Для этой операции нужен адрес в параметрах запуска.", Ok: false)
         };
     }

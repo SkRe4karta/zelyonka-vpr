@@ -259,6 +259,16 @@ public sealed class ProvisionPlan
             """ + "\n";
     }
 
+    internal static string NetworkScript(Profile profile, bool forwarding)
+    {
+        var network = Networks.Parse(profile.Network, true);
+        return Resource("network.sh").Replace("@UNIT@", profile.TunnelName).Replace("@NET@", network.ToString())
+            .Replace("@NETCHECK@", Resource("net-check.awk").Trim())
+            .Replace("@GATEWAY@", network.BaseAddress.ToString()[..^1] + "1")
+            .Replace("@PORT@", Validate.Port(profile.Port.ToString()).ToString()).Replace("@MTU@", profile.Mtu!.Value.ToString())
+            .Replace("@KIND@", profile.Engine == Engine.WireGuard ? "wg" : "awg").Replace("@FORWARD@", forwarding ? "0" : "1");
+    }
+
     internal byte[] Package(CoreKit kit, HostReport report)
     {
         string id = Profile.TunnelName;
@@ -286,13 +296,7 @@ public sealed class ProvisionPlan
                 TextEntry("apply.py", Resource("apply.py"));
             if (Kind != "rtc")
             {
-                var network = Networks.Parse(Profile.Network, true);
-                var script = Resource("network.sh").Replace("@UNIT@", id).Replace("@NET@", network.ToString())
-                    .Replace("@NETCHECK@", Resource("net-check.awk").Trim())
-                    .Replace("@GATEWAY@", network.BaseAddress.ToString()[..^1] + "1")
-                    .Replace("@PORT@", Validate.Port(Port.ToString()).ToString()).Replace("@MTU@", Profile.Mtu!.Value.ToString())
-                    .Replace("@KIND@", Kind).Replace("@FORWARD@", report.Forwarding ? "0" : "1");
-                TextEntry("network", script);
+                TextEntry("network", NetworkScript(Profile, report.Forwarding));
             }
         }
         var payload = result.ToArray();

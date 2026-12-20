@@ -65,7 +65,7 @@ internal sealed partial class MainWindow
         automatic.AddViews(create, Gap(13));
         var method = new Border();
         var keyHint = Detail("");
-        var channel = Select((int)options.Transport, "VP8 · рекомендуется", "DataChannel · только Jitsi", "SEI");
+        var channel = Select((int)options.Transport, "VP8", "DataChannel · Jitsi", "SEI");
         var fps = Box(options.Frames.ToString(), 3);
         var batch = Box(options.BatchSize.ToString(), 3);
         var flows = Box(options.UdpFlows.ToString(), 5);
@@ -84,7 +84,7 @@ internal sealed partial class MainWindow
         var meeting = V(Field("Сервис видеосвязи", service), method, automatic, manual,
             old == null ? Field("Сервер olcRTC", role) : null,
             Field("Название профиля", name), Field("Общий ключ olcRTC", Between(key, newKey.MarginOf(6, 0, 0, 0))).MarginOf(0, 0, 0, 4), keyHint);
-        var network = V(Field("Канал WebRTC", channel, "Для Телемоста и WB Stream используйте VP8 или SEI."),
+        var network = V(Field("Канал WebRTC", channel, "Для Телемоста используйте VP8. В профиле доступна проверка HTTPS до включения VPN. Для WB Stream доступны VP8 и SEI."),
             Pair(Field("Кадров в секунду", fps), Field("Размер пакета", batch)),
             Field("DNS самого olcRTC", resolver, "IP и порт сервера разрешения имён, отдельно от DNS адаптера."),
             udp, Gap(8), Field("Потоки UDP", flows, "Если UDP выключен, DNS в туннеле отправляется по TCP."),
@@ -110,6 +110,9 @@ internal sealed partial class MainWindow
         void DrawMeeting()
         {
             bool tm = service.SelectedIndex == 0;
+            if (tm) channel.SelectedIndex = 0;
+            channel.IsEnabled = !tm;
+            fps.IsEnabled = batch.IsEnabled = channel.SelectedIndex != 1;
             method.Child = tm ? Segments(["Готовая ссылка", "Создать встречу"], auto ? 1 : 0, i => { auto = i == 1; DrawMeeting(); }).MarginOf(0, 0, 0, 14) : null;
             automatic.ShowIf(tm && auto);
             manual.ShowIf(!tm || !auto);

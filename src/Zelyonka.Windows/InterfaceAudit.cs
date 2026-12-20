@@ -121,12 +121,23 @@ internal sealed partial class MainWindow
         app.NewRtc();
         var provider = Find<ComboBox>(v => v.Items.Count == 3);
         Expect("Telemost is first", provider.SelectedIndex == 0 && provider.Items[0]?.ToString() == "Яндекс Телемост");
+        Click("Сеть");
+        var channel = Find<ComboBox>(v => AutomationProperties.GetName(v) == "Канал WebRTC");
+        Expect("Telemost editor offers VP8 only", channel.SelectedIndex == 0 && !channel.IsEnabled);
+        Click("Встреча");
         var room = Find<TextBox>(v => v.MaxLength == 1024);
         room.Text = "https://telemost.yandex.ru/j/12345678901234";
         Find<ComboBox>(v => v.Items.Count == 2).SelectedIndex = 1;
         Find<PasswordBox>(_ => true).Password = RtcConfig.NewKey();
         Click("Сохранить профиль");
         Expect("existing meeting, no login", app.Data.Pick(2)?.Rtc?.Room == "12345678901234" && !app.session.Busy);
+        app.EditProfile(app.Data.Pick(2)!);
+        Click("Действия");
+        Click("Проверить канал HTTPS");
+        Expect("meeting test discloses the HTTPS destination before connecting", app.operation == null &&
+            Find<TextBlock>(v => v.Text.Contains("Cloudflare")).Text.Contains("1.1.1.1"));
+        app.Back();
+        app.Back();
         app.OpenSettings(9);
         Click("Тёмная");
         Expect("theme change", Dark);
@@ -200,6 +211,10 @@ internal sealed partial class MainWindow
         app.Data.Add(managed);
         app.Go(2);
         app.EditProfile(managed);
+        Click("Действия");
+        Click("Проверить канал HTTPS");
+        Expect("pending deployment cannot start an external HTTPS test", app.operation == null && !app.session.Busy);
+        Click("Подключение");
         Click("Статус");
         Click("Продолжить");
         Expect("service controls require credentials before SSH", managed.PendingInstall && app.operation == null);

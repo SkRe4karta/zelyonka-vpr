@@ -1,9 +1,30 @@
 using Zelyonka.Windows;
+using System.Net.NetworkInformation;
 
 static partial class Checks
 {
     static void WfpChecks()
     {
+        Check("A trace response must contain one public IPv4 address", () =>
+        {
+            Expect(ExitCheck.Parse("fl=abc\nip=1.1.1.1\r\n").ToString() == "1.1.1.1");
+            foreach (string input in new[] { "n/a", "ip=127.0.0.1", "ip=192.168.11.1", "ip=::1", "ip=1.1.1.1\nip=1.1.1.1", "ip=bad" })
+            {
+                try { ExitCheck.Parse(input); }
+                catch (InvalidDataException) { continue; }
+                throw new InvalidOperationException("Accepted an invalid trace");
+            }
+        });
+        Check("A retired Wintun entry allows reconnect only for an unbound, inactive client adapter", () =>
+        {
+            bool Retired(string name = "zv123456789abcd", string desc = "zelyonka vpr Tunnel",
+                OperationalStatus state = OperationalStatus.Down, int type = 53, bool v4 = false, bool v6 = false) =>
+                AdapterSlot.Retired(name, desc, state, (NetworkInterfaceType)type, v4, v6);
+            Expect(Retired() && Retired(desc: "zelyonka vpr Tunnel #2"));
+            Expect(!Retired(state: OperationalStatus.Up) && !Retired(state: OperationalStatus.Dormant));
+            Expect(!Retired(type: 6) && !Retired(v4: true) && !Retired(v6: true));
+            Expect(!Retired(name: "Wi-Fi") && !Retired(desc: "other Tunnel"));
+        });
         static WfpException Failure(Action action)
         {
             try

@@ -107,7 +107,9 @@ internal sealed class SessionController : IDisposable
         var name = Guid.NewGuid().ToString("N");
         using var pipe = new NamedPipeServerStream("zv-session-" + name, PipeDirection.InOut, 1, PipeTransmissionMode.Byte,
             PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly, 8192, 8192);
-        bool elevated = data.Profile.Access == AccessMode.Adapter && !data.Audit;
+        bool elevated = data.Profile.Access == AccessMode.Adapter && !data.Audit &&
+            !new System.Security.Principal.WindowsPrincipal(System.Security.Principal.WindowsIdentity.GetCurrent())
+                .IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator);
         var start = new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, "Zelyonka.exe"))
         {
             WorkingDirectory = AppContext.BaseDirectory,

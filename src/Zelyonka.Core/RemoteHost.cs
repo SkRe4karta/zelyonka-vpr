@@ -146,6 +146,7 @@ public static class RemoteHost
                 30 => "Конфигурация на VPS была изменена извне. Управление остановлено, файлы сохранены.",
                 31 => "Смена встречи прервалась. Перезапустите службу из профиля для сверки настроек.",
                 32 => "Служба не подтвердила остановку. Проверьте статус.",
+                36 => "Не удалось подтвердить правило nftables. Проверьте таблицу, цепочку и правила на VPS.",
                 _ => "Удалённая операция не завершилась. Проверьте статус на VPS."
             });
         if (cmd.Result.Length > 524288)
@@ -186,8 +187,57 @@ public static class RemoteHost
             return report;
         });
 
+    internal static string IngressScript(string table, string chain)
+    {
+        if (new[] { table, chain }.Any(s => !Regex.IsMatch(s, @"\A[A-Za-z][A-Za-z0-9_]{0,40}\z")))
+            throw new ClientException("Недопустимое имя таблицы или цепочки.");
+        return ProvisionPlan.Resource("ingress.py").Replace("@TABLE@", table).Replace("@CHAIN@", chain);
+    }
+
+    public static Task<bool> OpenIngressAsync(Server server, string secret, Profile profile, string table, string chain, CancellationToken cancel) =>
+        WithSession(server, secret, 25, cancel, async client =>
+        {
+            if (server.Id != profile.ServerId || profile.PendingInstall || profile.Engine is not (Engine.WireGuard or Engine.AmneziaWG))
+                throw new ClientException("Сначала сверьте статус службы.");
+            _ = ManagedService.Command(profile, HostAction.Status);
+            byte[] helper = Encoding.UTF8.GetBytes(IngressScript(table, chain));
+            var command = Script("manage.sh", profile.TunnelName, profile.Id.ToString("N"), "ingress", "none", profile.ServiceDigest,
+                profile.Port.ToString(), ManagedService.Hash(helper), ManagedService.Digest(ProvisionPlan.NetworkScript(profile, true)),
+                ManagedService.Digest(ProvisionPlan.NetworkScript(profile, false)));
+            return await Run(client, command, cancel, helper) == "zv=ingress";
+        });
+
+    public static Task<string> FilterMapAsync(Server server, string secret, Profile profile, CancellationToken cancel) =>
+        WithSession(server, secret, 25, cancel, async client =>
+        {
+            if (server.Id != profile.ServerId || profile.PendingInstall)
+                throw new ClientException("Сначала сверьте статус службы.");
+            _ = ManagedService.Command(profile, HostAction.Status);
+            var command = Script("manage.sh", profile.TunnelName, profile.Id.ToString("N"), "filtermap", "none", profile.ServiceDigest);
+            string text = await Run(client, command, cancel);
+            if (text == "unavailable") return "Нет nftables.";
+            if (text.Length > 8192 || text.Split('\n').Any(line =>
+                !Regex.IsMatch(line, @"\A(ip|inet) [a-zA-Z0-9_-]{1,48} [a-zA-Z0-9_-]{1,48} (input|forward|output) (accept|drop) -?[0-9]+ [0-9]+ [0-9]+\z")))
+                throw new ClientException("Формат списка цепочек не распознан.");
+            return text;
+        });
+
+    public static Task<int> TestLocalPeerAsync(Server server, string secret, Profile profile, byte[] datagrams, CancellationToken cancel) =>
+        WithSession(server, secret, 25, cancel, async client =>
+        {
+            if (server.Id != profile.ServerId || profile.PendingInstall || profile.PendingMeeting != null ||
+                profile.Engine is not (Engine.WireGuard or Engine.AmneziaWG) || datagrams.Length is < 3 or > 18450)
+                throw new ClientException("Сначала сверьте статус службы.");
+            _ = ManagedService.Command(profile, HostAction.Status);
+            var command = Script("manage.sh", profile.TunnelName, profile.Id.ToString("N"), "checklocal",
+                "none", profile.ServiceDigest, profile.Port.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            var result = await Run(client, command, cancel, datagrams);
+            return int.TryParse(result, out int n) && n is >= 0 and <= 4096 ? n :
+                throw new ClientException("Нет подтверждения от UDP-службы.");
+        });
+
     public static Task<Dictionary<string, long>> CountersAsync(Server server, string secret, int timeout,
-        Profile profile, CancellationToken cancel) =>
+        Profile profile, CancellationToken cancel, bool observeTraffic = false) =>
         WithSession(server, secret, timeout, cancel, async client =>
         {
             if (server.Id != profile.ServerId || profile.PendingInstall || profile.PendingMeeting != null)
@@ -206,15 +256,20 @@ public static class RemoteHost
                 }
                 finally { CryptographicOperations.ZeroMemory(raw); }
             }
-            var command = Script("manage.sh", profile.TunnelName, profile.Id.ToString("N"), "counters", "none", profile.ServiceDigest,
-                expectedServer, expectedClient);
+            var command = Script("manage.sh", profile.TunnelName, profile.Id.ToString("N"),
+                observeTraffic ? "observe" : "counters", "none", profile.ServiceDigest,
+                expectedServer, expectedClient, profile.Port.ToString(System.Globalization.CultureInfo.InvariantCulture));
             var result = new Dictionary<string, long>();
             foreach (string row in (await Run(client, command, cancel)).Split('\n'))
             {
                 var pair = row.Split('=');
                 if (pair.Length != 2 || pair[0] is not ("restarts" or "rx" or "tx" or "INPUT" or "FORWARD" or
                     "INPUT_rules" or "FORWARD_rules" or "nat" or "nat_rules" or "handshake" or "in_bytes" or "out_bytes" or
-                    "tcp" or "udp" or "port" or "endpoint" or "server_ok" or "peer_ok" or "udp_in" or "udp_out" or "rx_errors") ||
+                    "tcp" or "udp" or "port" or "endpoint" or "server_ok" or "peer_ok" or "udp_in" or "udp_out" or
+                    "trace_samples" or "trace_tx" or "trace_rx" or
+                    "nft_in" or "nft_drop" or "nft_out" or "nft_dropout" or "nft_forward" or
+                    "legacy_drop" or "legacy_deny" or "nft_deny" or "policy_rules" or "udp_errors" or "bound" or
+                    "input_bytes" or "checksum_errors" or "rx_errors") ||
                     !long.TryParse(pair[1], out long count) || count < 0 || !result.TryAdd(pair[0], count))
                     throw new ClientException("VPS не подтвердил счётчики службы.");
             }

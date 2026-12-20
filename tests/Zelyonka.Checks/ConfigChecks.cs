@@ -33,6 +33,8 @@ static partial class Checks
             Expect(!server.Contains(local.Password) && server.Contains("127.0.0.1:18808") && client.Contains(local.Password));
             Expect(!client.Contains("ice_local_ip") && !client.Contains("\"stats\""));
             o.Transport = RtcTransport.DataChannel;
+            Expect(RtcConfig.Build(o).Contains("datachannel"));
+            o.Service = ServiceKind.WbStream;
             Reject(() => RtcConfig.Check(o));
         });
 
@@ -122,7 +124,7 @@ static partial class Checks
             foreach (RtcTransport t in Enum.GetValues<RtcTransport>())
                 foreach (bool server in new[] { true, false })
                 {
-                    if (service != ServiceKind.Jitsi && t == RtcTransport.DataChannel)
+                    if (service == ServiceKind.WbStream && t == RtcTransport.DataChannel)
                         continue;
                     Check($"olcRTC load and validate {service} {t} {(server ? "srv" : "cnc")}", () =>
                     {

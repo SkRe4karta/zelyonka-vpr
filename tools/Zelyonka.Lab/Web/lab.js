@@ -13,6 +13,8 @@ byId("engine").onchange=()=>{
     const mode=byId("engine").value,awg=mode==="awg";
     byId("wire").hidden=mode==="rtc";
     byId("meeting").hidden=mode!=="rtc";
+    byId("rtc-tools").hidden=mode!=="rtc";
+    byId("allowport").checked=byId("rtc-ok").checked=false;
     byId("port").value=awg?51821:51820;
     byId("subnet").value=awg?"10.78.0.0/24":"10.77.0.0/24";
     byId("room").value=byId("vpass").value="";
@@ -28,7 +30,16 @@ async function run(button){
     const task=button.dataset.run;
     const out=button.closest("section").querySelector("output");
     const body={};
-    if(task==="xray"||task==="pc-xray"){
+    if(task.startsWith("live-")){
+        body.confirm=byId("live").checked;
+        byId("live").checked=false;
+        if(!body.confirm){
+            out.textContent="Подтвердите проверку адаптера на ноутбуке.";
+            out.dataset.error="true";
+            return;
+        }
+    }
+    if(task==="xray"||task==="pc-xray"||task==="live-xray"){
         body.secret=byId("url").value.trim();
         byId("url").value="";
         if(!body.secret){
@@ -37,7 +48,17 @@ async function run(button){
             return;
         }
     }
-    if(["review","install","status","counters"].includes(task)){
+    if(["review","install","status","counters","measure","peer","filtermap","ingress"].includes(task)||task.startsWith("rtc-")){
+        if(task==="ingress"){
+            body.port=Number(byId("port").value);
+            body.ticket=byId("inet").textContent;
+            body.confirm=byId("allowport").checked;
+            byId("allowport").checked=false;
+        }
+        if(task.startsWith("rtc-")){
+            body.confirm=byId("rtc-ok").checked;
+            byId("rtc-ok").checked=false;
+        }
         body.engine=byId("engine").value;
         body.secret=byId("vpass").value;
         byId("vpass").value="";

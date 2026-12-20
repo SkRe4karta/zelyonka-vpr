@@ -12,6 +12,14 @@ internal static class LabCheck
 {
     internal static async Task<int> Run(string[] args)
     {
+        LabSignals? signals = args is ["--lab-signals", _, "wg" or "awg" or "rtc"] or ["--lab-bridge", _, "rtc"] ? new() : null;
+        int result = await Execute(args, signals);
+        signals?.Summary(result);
+        return result;
+    }
+
+    private static async Task<int> Execute(string[] args, LabSignals? signals)
+    {
         int failure = 10;
         using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(135));
         var ct = limit.Token;
@@ -20,6 +28,17 @@ internal static class LabCheck
             if (args is not [_, _, _] && args is not [_, _]) return failure;
             string address = args[1];
             var vault = ProfileVault.Lab(address);
+            if (args is ["--lab-rtc-sync", _])
+            {
+                failure = 39;
+                var tuning = JsonSerializer.Deserialize<MeetingTuning>(await ReadInput(2048, ct),
+                    new JsonSerializerOptions { AllowDuplicateProperties = false, RespectNullableAnnotations = true })!;
+                var state = vault.Load();
+                tuning.Apply(state, address);
+                StateValidation.Check(state);
+                vault.Save(state);
+                return 0;
+            }
             if (args is ["--lab-import", _])
             {
                 failure = 11;
@@ -50,7 +69,8 @@ internal static class LabCheck
                 }
                 finally { CryptographicOperations.ZeroMemory(buffer); }
             }
-            if (args is not ["--lab-check", _, _]) return failure;
+            bool adapter = args is ["--lab-adapter", _, "wg" or "awg" or "rtc" or "xray"];
+            if (args is not ["--lab-check", _, _] && signals == null && !adapter) return failure;
             Profile profile;
             Server? server = null;
             if (args[2] == "xray")
@@ -80,6 +100,7 @@ internal static class LabCheck
                     p.ServerId == server.Id);
             }
             failure = 16;
+            if (adapter) return await LabAdapter.Test(profile, address, ct);
             var kit = new CoreKit(Path.Combine(AppContext.BaseDirectory, "cores"));
             var local = TransportHost.NewBridge(0);
             var bridge = profile.Engine == Engine.OlcRtc ? TransportHost.NewBridge(local.Port) : null;
@@ -101,17 +122,28 @@ internal static class LabCheck
                 return failure;
             var routes = root["routing"]!["rules"]!.AsArray();
             if (routes.Any(r => r!["outboundTag"]?.ToString() == "direct")) return failure;
+            if (signals != null) json = LabSignals.DebugJson(json);
             await kit.ValidateAsync(profile.Engine, json, ct);
-            await using var worker = new TransportHost(kit);
+            await using var worker = new TransportHost(kit, signals);
             if (bridge != null)
             {
                 failure = 17;
                 await worker.StartRtc(profile.Rtc!, bridge, ct);
             }
-            failure = 18;
-            await worker.StartXray(profile, json, local.Port, ct);
+            bool isolated = args[0] == "--lab-bridge";
+            if (isolated && bridge != null)
+            {
+                // Isolate the authenticated loopback listener from the Xray hop.
+                // Keep the same HTTPS target, exit check and short lifetime.
+                local = bridge;
+            }
+            else
+            {
+                failure = 18;
+                await worker.StartXray(profile, json, local.Port, ct);
+            }
             bool verifiedPath = false;
-            if (server != null)
+            if (server != null && profile.Engine != Engine.OlcRtc)
             {
                 // Independent of public DNS or the availability of the trace site.
                 // The SSH probe stops before authentication, even on a match.
@@ -126,21 +158,13 @@ internal static class LabCheck
                 catch (Exception ex) when (ex is ClientException or IOException or OperationCanceledException or System.Net.Sockets.SocketException) { }
             }
             failure = 19;
-            using var handler = new SocketsHttpHandler
-            {
-                UseCookies = false, AllowAutoRedirect = false,
-                Proxy = new WebProxy($"socks5://127.0.0.1:{local.Port}")
-                {
-                    Credentials = new NetworkCredential(local.User, local.Password)
-                },
-                UseProxy = true, ConnectTimeout = TimeSpan.FromSeconds(18)
-            };
-            using var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(25), MaxResponseContentBufferSize = 8192 };
-            string trace;
+            using var tls = signals == null ? null : new LabSignals.TlsEvents(signals);
+            IPAddress exit;
             try
             {
-                trace = await client.GetStringAsync("https://1.1.1.1/cdn-cgi/trace", ct);
+                exit = await ExitCheck.ReadAsync(local, ct, isolated);
             }
+            catch (InvalidDataException) { return 20; }
             catch (Exception e) when (verifiedPath && e is HttpRequestException or OperationCanceledException) { return 27; }
             catch (OperationCanceledException) { return 22; }
             catch (HttpRequestException e)
@@ -154,9 +178,6 @@ internal static class LabCheck
                     _ => 19
                 };
             }
-            var observed = trace.Split('\n', StringSplitOptions.TrimEntries).SingleOrDefault(s => s.StartsWith("ip=", StringComparison.Ordinal));
-            if (observed == null || !IPAddress.TryParse(observed[3..], out var exit) || !Networks.IsPublic(exit))
-                return 20;
             return profile.Engine == Engine.Xray || exit.Equals(IPAddress.Parse(address)) ? 0 : 21;
         }
         catch (Exception) { return failure; }

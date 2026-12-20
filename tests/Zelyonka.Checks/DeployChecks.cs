@@ -43,6 +43,40 @@ static partial class Checks
             ManagedService.Reconcile(item, new ServiceReport(true, item.ServiceDigest));
             return item;
         }
+        Check("A native firewall exception is limited to one named input chain and one UDP listener", () =>
+        {
+            string handler = RemoteHost.IngressScript("site_filter", "input");
+            Expect(handler.Contains("site_filter") && handler.Contains("meta nfproto ipv4 udp dport") &&
+                handler.Contains("iifname") && !handler.Contains("flush ruleset"));
+            foreach (var bad in new[] { "host;exit", "input\n", "a/b", "-rule", "table\"", "inet filter", new string('x', 64) })
+            {
+                Reject(() => RemoteHost.IngressScript(bad, "input"));
+                Reject(() => RemoteHost.IngressScript("filter", bad));
+            }
+        });
+        Check("Lab channel sync needs matching profile, service digest, room and key", () =>
+        {
+            var profile = Deployed();
+            var state = new ClientState { Profiles = [profile], Servers = [host] };
+            string key = profile.Rtc!.Key;
+            var next = state.Copy(profile);
+            next.Rtc!.Transport = RtcTransport.Sei;
+            next.Rtc.ServerIceAddress = host.Address;
+            ManagedService.Stage(next, state.Copy(next));
+            ManagedService.Reconcile(next, new(true, next.PendingMeeting!.Digest));
+            var tuning = MeetingTuning.From(next);
+            string json = System.Text.Json.JsonSerializer.Serialize(tuning);
+            Expect(!json.Contains(key) && !json.Contains(profile.Rtc.Room));
+            Reject(() => (tuning with { Frames = 19 }).Apply(state, host.Address));
+            Reject(() => (tuning with { IceAddress = "10.0.0.4" }).Apply(state, host.Address));
+            Expect(profile.PendingMeeting == null && profile.Rtc.Transport == RtcTransport.Vp8);
+            tuning.Apply(state, host.Address);
+            Expect(profile.Rtc.Key == key && profile.Rtc.Transport == RtcTransport.Sei &&
+                profile.ServiceDigest == next.ServiceDigest && profile.PendingMeeting == null);
+            var other = state.Copy(state);
+            other.Profiles.Single().Rtc!.Key = RtcConfig.NewKey();
+            Reject(() => tuning.Apply(other, host.Address));
+        });
         void StageMeeting(Profile profile)
         {
             var next = new ClientState().Copy(profile);

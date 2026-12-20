@@ -52,7 +52,7 @@ public static class RtcConfig
         o.Key = o.Key.Trim().ToLowerInvariant();
         if (o.Key.Length != 64 || !o.Key.All(char.IsAsciiHexDigit) || o.Key.All(x => x == '0'))
             throw new ClientException("Нужен общий ключ olcRTC из 64 шестнадцатеричных символов.");
-        if (o.Transport == RtcTransport.DataChannel && o.Service != ServiceKind.Jitsi)
+        if (o.Transport == RtcTransport.DataChannel && o.Service == ServiceKind.WbStream)
             throw new ClientException("Для этого сервиса выберите канал VP8 или SEI.");
         var ep = Validate.ParseEndpoint(o.Resolver);
         if (!IPAddress.TryParse(ep.Host, out _))

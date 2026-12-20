@@ -6,6 +6,40 @@ namespace Zelyonka.Core;
 
 public sealed record MeetingChange(RtcOptions Settings, string Alias, string Digest);
 
+// A lab peer already has its own protected room and key. Synchronize only
+// transport options and require the complete server config to match afterwards.
+public sealed record MeetingTuning(Guid ProfileId, RtcTransport Transport, int Frames, int Batch, int Payload,
+    string IceAddress, string Digest)
+{
+    public static MeetingTuning From(Profile profile)
+    {
+        if (profile is not { Managed: true, Engine: Engine.OlcRtc, PendingInstall: false,
+            PendingMeeting: null, ServiceRunning: true, Rtc: { Service: ServiceKind.Telemost } rtc } ||
+            ManagedService.Digest(ManagedService.Config(rtc)) != profile.ServiceDigest)
+            throw new ClientException("Сначала сверьте конфигурацию Телемоста на сервере.");
+        return new(profile.Id, rtc.Transport, rtc.Frames, rtc.BatchSize, rtc.MaxPayload, rtc.ServerIceAddress, profile.ServiceDigest);
+    }
+
+    public void Apply(ClientState state, string address)
+    {
+        var server = state.Servers.Single(s => s.Address == address);
+        var profile = state.Profiles.Single(p => p.Id == ProfileId && p.ServerId == server.Id);
+        if (profile.Rtc?.Service != ServiceKind.Telemost || (IceAddress != "" && IceAddress != address))
+            throw new ClientException("Сверьте сервер и встречу.");
+        var edited = state.Copy(profile);
+        var rtc = edited.Rtc!;
+        rtc.Transport = Transport;
+        rtc.Frames = Frames;
+        rtc.BatchSize = Batch;
+        rtc.MaxPayload = Payload;
+        rtc.ServerIceAddress = IceAddress;
+        if (ManagedService.Digest(ManagedService.Config(rtc)) != Digest)
+            throw new ClientException("Параметры встречи отличаются от конфигурации сервера.");
+        ManagedService.Stage(profile, edited);
+        ManagedService.Reconcile(profile, new(true, Digest));
+    }
+}
+
 public sealed record ServiceReport(bool Running, string Digest)
 {
     internal static ServiceReport Parse(string response)
