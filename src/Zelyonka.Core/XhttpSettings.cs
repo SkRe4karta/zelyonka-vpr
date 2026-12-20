@@ -31,7 +31,8 @@ public static partial class XrayImport
             throw new ClientException("Для XHTTP с дополнительными заголовками нужна отдельная проверка.");
         foreach (var name in new[] { "noGRPCHeader", "noSSEHeader" })
         {
-            if (source[name] == null) continue;
+            if (source[name] == null)
+                continue;
             if (source[name] is not JsonValue v || !v.TryGetValue<bool>(out var value))
                 throw new ClientException("Проверьте флаги XHTTP.");
             target[name] = value;
@@ -41,7 +42,8 @@ public static partial class XrayImport
         Bound(source, target, "scMinPostsIntervalMs", 60_000);
         Bound(source, target, "scMaxBufferedPosts", 256, false);
         Bound(source, target, "scStreamUpServerSecs", 86_400);
-        if (source["xmux"] == null) return;
+        if (source["xmux"] == null)
+            return;
 
         var mux = Map(source, "xmux");
         Only(mux, "maxConcurrency", "maxConnections", "cMaxReuseTimes", "hMaxRequestTimes", "hMaxReusableSecs", "hKeepAlivePeriod");
@@ -54,14 +56,17 @@ public static partial class XrayImport
         Bound(mux, limits, "hMaxRequestTimes", 1_000_000);
         Bound(mux, limits, "hMaxReusableSecs", 604_800);
         Bound(mux, limits, "hKeepAlivePeriod", 86_400, false);
-        if (limits.Count != 0) target["xmux"] = limits;
+        if (limits.Count != 0)
+            target["xmux"] = limits;
     }
 
     private static int Bound(JsonObject source, JsonObject dest, string name, int maximum, bool range = true)
     {
-        if (source[name] == null) return 0;
+        if (source[name] == null)
+            return 0;
         var error = new ClientException($"Проверьте числовой параметр XHTTP {name}. Максимум — {maximum}.");
-        if (source[name] is not JsonValue v) throw error;
+        if (source[name] is not JsonValue v)
+            throw error;
         var parts = v.ToString().Split('-', 2);
         int Number(string s)
         {
@@ -76,7 +81,8 @@ public static partial class XrayImport
             return low;
         }
         int high = Number(parts[1]);
-        if (!range || high < low || low == 0 && high != 0) throw error;
+        if (!range || high < low || low == 0 && high != 0)
+            throw error;
         dest[name] = low == high ? JsonValue.Create(low) : JsonValue.Create($"{low}-{high}");
         return high;
     }

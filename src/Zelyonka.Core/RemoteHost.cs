@@ -6,182 +6,201 @@ using Renci.SshNet.Common;
 
 namespace Zelyonka.Core;
 
-public enum HostAction { Status, Start, Stop, Restart, ReplaceMeeting }
+public enum HostAction
+{
+    Status, Start, Stop, Restart, ReplaceMeeting
+}
 
 public static class RemoteHost
 {
     public static void ValidateServer(Server server)
     {
-        server.Name=Validate.Text(server.Name,"Название VPS");
-        server.Address=Validate.Host(server.Address);
-        server.EndpointOverride=string.IsNullOrWhiteSpace(server.EndpointOverride)?"":Validate.Host(server.EndpointOverride);
+        server.Name = Validate.Text(server.Name, "Название VPS");
+        server.Address = Validate.Host(server.Address);
+        server.EndpointOverride = string.IsNullOrWhiteSpace(server.EndpointOverride) ? "" : Validate.Host(server.EndpointOverride);
         Validate.Port(server.Port.ToString());
-        server.Username=Validate.Text(server.Username,"Пользователь",64);
-        if(!Regex.IsMatch(server.Username,"^[a-zA-Z_][a-zA-Z0-9_.-]*$"))throw new ClientException("Проверьте имя пользователя SSH.");
-        if(server.Login==LoginKind.Key && server.KeyPath.Length>0)
+        server.Username = Validate.Text(server.Username, "Пользователь", 64);
+        if (!Regex.IsMatch(server.Username, "^[a-zA-Z_][a-zA-Z0-9_.-]*$"))
+            throw new ClientException("Проверьте имя пользователя SSH.");
+        if (server.Login == LoginKind.Key && server.KeyPath.Length > 0)
         {
-            string key=server.KeyPath.Replace('/', '\\');
-            if(key.Length<4 || !char.IsAsciiLetter(key[0]) || key[1]!=':' || key[2]!='\\' ||
-                key.AsSpan(2).Contains(':') || key.IndexOfAny(['*','?','"','|','<','>'])>=0 || key.Any(char.IsControl))
+            string key = server.KeyPath.Replace('/', '\\');
+            if (key.Length < 4 || !char.IsAsciiLetter(key[0]) || key[1] != ':' || key[2] != '\\' ||
+                key.AsSpan(2).Contains(':') || key.IndexOfAny(['*', '?', '"', '|', '<', '>']) >= 0 || key.Any(char.IsControl))
                 throw new ClientException("Выберите локальный файл ключа SSH.");
-            server.KeyPath=Path.GetFullPath(key);
+            server.KeyPath = Path.GetFullPath(key);
         }
     }
 
-    private static string Fingerprint(HostKeyEventArgs e)=>"SHA256:"+Convert.ToBase64String(SHA256.HashData(e.HostKey)).TrimEnd('=');
+    private static string Fingerprint(HostKeyEventArgs e) => "SHA256:" + Convert.ToBase64String(SHA256.HashData(e.HostKey)).TrimEnd('=');
 
-    public static async Task<string> ProbeAsync(Server host,int seconds,CancellationToken cancel)
+    public static async Task<string> ProbeAsync(Server host, int seconds, CancellationToken cancel)
     {
         ValidateServer(host);
-        string? value=null;
-        using var auth=new NoneAuthenticationMethod(host.Username);
-        var ci=new ConnectionInfo(host.Address,host.Port,host.Username,auth){Timeout=TimeSpan.FromSeconds(Math.Clamp(seconds,5,90))};
-        using var client=new SshClient(ci);
-        client.HostKeyReceived+=(_,e)=>{e.CanTrust=false;value=Fingerprint(e);};
-        try{await client.ConnectAsync(cancel);}
-        catch(Exception ex) when(ex is SshException or IOException)
-        {
-            if(value==null)throw new ClientException("Не удалось получить отпечаток ключа SSH.");
-        }
-        cancel.ThrowIfCancellationRequested();
-        return value??throw new ClientException("Сервер не предоставил ключ SSH.");
-    }
-
-    private static async Task<T> WithSession<T>(Server server,string secret,int seconds,CancellationToken cancel,Func<SshClient,Task<T>> action)
-    {
-        ValidateServer(server);
-        if(server.Fingerprint.Length<16)throw new ClientException("Сначала сверьте отпечаток ключа хоста.");
-        if(server.Login==LoginKind.Password && string.IsNullOrEmpty(secret))throw new ClientException("Укажите пароль SSH для текущего сеанса.");
-        PrivateKeyFile? file=null;
+        string? value = null;
+        using var auth = new NoneAuthenticationMethod(host.Username);
+        var ci = new ConnectionInfo(host.Address, host.Port, host.Username, auth) { Timeout = TimeSpan.FromSeconds(Math.Clamp(seconds, 5, 90)) };
+        using var client = new SshClient(ci);
+        client.HostKeyReceived += (_, e) => { e.CanTrust = false; value = Fingerprint(e); };
         try
         {
-            if(server.Login==LoginKind.Key)
+            await client.ConnectAsync(cancel);
+        }
+        catch (Exception ex) when (ex is SshException or IOException)
+        {
+            if (value == null)
+                throw new ClientException("Не удалось получить отпечаток ключа SSH.");
+        }
+        cancel.ThrowIfCancellationRequested();
+        return value ?? throw new ClientException("Сервер не предоставил ключ SSH.");
+    }
+
+    private static async Task<T> WithSession<T>(Server server, string secret, int seconds, CancellationToken cancel, Func<SshClient, Task<T>> action)
+    {
+        ValidateServer(server);
+        if (server.Fingerprint.Length < 16)
+            throw new ClientException("Сначала сверьте отпечаток ключа хоста.");
+        if (server.Login == LoginKind.Password && string.IsNullOrEmpty(secret))
+            throw new ClientException("Укажите пароль SSH для текущего сеанса.");
+        PrivateKeyFile? file = null;
+        try
+        {
+            if (server.Login == LoginKind.Key)
             {
-                if(!File.Exists(server.KeyPath) || new FileInfo(server.KeyPath).Length>1024*1024)
+                if (!File.Exists(server.KeyPath) || new FileInfo(server.KeyPath).Length > 1024 * 1024)
                     throw new ClientException("Выберите файл закрытого ключа SSH размером до 1 МБ.");
                 try
                 {
-                    using var stream=File.OpenRead(server.KeyPath);
-                    file=new PrivateKeyFile(stream,secret.Length==0?null:secret);
+                    using var stream = File.OpenRead(server.KeyPath);
+                    file = new PrivateKeyFile(stream, secret.Length == 0 ? null : secret);
                 }
-                catch(Exception e) when(e is not OutOfMemoryException){throw new ClientException("Не удалось прочитать ключ SSH. Проверьте формат и парольную фразу.");}
+                catch (Exception e) when (e is not OutOfMemoryException) { throw new ClientException("Не удалось прочитать ключ SSH. Проверьте формат и парольную фразу."); }
             }
-            using AuthenticationMethod auth=file==null?new PasswordAuthenticationMethod(server.Username,secret):new PrivateKeyAuthenticationMethod(server.Username,file);
-            var connection=new ConnectionInfo(server.Address,server.Port,server.Username,auth){Timeout=TimeSpan.FromSeconds(Math.Clamp(seconds,5,90))};
-            using var client=new SshClient(connection){KeepAliveInterval=TimeSpan.FromSeconds(15)};
-            bool mismatch=false;
-            client.HostKeyReceived+=(_,e)=>{e.CanTrust=Fingerprint(e)==server.Fingerprint;mismatch=!e.CanTrust;};
-            try{await client.ConnectAsync(cancel);}
-            catch(Exception) when(mismatch){throw new ClientException("Ключ SSH изменился. Подключение прервано до передачи данных входа.");}
+            using AuthenticationMethod auth = file == null ? new PasswordAuthenticationMethod(server.Username, secret) : new PrivateKeyAuthenticationMethod(server.Username, file);
+            var connection = new ConnectionInfo(server.Address, server.Port, server.Username, auth) { Timeout = TimeSpan.FromSeconds(Math.Clamp(seconds, 5, 90)) };
+            using var client = new SshClient(connection) { KeepAliveInterval = TimeSpan.FromSeconds(15) };
+            bool mismatch = false;
+            client.HostKeyReceived += (_, e) => { e.CanTrust = Fingerprint(e) == server.Fingerprint; mismatch = !e.CanTrust; };
+            try
+            {
+                await client.ConnectAsync(cancel);
+            }
+            catch (Exception) when (mismatch) { throw new ClientException("Ключ SSH изменился. Подключение прервано до передачи данных входа."); }
             return await action(client);
         }
-        catch(SshAuthenticationException){throw new ClientException("Сервер отклонил вход SSH. Проверьте пользователя и способ входа.");}
-        catch(SshOperationTimeoutException){throw new ClientException("Истекло время операции SSH. Перед повтором проверьте статус службы.");}
-        catch(SshException){throw new ClientException("Сеанс SSH прерван. Перед повтором проверьте статус установки.");}
-        finally{file?.Dispose();}
+        catch (SshAuthenticationException) { throw new ClientException("Сервер отклонил вход SSH. Проверьте пользователя и способ входа."); }
+        catch (SshOperationTimeoutException) { throw new ClientException("Истекло время операции SSH. Перед повтором проверьте статус службы."); }
+        catch (SshException) { throw new ClientException("Сеанс SSH прерван. Перед повтором проверьте статус установки."); }
+        finally { file?.Dispose(); }
     }
 
-    internal static string Script(string resource,params string[] values)
+    internal static string Script(string resource, params string[] values)
     {
         // Only fixed templates and typed identifiers reach the remote shell. Keys and configuration use stdin.
-        if(values.Any(v=>!Regex.IsMatch(v,@"\A[a-z0-9-]{1,64}\z")))throw new ClientException("Некорректный параметр установщика.");
-        var script=ProvisionPlan.Resource(resource);
-        return "if [ \"$(id -u)\" = 0 ]; then set -- /bin/sh; else set -- sudo -n /bin/sh; fi; exec \"$@\" -c '"+
-            script.Replace("'","'\"'\"'")+"' zv "+string.Join(" ",values);
+        if (values.Any(v => !Regex.IsMatch(v, @"\A[a-z0-9-]{1,64}\z")))
+            throw new ClientException("Некорректный параметр установщика.");
+        var script = ProvisionPlan.Resource(resource);
+        return "if [ \"$(id -u)\" = 0 ]; then set -- /bin/sh; else set -- sudo -n /bin/sh; fi; exec \"$@\" -c '" +
+            script.Replace("'", "'\"'\"'") + "' zv " + string.Join(" ", values);
     }
-    private static async Task<string> Run(SshClient client,string script,CancellationToken cancel,byte[]? input=null)
+    private static async Task<string> Run(SshClient client, string script, CancellationToken cancel, byte[]? input = null)
     {
-        using var cmd=client.CreateCommand(script,Encoding.UTF8);
-        cmd.CommandTimeout=TimeSpan.FromSeconds(input==null?60:600);
-        var task=cmd.ExecuteAsync(cancel);
-        if(input!=null)
+        using var cmd = client.CreateCommand(script, Encoding.UTF8);
+        cmd.CommandTimeout = TimeSpan.FromSeconds(input == null ? 60 : 600);
+        var task = cmd.ExecuteAsync(cancel);
+        if (input != null)
         {
             try
             {
-                await using var stdin=cmd.CreateInputStream();
-                await stdin.WriteAsync(input,cancel);
+                await using var stdin = cmd.CreateInputStream();
+                await stdin.WriteAsync(input, cancel);
             }
-            catch(Exception) when(task.IsCompleted && !cancel.IsCancellationRequested){}
+            catch (Exception) when (task.IsCompleted && !cancel.IsCancellationRequested) { }
         }
         await task;
-        if(cmd.ExitStatus!=0)throw new ClientException(cmd.ExitStatus switch
-        {
-            1 or 11 or 127=>"Нужен root или пользователь с sudo без запроса дополнительного пароля.",
-            12=>"Нужна Debian 12/13 либо Ubuntu 22.04/24.04/26.04 с systemd.",
-            13=>"Эта сборка серверных ядер предназначена для Linux x86-64.",
-            14=>"Имя службы, интерфейс или каталог уже занят. Чужие файлы не заменены.",
-            15=>"На разделе /etc недостаточно свободного места.",
-            16=>"Не найдены системные утилиты tar, sha256sum или flock.",
-            17=>"Для безопасной проверки портов и сетей установите iproute2 на VPS.",
-            18=>SuggestPort(cmd.Result),
-            19=>"На VPS нет маршрута IPv4 по умолчанию.",
-            20=>"На VPS недоступен /dev/net/tun.",
-            21=>"На VPS уже выполняется другая установка.",
-            22=>"Проверка контрольной суммы на VPS не пройдена.",
-            23=>"Сервер не смог установить необходимые пакеты через apt.",
-            24=>"Служба не запустилась. Проверьте доступность TUN и настройки VPS.",
-            25=>"Служба с этим идентификатором отсутствует или не принадлежит профилю.",
-            26=>"Не удалось запустить службу после восстановления конфигурации.",
-            27=>"Служба не приняла новую встречу. Восстановлены предыдущие параметры.",
-            28=>"Обнаружено пересечение сети или изменились маршруты VPS. Проверьте подсеть и повторите проверку.",
-            29=>"Режим пересылки IPv4 изменился. Для включения нужна новая проверка VPS.",
-            30=>"Конфигурация на VPS была изменена извне. Управление остановлено, файлы сохранены.",
-            31=>"Смена встречи прервалась. Перезапустите службу из профиля для сверки настроек.",
-            32=>"Служба не подтвердила остановку. Проверьте статус.",
-            _=>"Удалённая операция не завершилась. Проверьте статус на VPS."
-        });
-        if(cmd.Result.Length>524288)throw new ClientException("Слишком большой ответ VPS.");
+        if (cmd.ExitStatus != 0)
+            throw new ClientException(cmd.ExitStatus switch
+            {
+                1 or 11 or 127 => "Нужен root или пользователь с sudo без запроса дополнительного пароля.",
+                12 => "Нужна Debian 12/13 либо Ubuntu 22.04/24.04/26.04 с systemd.",
+                13 => "Эта сборка серверных ядер предназначена для Linux x86-64.",
+                14 => "Имя службы, интерфейс или каталог уже занят. Чужие файлы не заменены.",
+                15 => "На разделе /etc недостаточно свободного места.",
+                16 => "Не найдены системные утилиты tar, sha256sum или flock.",
+                17 => "Для безопасной проверки портов и сетей установите iproute2 на VPS.",
+                18 => SuggestPort(cmd.Result),
+                19 => "На VPS нет маршрута IPv4 по умолчанию.",
+                20 => "На VPS недоступен /dev/net/tun.",
+                21 => "На VPS уже выполняется другая установка.",
+                22 => "Проверка контрольной суммы на VPS не пройдена.",
+                23 => "Сервер не смог установить необходимые пакеты через apt.",
+                24 => "Служба не запустилась. Проверьте доступность TUN и настройки VPS.",
+                25 => "Служба с этим идентификатором отсутствует или не принадлежит профилю.",
+                26 => "Не удалось запустить службу после восстановления конфигурации.",
+                27 => "Служба не приняла новую встречу. Восстановлены предыдущие параметры.",
+                28 => "Обнаружено пересечение сети или изменились маршруты VPS. Проверьте подсеть и повторите проверку.",
+                29 => "Режим пересылки IPv4 изменился. Для включения нужна новая проверка VPS.",
+                30 => "Конфигурация на VPS была изменена извне. Управление остановлено, файлы сохранены.",
+                31 => "Смена встречи прервалась. Перезапустите службу из профиля для сверки настроек.",
+                32 => "Служба не подтвердила остановку. Проверьте статус.",
+                _ => "Удалённая операция не завершилась. Проверьте статус на VPS."
+            });
+        if (cmd.Result.Length > 524288)
+            throw new ClientException("Слишком большой ответ VPS.");
         return cmd.Result.Trim();
     }
     internal static string SuggestPort(string result)
     {
-        var m=Regex.Match(result,@"(?m)^suggest=([0-9]{4,5})\r?$");
-        return m.Success && int.TryParse(m.Groups[1].Value,out int port) && port is >=1024 and <=65535?
-            $"Порт занят. Вернитесь к параметрам установки и попробуйте свободный порт {port}.":"Порт на VPS занят. Выберите другой.";
+        var m = Regex.Match(result, @"(?m)^suggest=([0-9]{4,5})\r?$");
+        return m.Success && int.TryParse(m.Groups[1].Value, out int port) && port is >= 1024 and <= 65535 ?
+            $"Порт занят. Вернитесь к параметрам установки и попробуйте свободный порт {port}." : "Порт на VPS занят. Выберите другой.";
     }
-    public static Task<HostReport> PreflightAsync(Server server,string secret,int timeout,ProvisionPlan plan,CancellationToken cancel)=>
-        WithSession(server,secret,timeout,cancel,async client=>plan.Review(await Run(client,plan.CheckCommand(),cancel)));
+    public static Task<HostReport> PreflightAsync(Server server, string secret, int timeout, ProvisionPlan plan, CancellationToken cancel) =>
+        WithSession(server, secret, timeout, cancel, async client => plan.Review(await Run(client, plan.CheckCommand(), cancel)));
 
-    public static Task<ServiceReport> InstallAsync(Server server,string secret,int timeout,ProvisionPlan plan,HostReport approved,CoreKit kit,CancellationToken cancel)=>
-        WithSession(server,secret,timeout,cancel,async client=>
+    public static Task<ServiceReport> InstallAsync(Server server, string secret, int timeout, ProvisionPlan plan, HostReport approved, CoreKit kit, CancellationToken cancel) =>
+        WithSession(server, secret, timeout, cancel, async client =>
         {
-            if(server.Id!=plan.Profile.ServerId)throw new ClientException("Профиль относится к другому VPS.");
-            var current=plan.Review(await Run(client,plan.CheckCommand(),cancel));
-            if(current.Summary(plan)!=approved.Summary(plan))
+            if (server.Id != plan.Profile.ServerId)
+                throw new ClientException("Профиль относится к другому VPS.");
+            var current = plan.Review(await Run(client, plan.CheckCommand(), cancel));
+            if (current.Summary(plan) != approved.Summary(plan))
                 throw new ClientException("Состояние VPS изменилось. Повторите проверку.");
-            var data=plan.Package(kit,current);
+            var data = plan.Package(kit, current);
             try
             {
-                string result=await Run(client,plan.InstallCommand(data,current),cancel,data);
-                if(result!="zv=installed")
+                string result = await Run(client, plan.InstallCommand(data, current), cancel, data);
+                if (result != "zv=installed")
                     throw new ClientException("Сервер не подтвердил установку. Проверьте статус службы в профиле.");
             }
-            finally{CryptographicOperations.ZeroMemory(data);}
+            finally { CryptographicOperations.ZeroMemory(data); }
             // Verify ownership, unit, config and actual service state through
             // the same read-only path used to recover an interrupted install.
-            string verify=ManagedService.Command(plan.Profile,HostAction.Status);
-            var report=ServiceReport.Parse(await Run(client,verify,cancel));
-            if(report.Digest!=plan.Profile.ServiceDigest)
+            string verify = ManagedService.Command(plan.Profile, HostAction.Status);
+            var report = ServiceReport.Parse(await Run(client, verify, cancel));
+            if (report.Digest != plan.Profile.ServiceDigest)
                 throw new ClientException("Установленная конфигурация не совпадает с планом. Проверьте статус на VPS.");
             return report;
         });
 
-    public static Task<ServiceReport> ManageAsync(Server server,string secret,int timeout,Profile profile,HostAction action,CancellationToken cancel)=>
-        WithSession(server,secret,timeout,cancel,async client=>
+    public static Task<ServiceReport> ManageAsync(Server server, string secret, int timeout, Profile profile, HostAction action, CancellationToken cancel) =>
+        WithSession(server, secret, timeout, cancel, async client =>
         {
-            if(profile.ServerId!=server.Id)throw new ClientException("Эта служба не принадлежит выбранному VPS.");
-            string command=ManagedService.Command(profile,action);
-            byte[]? body=null;
+            if (profile.ServerId != server.Id)
+                throw new ClientException("Эта служба не принадлежит выбранному VPS.");
+            string command = ManagedService.Command(profile, action);
+            byte[]? body = null;
             try
             {
-                if(action==HostAction.ReplaceMeeting)
+                if (action == HostAction.ReplaceMeeting)
                 {
-                    var meeting=profile.PendingMeeting!;
-                    body=Encoding.UTF8.GetBytes(ManagedService.Config(meeting.Settings));
-                    if(ManagedService.Hash(body)!=meeting.Digest)throw new ClientException("Параметры встречи изменились.");
+                    var meeting = profile.PendingMeeting!;
+                    body = Encoding.UTF8.GetBytes(ManagedService.Config(meeting.Settings));
+                    if (ManagedService.Hash(body) != meeting.Digest)
+                        throw new ClientException("Параметры встречи изменились.");
                 }
-                return ServiceReport.Parse(await Run(client,command,cancel,body));
+                return ServiceReport.Parse(await Run(client, command, cancel, body));
             }
-            finally{if(body!=null)CryptographicOperations.ZeroMemory(body);}
+            finally { if (body != null) CryptographicOperations.ZeroMemory(body); }
         });
 }

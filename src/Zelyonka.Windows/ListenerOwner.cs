@@ -19,16 +19,20 @@ internal static class ListenerOwner
                 data = new byte[length];
                 continue;
             }
-            if (code != 0 || data == null || length < 4 || data.Length < length) break;
+            if (code != 0 || data == null || length < 4 || data.Length < length)
+                break;
             int count = BinaryPrimitives.ReadInt32LittleEndian(data);
             const int rowSize = 24;
-            if (count < 0 || count > (length - 4) / rowSize) break;
+            if (count < 0 || count > (length - 4) / rowSize)
+                break;
             for (int i = 0; i < count; i++)
             {
                 var row = data.AsSpan(4 + i * rowSize, rowSize);
-                if (BinaryPrimitives.ReadUInt16BigEndian(row[8..]) != port) continue;
+                if (BinaryPrimitives.ReadUInt16BigEndian(row[8..]) != port)
+                    continue;
                 uint address = BinaryPrimitives.ReadUInt32BigEndian(row[4..]);
-                if (address != 0x7f000001 && address != 0) continue;
+                if (address != 0x7f000001 && address != 0)
+                    continue;
                 if (address == 0 || BinaryPrimitives.ReadInt32LittleEndian(row[20..]) != processId)
                     throw new ClientException("Локальный порт занят другим процессом или доступен за пределами компьютера.", false);
                 return true;

@@ -23,20 +23,23 @@ internal static class SubscriptionYaml
                     throw new ClientException("Теги, ссылки и якоря YAML в подписке не разрешены.");
                 if (events.TryConsume<Scalar>(out var scalar))
                 {
-                    if (scalar.Value.Length > 65_536) throw new ClientException("Слишком длинное значение YAML.");
+                    if (scalar.Value.Length > 65_536)
+                        throw new ClientException("Слишком длинное значение YAML.");
                     return JsonValue.Create(scalar.Value)!;
                 }
                 if (events.TryConsume<SequenceStart>(out _))
                 {
                     var items = new JsonArray();
-                    while (!events.TryConsume<SequenceEnd>(out _)) items.Add(ReadNode(level + 1));
+                    while (!events.TryConsume<SequenceEnd>(out _))
+                        items.Add(ReadNode(level + 1));
                     return items;
                 }
                 events.Consume<MappingStart>();
                 var map = new JsonObject();
                 while (!events.TryConsume<MappingEnd>(out _))
                 {
-                    if (events.Current is not Scalar) throw new ClientException("Для имени поля YAML нужна строка.");
+                    if (events.Current is not Scalar)
+                        throw new ClientException("Для имени поля YAML нужна строка.");
                     var key = ReadNode(level + 1).ToString();
                     if (key.Length is 0 or > 512 || key == "<<" || map.ContainsKey(key))
                         throw new ClientException("Недопустимый или повторяющийся ключ YAML.");

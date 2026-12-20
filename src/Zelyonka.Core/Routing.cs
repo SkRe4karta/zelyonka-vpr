@@ -5,14 +5,17 @@ namespace Zelyonka.Core;
 
 public sealed class RoutingPolicy
 {
-    public TrafficMode Mode { get; set; }
+    public TrafficMode Mode
+    {
+        get; set;
+    }
     public FailPolicy OnFailure { get; set; } = FailPolicy.Selective;
     public List<RouteRule> Items { get; set; } = [];
     public PathChoice Default => Mode == TrafficMode.Only ? PathChoice.Direct : PathChoice.Tunnel;
     public bool Active(RouteRule rule) => rule.Enabled && (Mode != TrafficMode.All || rule.Action != PathChoice.Direct);
     public IEnumerable<RouteRule> Effective() => Items.Where(Active);
 
-    public RouteDecision Decide(Traffic flow, bool lost = false, IEnumerable<IPNetwork>? allowed = null, bool allowLan=false)
+    public RouteDecision Decide(Traffic flow, bool lost = false, IEnumerable<IPNetwork>? allowed = null, bool allowLan = false)
     {
         if (lost && OnFailure == FailPolicy.Strict)
             return new(PathChoice.Block, "Строгая защита при обрыве");
@@ -21,24 +24,29 @@ public sealed class RoutingPolicy
         foreach (var item in Items)
         {
             index++;
-            if (!Active(item)) continue;
+            if (!Active(item))
+                continue;
             bool? match = item.Matches(flow);
-            if (match is false) continue;
+            if (match is false)
+                continue;
             if (match is null)
             {
-                if (item.Action != PathChoice.Direct) uncertain = true;
-                if (item.Action == PathChoice.Block) maybeBlocked = true;
+                if (item.Action != PathChoice.Direct)
+                    uncertain = true;
+                if (item.Action == PathChoice.Block)
+                    maybeBlocked = true;
                 continue;
             }
             return Finish(item.Action, $"Правило {index} · {item.Value}", index);
         }
-        if(allowLan && flow.Ip!=null && RoutePreview.IsLan(flow.Ip))
-            return Finish(PathChoice.Direct,"Разрешён доступ к локальной сети.",null);
+        if (allowLan && flow.Ip != null && RoutePreview.IsLan(flow.Ip))
+            return Finish(PathChoice.Direct, "Разрешён доступ к локальной сети.", null);
         return Finish(Default, "Действие по умолчанию", null);
 
         RouteDecision Finish(PathChoice route, string why, int? rule)
         {
-            if (route == PathChoice.Block) return new(route, why, rule);
+            if (route == PathChoice.Block)
+                return new(route, why, rule);
             if (maybeBlocked || (uncertain && route == PathChoice.Direct))
                 return new(PathChoice.Block, "Недостаточно данных для безопасного выбора маршрута.", rule);
             if (route == PathChoice.Tunnel && allowed != null &&
@@ -60,9 +68,15 @@ public sealed class RouteRule
 {
     public Guid Id { get; set; } = Guid.NewGuid();
     public bool Enabled { get; set; } = true;
-    public RuleKind Kind { get; set; }
+    public RuleKind Kind
+    {
+        get; set;
+    }
     public string Value { get; set; } = "";
-    public PathChoice Action { get; set; }
+    public PathChoice Action
+    {
+        get; set;
+    }
     public string Transport { get; set; } = "";
     public string PortRange { get; set; } = "";
 
@@ -74,7 +88,8 @@ public sealed class RouteRule
             case RuleKind.Domain:
             case RuleKind.DomainTree:
                 Value = Validate.Host(Value.StartsWith("*.") && Kind == RuleKind.DomainTree ? Value[2..] : Value);
-                if (IPAddress.TryParse(Value, out _)) throw new ClientException("Для IP выберите правило сети.");
+                if (IPAddress.TryParse(Value, out _))
+                    throw new ClientException("Для IP выберите правило сети.");
                 break;
             case RuleKind.Network:
                 Value = Networks.Parse(Value).ToString();
@@ -83,32 +98,40 @@ public sealed class RouteRule
                 Value = Value.Replace('/', '\\');
                 if (!Value.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) || !Path.IsPathFullyQualified(Value) ||
                     !char.IsAsciiLetter(Value[0]) || Value[1] != ':' || Value[2] != '\\' ||
-                    Value.AsSpan(2).Contains(':') || Value.IndexOfAny(['*','?','"','|','<','>']) >= 0)
+                    Value.AsSpan(2).Contains(':') || Value.IndexOfAny(['*', '?', '"', '|', '<', '>']) >= 0)
                     throw new ClientException("Выберите локальный исполняемый файл .exe по полному пути.");
                 Value = Path.GetFullPath(char.ToUpperInvariant(Value[0]) + Value[1..]);
                 break;
-            default: throw new ClientException("Неизвестный тип правила.");
+            default:
+                throw new ClientException("Неизвестный тип правила.");
         }
         Transport = Transport.Trim().ToLowerInvariant();
-        if (Transport is not ("" or "tcp" or "udp")) throw new ClientException("Допустимы TCP и UDP.");
+        if (Transport is not ("" or "tcp" or "udp"))
+            throw new ClientException("Допустимы TCP и UDP.");
         PortRange = PortRange.Trim();
-        if (PortRange.Length > 0) _ = Ports();
+        if (PortRange.Length > 0)
+            _ = Ports();
     }
 
     public bool Covers(RouteRule other)
     {
-        if (!Enabled || Transport != "" && other.Transport != Transport) return false;
+        if (!Enabled || Transport != "" && other.Transport != Transport)
+            return false;
         if (PortRange != "")
         {
-            if (other.PortRange == "") return false;
+            if (other.PortRange == "")
+                return false;
             var (low, high) = Ports();
             var (a, b) = other.Ports();
-            if (low > a || high < b) return false;
+            if (low > a || high < b)
+                return false;
         }
         if (Kind == RuleKind.DomainTree && other.Kind is RuleKind.Domain or RuleKind.DomainTree)
             return Value == other.Value || other.Value.EndsWith("." + Value, StringComparison.Ordinal);
-        if (Kind != other.Kind) return false;
-        if (Kind != RuleKind.Network) return Value.Equals(other.Value, StringComparison.OrdinalIgnoreCase);
+        if (Kind != other.Kind)
+            return false;
+        if (Kind != RuleKind.Network)
+            return Value.Equals(other.Value, StringComparison.OrdinalIgnoreCase);
         var left = Networks.Parse(Value);
         var right = Networks.Parse(other.Value);
         return left.PrefixLength <= right.PrefixLength && left.Contains(right.BaseAddress);
@@ -118,7 +141,8 @@ public sealed class RouteRule
     {
         var v = PortRange.Split('-', StringSplitOptions.TrimEntries);
         int start = Validate.Port(v[0]), end = Validate.Port(v[^1]);
-        if (v.Length > 2 || start > end) throw new ClientException("Укажите порт или диапазон, например 443 или 5000-5100.");
+        if (v.Length > 2 || start > end)
+            throw new ClientException("Укажите порт или диапазон, например 443 или 5000-5100.");
         return (start, end);
     }
 
@@ -134,17 +158,22 @@ public sealed class RouteRule
                 (domain == Value || Kind == RuleKind.DomainTree && domain.EndsWith("." + Value, StringComparison.Ordinal)),
             _ => null
         };
-        if (result == false) return false;
+        if (result == false)
+            return false;
         if (Transport.Length > 0)
         {
-            if (string.IsNullOrEmpty(flow.Transport)) result = null;
-            else if (!Transport.Equals(flow.Transport, StringComparison.OrdinalIgnoreCase)) return false;
+            if (string.IsNullOrEmpty(flow.Transport))
+                result = null;
+            else if (!Transport.Equals(flow.Transport, StringComparison.OrdinalIgnoreCase))
+                return false;
         }
         if (PortRange.Length > 0)
         {
             var (low, high) = Ports();
-            if (flow.Port is null) result = null;
-            else if (flow.Port < low || flow.Port > high) return false;
+            if (flow.Port is null)
+                result = null;
+            else if (flow.Port < low || flow.Port > high)
+                return false;
         }
         return result;
     }
@@ -180,8 +209,10 @@ public static class Networks
 
     public static bool IsPublic(IPAddress ip)
     {
-        if (ip.IsIPv4MappedToIPv6) ip = ip.MapToIPv4();
-        if (ip.AddressFamily == AddressFamily.InterNetworkV6 && !IPNetwork.Parse("2000::/3").Contains(ip)) return false;
+        if (ip.IsIPv4MappedToIPv6)
+            ip = ip.MapToIPv4();
+        if (ip.AddressFamily == AddressFamily.InterNetworkV6 && !IPNetwork.Parse("2000::/3").Contains(ip))
+            return false;
         return !Reserved.Any(n => n.Contains(ip));
     }
 }

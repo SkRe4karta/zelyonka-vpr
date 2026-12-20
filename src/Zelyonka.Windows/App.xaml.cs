@@ -9,92 +9,111 @@ public partial class App : Application
     private EventWaitHandle? activate;
     private RegisteredWaitHandle? registration;
     private bool ownsMutex;
-    private static string Suffix=>WindowsIdentity.GetCurrent().User!.Value;
+    private static string Suffix => WindowsIdentity.GetCurrent().User!.Value;
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
         CultureInfoSetup();
-        bool diagnostic=e.Args is ["--snapshots",_] or ["--audit",_] or ["--loopback-check",_];
+        bool diagnostic = e.Args is ["--snapshots", _] or ["--audit", _] or ["--loopback-check", _];
         try
         {
-            if(e.Args is ["--broker",string pipe])
+            if (e.Args is ["--broker", string pipe])
             {
-                Shutdown(Broker.Run(pipe));return;
+                Shutdown(Broker.Run(pipe));
+                return;
             }
-            if(diagnostic)
+            if (diagnostic)
             {
                 try
                 {
-                    if(e.Args[0]=="--loopback-check")
+                    if (e.Args[0] == "--loopback-check")
                     {
                         Directory.CreateDirectory(e.Args[1]);
-                        Task.Run(()=>LoopbackCheck.Run(e.Args[1])).GetAwaiter().GetResult();
+                        Task.Run(() => LoopbackCheck.Run(e.Args[1])).GetAwaiter().GetResult();
                     }
-                    else Preview.Run(e.Args[1],e.Args[0]=="--audit");
+                    else
+                        Preview.Run(e.Args[1], e.Args[0] == "--audit");
                     Shutdown(0);
                 }
-                catch(Exception err)
+                catch (Exception err)
                 {
-                    if(Directory.Exists(e.Args[1]))File.WriteAllText(Path.Combine(e.Args[1],"failure.log"),err.ToString());
+                    if (Directory.Exists(e.Args[1]))
+                        File.WriteAllText(Path.Combine(e.Args[1], "failure.log"), err.ToString());
                     Shutdown(1);
                 }
                 return;
             }
-            if(e.Args is ["--demo"])
+            if (e.Args is ["--demo"])
             {
-                var demo=Preview.Demo();
-                MainWindow=demo;
-                DispatcherUnhandledException+=HandleError;
+                var demo = Preview.Demo();
+                MainWindow = demo;
+                DispatcherUnhandledException += HandleError;
                 demo.Show();
                 return;
             }
-            mutex=new Mutex(true,@"Local\zelyonka-vpr-"+Suffix,out ownsMutex);
-            activate=new EventWaitHandle(false,EventResetMode.AutoReset,@"Local\zelyonka-open-"+Suffix);
-            if(!ownsMutex){activate.Set();Shutdown(0);return;}
-            var store=new ProfileVault(ProfileVault.Root);
-            ClientState state;
-            try{state=store.Load();}
-            catch(Exception err)
+            mutex = new Mutex(true, @"Local\zelyonka-vpr-" + Suffix, out ownsMutex);
+            activate = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\zelyonka-open-" + Suffix);
+            if (!ownsMutex)
             {
-                if(!File.Exists(store.Backup) || MessageBox.Show(Feedback.Explain(err)+"\n\nВосстановить предыдущую зашифрованную копию?",
-                    "zelyonka vpr",MessageBoxButton.YesNo,MessageBoxImage.Warning)!=MessageBoxResult.Yes)
-                {
-                    if(!File.Exists(store.Backup))MessageBox.Show(Feedback.Explain(err),"zelyonka vpr");
-                    Shutdown(2);return;
-                }
-                state=ProfileVault.Read(store.Backup);
-                if(File.Exists(store.Location))File.Copy(store.Location,store.Location+".bad-"+Guid.NewGuid().ToString("N"));
-                ProfileVault.Atomic(store.Location,ProfileVault.Protect(state));
+                activate.Set();
+                Shutdown(0);
+                return;
             }
-            var window=new MainWindow(state,store);
-            MainWindow=window;
-            DispatcherUnhandledException+=HandleError;
-            registration=ThreadPool.RegisterWaitForSingleObject(activate,(_,_)=>Dispatcher.BeginInvoke(window.Reveal),null,Timeout.Infinite,false);
+            var store = new ProfileVault(ProfileVault.Root);
+            ClientState state;
+            try
+            {
+                state = store.Load();
+            }
+            catch (Exception err)
+            {
+                if (!File.Exists(store.Backup) || MessageBox.Show(Feedback.Explain(err) + "\n\nВосстановить предыдущую зашифрованную копию?",
+                    "zelyonka vpr", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes)
+                {
+                    if (!File.Exists(store.Backup))
+                        MessageBox.Show(Feedback.Explain(err), "zelyonka vpr");
+                    Shutdown(2);
+                    return;
+                }
+                state = ProfileVault.Read(store.Backup);
+                if (File.Exists(store.Location))
+                    File.Copy(store.Location, store.Location + ".bad-" + Guid.NewGuid().ToString("N"));
+                ProfileVault.Atomic(store.Location, ProfileVault.Protect(state));
+            }
+            var window = new MainWindow(state, store);
+            MainWindow = window;
+            DispatcherUnhandledException += HandleError;
+            registration = ThreadPool.RegisterWaitForSingleObject(activate, (_, _) => Dispatcher.BeginInvoke(window.Reveal), null, Timeout.Infinite, false);
             window.Show();
         }
-        catch(Exception ex)
+        catch (Exception ex)
         {
-            if(!diagnostic)MessageBox.Show(Feedback.Explain(ex),"zelyonka vpr",MessageBoxButton.OK,MessageBoxImage.Error);
+            if (!diagnostic)
+                MessageBox.Show(Feedback.Explain(ex), "zelyonka vpr", MessageBoxButton.OK, MessageBoxImage.Error);
             Shutdown(1);
         }
     }
 
     static void CultureInfoSetup()
     {
-        var culture=System.Globalization.CultureInfo.GetCultureInfo("ru-RU");
-        System.Globalization.CultureInfo.CurrentCulture=culture;
-        System.Globalization.CultureInfo.CurrentUICulture=culture;
+        var culture = System.Globalization.CultureInfo.GetCultureInfo("ru-RU");
+        System.Globalization.CultureInfo.CurrentCulture = culture;
+        System.Globalization.CultureInfo.CurrentUICulture = culture;
     }
-    private void HandleError(object sender,DispatcherUnhandledExceptionEventArgs e)
+    private void HandleError(object sender, DispatcherUnhandledExceptionEventArgs e)
     {
-        if(MainWindow is MainWindow shell && e.Exception is not (OutOfMemoryException or StackOverflowException))
-        {e.Handled=true;shell.Toast(Feedback.Explain(e.Exception),true);}
+        if (MainWindow is MainWindow shell && e.Exception is not (OutOfMemoryException or StackOverflowException))
+        {
+            e.Handled = true;
+            shell.Toast(Feedback.Explain(e.Exception), true);
+        }
     }
     protected override void OnExit(ExitEventArgs e)
     {
         registration?.Unregister(null);
         activate?.Dispose();
-        if(ownsMutex)mutex?.ReleaseMutex();
+        if (ownsMutex)
+            mutex?.ReleaseMutex();
         mutex?.Dispose();
         base.OnExit(e);
     }

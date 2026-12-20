@@ -9,249 +9,325 @@ internal sealed partial class MainWindow
     // Executed exclusively in --audit with no real vault, notification icon or network access.
     internal static IReadOnlyList<string> AuditInterface(ClientState restored)
     {
-        var passed=new List<string>();
-        var app=new MainWindow(new ClientState(),null){ShowActivated=false,ShowInTaskbar=false};
-        var view=(FrameworkElement)app.Content;
+        var passed = new List<string>();
+        var app = new MainWindow(new ClientState(), null) { ShowActivated = false, ShowInTaskbar = false };
+        var view = (FrameworkElement)app.Content;
         new WindowInteropHelper(app).EnsureHandle();
         void Arrange()
         {
-            var size=new Size(app.Width,app.Height);
-            view.Measure(size);view.Arrange(new Rect(size));view.UpdateLayout();
+            var size = new Size(app.Width, app.Height);
+            view.Measure(size);
+            view.Arrange(new Rect(size));
+            view.UpdateLayout();
         }
-        static IEnumerable<T> Walk<T>(DependencyObject root) where T:DependencyObject
+        static IEnumerable<T> Walk<T>(DependencyObject root) where T : DependencyObject
         {
-            if(root is UIElement {Visibility:not Visibility.Visible})yield break;
-            if(root is T control)yield return control;
-            for(int i=0;i<VisualTreeHelper.GetChildrenCount(root);i++)
-                foreach(var e in Walk<T>(VisualTreeHelper.GetChild(root,i)))yield return e;
+            if (root is UIElement { Visibility: not Visibility.Visible })
+                yield break;
+            if (root is T control)
+                yield return control;
+            for (int i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
+                foreach (var e in Walk<T>(VisualTreeHelper.GetChild(root, i)))
+                    yield return e;
         }
-        T Find<T>(Func<T,bool> match) where T:DependencyObject
+        T Find<T>(Func<T, bool> match) where T : DependencyObject
         {
-            Arrange();var scope=app.modal.Visibility==Visibility.Visible?app.modal:app.body;
-            return Walk<T>(scope).FirstOrDefault(match)??throw new InvalidOperationException("Missing UI control "+typeof(T).Name+" after "+string.Join(", ",passed));
+            Arrange();
+            var scope = app.modal.Visibility == Visibility.Visible ? app.modal : app.body;
+            return Walk<T>(scope).FirstOrDefault(match) ?? throw new InvalidOperationException("Missing UI control " + typeof(T).Name + " after " + string.Join(", ", passed));
         }
         void Click(string name)
         {
-            var b=Find<Button>(v=>AutomationProperties.GetName(v)==name || (v.Content is string title && title==name));
-            if(!b.IsEnabled)throw new InvalidOperationException("Button disabled: "+name);
-            b.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent,b));Arrange();
+            var b = Find<Button>(v => AutomationProperties.GetName(v) == name || (v.Content is string title && title == name));
+            if (!b.IsEnabled)
+                throw new InvalidOperationException("Button disabled: " + name);
+            b.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, b));
+            Arrange();
         }
-        void Expect(string title,bool condition)
+        void Expect(string title, bool condition)
         {
-            if(!condition)throw new InvalidOperationException("UI: "+title);
+            if (!condition)
+                throw new InvalidOperationException("UI: " + title);
             passed.Add(title);
         }
         app.Go(0);
         Click("Добавить подписку");
-        var secretInput=Find<TextBox>(box=>box.MaxLength==XrayImport.Limit);
-        secretInput.Text=
+        var secretInput = Find<TextBox>(box => box.MaxLength == XrayImport.Limit);
+        secretInput.Text =
             "vless://12345678-9abc-4def-b123-123456789abc@xray.example.org:443?security=tls&type=ws#Local%20sample";
-        Expect("hide unfocused import without undo history",secretInput.Visibility==Visibility.Hidden&&!secretInput.IsUndoEnabled);
+        Expect("hide unfocused import without undo history", secretInput.Visibility == Visibility.Hidden && !secretInput.IsUndoEnabled);
         Click("Продолжить");
         Click("Добавить выбранные");
-        var first=app.Data.Pick(0)!;
-        Expect("Xray import and selection",first.Title=="Local sample" && app.Data.Profiles.Count==1);
-        app.ToggleWindow();Arrange();
-        Expect("same selection in wide view",app.Wide && app.Data.Pick(0)?.Id==first.Id);
-        app.EditProfile(first);Click("Профиль");
-        var alias=Find<TextBox>(v=>v.Text==first.Title);alias.Text="Edited sample";
-        var fav=Find<CheckBox>(v=>AutomationProperties.GetName(v)=="Избранное");fav.IsChecked=true;
+        var first = app.Data.Pick(0)!;
+        Expect("Xray import and selection", first.Title == "Local sample" && app.Data.Profiles.Count == 1);
+        app.ToggleWindow();
+        Arrange();
+        Expect("same selection in wide view", app.Wide && app.Data.Pick(0)?.Id == first.Id);
+        app.EditProfile(first);
+        Click("Профиль");
+        var alias = Find<TextBox>(v => v.Text == first.Title);
+        alias.Text = "Edited sample";
+        var fav = Find<CheckBox>(v => AutomationProperties.GetName(v) == "Избранное");
+        fav.IsChecked = true;
         Click("Сохранить");
-        Expect("edit and favorite",app.Data.Pick(0) is {Title:"Edited sample",Favorite:true});
+        Expect("edit and favorite", app.Data.Pick(0) is { Title: "Edited sample", Favorite: true });
         app.Go(0);
         app.EditProfile(app.Data.Pick(0)!);
-        Find<ComboBox>(v=>v.Items.Count==3).SelectedIndex=2;
+        Find<ComboBox>(v => v.Items.Count == 3).SelectedIndex = 2;
         Click("DNS и параметры сети");
         Click("DNS over HTTPS и раздельный DNS");
-        Find<TextBox>(v=>v.MaxLength==1024).Text="https://resolver.example.org/dns-query";
-        Find<TextBox>(v=>v.MaxLength==20000).Text="org.example = 10.77.0.1";
+        Find<TextBox>(v => v.MaxLength == 1024).Text = "https://resolver.example.org/dns-query";
+        Find<TextBox>(v => v.MaxLength == 20000).Text = "org.example = 10.77.0.1";
         Click("Сохранить");
-        Expect("save split DNS",app.Data.Pick(0) is {DnsHttps:"https://resolver.example.org/dns-query", SplitDns:"org.example = 10.77.0.1"});
+        Expect("save split DNS", app.Data.Pick(0) is { DnsHttps: "https://resolver.example.org/dns-query", SplitDns: "org.example = 10.77.0.1" });
         Click("Сохранить");
-        Expect("nested editor preserves pending access choice and DNS",app.Data.Pick(0) is {Access:AccessMode.LocalProxy, SplitDns:"org.example = 10.77.0.1"});
-        app.Go(3);app.OpenSettings(5);Click("Настроить приоритет");Click("Добавить правило");
-        Find<TextBox>(v=>v.AcceptsReturn).Text="*.example.org\napi.example.net";
-        Click("Готово");Click("Понизить приоритет");
-        Click("Сохранить правила");Click("Применить");
-        Expect("multiple routes, priority and approval",app.Data.Rules.Mode==TrafficMode.Except &&
-            app.Data.Rules.Items.Count==2 && app.Data.Rules.Items[0].Value=="api.example.net");
-        app.Go(1);app.AddProfile(1);Click("Вставить текст");
-        static string Key()=>Convert.ToBase64String(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
-        Find<TextBox>(v=>v.AcceptsReturn).Text=$"[Interface]\nPrivateKey = {Key()}\nAddress = 10.77.0.2/32\n[Peer]\nPublicKey = {Key()}\nAllowedIPs=0.0.0.0/0\nEndpoint=203.0.113.1:51820";
-        Click("Проверить");Click("Добавить выбранные");
-        Expect("WireGuard import",app.Data.Pick(1)?.Engine==Engine.WireGuard);
-        var wireId=app.Data.Pick(1)!.Id;
-        app.Push(()=>app.WirePage(wireId));
-        Click("Добавить пира");
-        Find<TextBox>(v=>AutomationProperties.GetName(v)=="Endpoint · адрес и порт").Text="203.0.113.2:51821";
-        Find<PasswordBox>(v=>AutomationProperties.GetName(v)=="Публичный ключ сервера").Password=Key();
-        Find<TextBox>(v=>AutomationProperties.GetName(v)=="Разрешённые сети · AllowedIPs").Text="192.0.2.0/24\n198.51.100.0/24";
-        Find<ComboBox>(v=>AutomationProperties.GetName(v)=="Выбор пира").SelectedIndex=0;
-        Click("Проверить и сохранить");
-        var peers=WireConfig.Parse(app.Data.Pick(1)!.Payload).Peers;
-        Expect("WireGuard peer changes survive navigation and save",peers.Count==2&&peers[1]["AllowedIPs"]=="192.0.2.0/24, 198.51.100.0/24");
-        app.Push(()=>app.WirePage(wireId));
-        Find<ComboBox>(v=>AutomationProperties.GetName(v)=="Выбор пира").SelectedIndex=1;
-        Click("Удалить пира");Click("Убрать");Click("Проверить и сохранить");
-        Expect("WireGuard peer removal leaves the original peer",WireConfig.Parse(app.Data.Pick(1)!.Payload).Peers.Single()["Endpoint"]=="203.0.113.1:51820");
-        app.Go(2);app.NewRtc();
-        var provider=Find<ComboBox>(v=>v.Items.Count==3);
-        Expect("Telemost is first",provider.SelectedIndex==0 && provider.Items[0]?.ToString()=="Яндекс Телемост");
-        var room=Find<TextBox>(v=>v.MaxLength==1024);
-        room.Text="https://telemost.yandex.ru/j/12345678901234";
-        Find<ComboBox>(v=>v.Items.Count==2).SelectedIndex=1;
-        Find<PasswordBox>(_=>true).Password=RtcConfig.NewKey();
-        Click("Сохранить профиль");
-        Expect("existing meeting, no login",app.Data.Pick(2)?.Rtc?.Room=="12345678901234" && !app.session.Busy);
-        app.OpenSettings(9);Click("Тёмная");
-        Expect("theme change",Dark);
-        app.ToggleWindow();Arrange();app.Go(3);
-        var search=Find<TextBox>(b=>AutomationProperties.GetName(b)=="Поиск настроек");
-        search.Text="xray xmux";
-        Click("Транспорт Xray");
-        Expect("multiword settings search opens the transport pane",app.settingsIndex==1&&app.settingsSegment==1&&
-            Walk<ComboBox>(app.body).Any(b=>AutomationProperties.GetName(b)=="Стратегия доменов"));
-        app.Go(3);search=Find<TextBox>(b=>AutomationProperties.GetName(b)=="Поиск настроек");
-        search.Text="DNS";
-        Click("DNS и сеть");
-        Expect("compact settings search",app.settingsSelected && app.settingsIndex==6);
-        Click("Локальный SOCKS5 + HTTP");
-        var auth=Find<CheckBox>(v=>AutomationProperties.GetName(v)=="Требовать логин и пароль");
-        auth.IsChecked=true;auth.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent,auth));
-        Find<PasswordBox>(v=>v.MaxLength==128).Password="Local_synthetic_123";
-        Click("Сохранить");
-        Expect("enable credentials in local proxy settings",app.Pref.ProxyAuthentication && app.Pref.ProxyPassword.Length>0);
-        Click("Локальный SOCKS5 + HTTP");
-        auth=Find<CheckBox>(v=>AutomationProperties.GetName(v)=="Требовать логин и пароль");
-        auth.IsChecked=false;auth.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent,auth));
-        Click("Сохранить");
-        Expect("forget disabled local proxy password",!app.Pref.ProxyAuthentication&&app.Pref.ProxyPassword.Length==0);
-        app.Go(2);app.NewRtc(true);app.Back();
-        Expect("cancelled creation leaves data intact",app.Data.Profiles.Count==3 && !app.session.Busy);
-        app.Go(0);
-        var pending=app.PreviewSubscription();
-        app.Push(()=>app.ReviewPolicy(pending.Id));
-        var bypass=Find<CheckBox>(v=>AutomationProperties.GetName(v)=="Разрешить предложенные прямые маршруты");
-        Expect("subscription direct access requires explicit consent",bypass.IsChecked==false);
-        Find<CheckBox>(v=>AutomationProperties.GetName(v)=="Добавить правила VPN и блокировки").IsChecked=true;
-        Click("Применить");
-        var checkedProfile=app.Data.Profiles.Single(p=>p.SubscriptionId==pending.Id);
-        Expect("approve protected rules only",checkedProfile.CustomRules?.Items.Last().Action==PathChoice.Block &&
-            checkedProfile.CustomRules.Items.All(x=>x.Value!="office.example.net") && app.Data.Rules.Items.Count==2);
-        for(int i=1;i<=2048;i++)app.Data.Profiles.Add(new Profile{Engine=Engine.Xray,Protocol="vless",Name=$"Node {i:0000}"});
-        app.ToggleWindow();app.Go(0);
-        var sources=Find<ComboBox>(v=>AutomationProperties.GetName(v)=="Источник профилей");
-        sources.SelectedIndex=1;Arrange();
-        Expect("filter Xray by subscription without changing the selection",sources.Items.Count==3 &&
-            app.Data.Pick(0)?.Favorite==true && Walk<Button>(app.body).Any(b=>AutomationProperties.GetName(b)==checkedProfile.Title));
-        sources.SelectedIndex=0;
-        Click("Следующая страница");
-        Expect("paging keeps rendered servers bounded",Walk<Button>(app.body).Count()<100);
-        Find<TextBox>(v=>AutomationProperties.GetName(v)=="Поиск по профилям").Text="Node 2048";
-        Click("Node 2048");
-        Expect("search reaches the last of 2048 imported servers",app.Data.Pick(0)?.Title=="Node 2048");
-        Click("Очистить поиск");Click("Только избранные");
-        Click("Edited sample");
-        Expect("favorites selection",app.Data.Pick(0)?.Favorite==true);
-        var host=new Server{Name="Local test",Address="203.0.113.1",Login=LoginKind.Password};
-        app.Data.Servers.Add(host);
-        var managed=ProvisionPlan.Prepare(host,new DeployChoice{Engine=Engine.OlcRtc,Name="Synthetic",
-            Meeting=new RtcOptions{Room="12345678901234",Key=RtcConfig.NewKey()}}).Profile;
-        app.Data.Add(managed);app.Go(2);
-        app.EditProfile(managed);Click("Статус");Click("Продолжить");
-        Expect("service controls require credentials before SSH",managed.PendingInstall && app.operation==null);
-        app.Back();Click("Остановить");
-        Expect("stop targets only the selected installation",Find<TextBlock>(v=>v.Text.Contains(managed.TunnelName)).Text.Contains(".service"));
-        app.Back();app.Back();
-        Click("Подключить профиль");
-        Expect("pending deployment cannot start a session",!app.session.Busy && app.modal.Visibility!=Visibility.Visible);
-        app.CleanUp();
-        app=Preview.Demo();
-        view=(FrameworkElement)app.Content;
-        new WindowInteropHelper(app).EnsureHandle();
-        Arrange();
-        Expect("demo is isolated from the real vault and defaults to Telemost",app.demo&&app.vault==null&&app.tab==2&&
-            app.Data.Pick(2)?.Rtc?.Service==ServiceKind.Telemost&&
-            Walk<Button>(app.body).Any(b=>AutomationProperties.GetName(b)=="Проверить без подключения"));
-        app.Go(0);
-        app.Fetch(app.Data.Subscriptions.Single());
-        Expect("demo subscription review without a network request",app.operation==null&&app.pages.Count==1&&app.Data.Subscriptions.Single().PendingPolicy!=null);
-        app.Go(0);
-        var feed=app.Data.Subscriptions.Single();
-        app.FailedRefresh(feed,true,new TimeoutException("NOT_FOR_HISTORY"));
-        app.Push(()=>app.RefreshLog(feed.Id));
-        Arrange();
-        Expect("failed sync shows a redacted history and keeps the selected profile",
-            Walk<TextBlock>(app.body).Any(v=>v.Text=="Время ожидания истекло.")&&
-            Walk<TextBlock>(app.body).All(v=>!v.Text.Contains("NOT_FOR_HISTORY"))&&app.Data.Pick(0)!=null);
-        app.Go(0);Click("Добавить подписку");Click("Вставить пример");Click("Продолжить");Click("Добавить выбранные");
-        Expect("demo paste uses a fixture",app.Data.Profiles.Any(p=>p.Host=="sample.example.org"));
-        var limits=Uri.EscapeDataString("""{"xmux":{"maxConnections":"2-4"},"scMaxBufferedPosts":8}""");
-        var xhttp=XrayImport.Parse(Preview.ExampleUri.Replace("type=ws","type=xhttp&extra="+limits)).Profiles.Single();
-        app.Data.Add(xhttp);
-        app.Push(()=>app.XrayPage(xhttp.Id));
-        Find<TextBox>(v=>v.Text=="2-4").Text="3-6";
-        Click("Применить");
-        Expect("XHTTP and XMUX settings revalidated on apply",app.Data.Profiles.Single(p=>p.Id==xhttp.Id).Payload.Contains("3-6"));
+        Expect("nested editor preserves pending access choice and DNS", app.Data.Pick(0) is { Access: AccessMode.LocalProxy, SplitDns: "org.example = 10.77.0.1" });
         app.Go(3);
-        app.Data.Rules=new RoutingPolicy{Mode=TrafficMode.All,Items=Enumerable.Range(1,1024).Select(n=>new RouteRule{
-            Value=$"site{n}.example.org",Kind=RuleKind.Domain,Action=n==1?PathChoice.Direct:PathChoice.Tunnel
-        }).ToList()};
-        app.OpenRules();
-        Click("Следующие правила");
-        Expect("large routing list has bounded rendering and absolute priority",Walk<Button>(app.body).Count()<100&&
-            Walk<Button>(app.body).Any(b=>AutomationProperties.GetName(b)=="site21.example.org"));
-        Find<TextBox>(v=>AutomationProperties.GetName(v)=="Поиск по правилам").Text="site1024.";
-        Click("site1024.example.org");
-        Find<TextBox>(v=>AutomationProperties.GetName(v)=="Позиция в списке").Text="1";
-        Find<ComboBox>(v=>AutomationProperties.GetName(v)=="Действие").SelectedIndex=(int)PathChoice.Direct;
-        Click("Готово");Click("Сохранить правила");Click("Применить");
-        Expect("moving the last rule to the top does not reactivate old exceptions",app.Data.Rules.Items.Count==1024&&
-            app.Data.Rules.Items[0].Value=="site1024.example.org"&&!app.Data.Rules.Items[1].Enabled&&app.Data.Rules.Effective().Count(r=>r.Action==PathChoice.Direct)==1);
+        app.OpenSettings(5);
+        Click("Настроить приоритет");
+        Click("Добавить правило");
+        Find<TextBox>(v => v.AcceptsReturn).Text = "*.example.org\napi.example.net";
+        Click("Готово");
+        Click("Понизить приоритет");
+        Click("Сохранить правила");
+        Click("Применить");
+        Expect("multiple routes, priority and approval", app.Data.Rules.Mode == TrafficMode.Except &&
+            app.Data.Rules.Items.Count == 2 && app.Data.Rules.Items[0].Value == "api.example.net");
+        app.Go(1);
+        app.AddProfile(1);
+        Click("Вставить текст");
+        static string Key() => Convert.ToBase64String(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
+        Find<TextBox>(v => v.AcceptsReturn).Text = $"[Interface]\nPrivateKey = {Key()}\nAddress = 10.77.0.2/32\n[Peer]\nPublicKey = {Key()}\nAllowedIPs=0.0.0.0/0\nEndpoint=203.0.113.1:51820";
+        Click("Проверить");
+        Click("Добавить выбранные");
+        Expect("WireGuard import", app.Data.Pick(1)?.Engine == Engine.WireGuard);
+        var wireId = app.Data.Pick(1)!.Id;
+        app.Push(() => app.WirePage(wireId));
+        Click("Добавить пира");
+        Find<TextBox>(v => AutomationProperties.GetName(v) == "Endpoint · адрес и порт").Text = "203.0.113.2:51821";
+        Find<PasswordBox>(v => AutomationProperties.GetName(v) == "Публичный ключ сервера").Password = Key();
+        Find<TextBox>(v => AutomationProperties.GetName(v) == "Разрешённые сети · AllowedIPs").Text = "192.0.2.0/24\n198.51.100.0/24";
+        Find<ComboBox>(v => AutomationProperties.GetName(v) == "Выбор пира").SelectedIndex = 0;
+        Click("Проверить и сохранить");
+        var peers = WireConfig.Parse(app.Data.Pick(1)!.Payload).Peers;
+        Expect("WireGuard peer changes survive navigation and save", peers.Count == 2 && peers[1]["AllowedIPs"] == "192.0.2.0/24, 198.51.100.0/24");
+        app.Push(() => app.WirePage(wireId));
+        Find<ComboBox>(v => AutomationProperties.GetName(v) == "Выбор пира").SelectedIndex = 1;
+        Click("Удалить пира");
+        Click("Убрать");
+        Click("Проверить и сохранить");
+        Expect("WireGuard peer removal leaves the original peer", WireConfig.Parse(app.Data.Pick(1)!.Payload).Peers.Single()["Endpoint"] == "203.0.113.1:51820");
+        app.Go(2);
+        app.NewRtc();
+        var provider = Find<ComboBox>(v => v.Items.Count == 3);
+        Expect("Telemost is first", provider.SelectedIndex == 0 && provider.Items[0]?.ToString() == "Яндекс Телемост");
+        var room = Find<TextBox>(v => v.MaxLength == 1024);
+        room.Text = "https://telemost.yandex.ru/j/12345678901234";
+        Find<ComboBox>(v => v.Items.Count == 2).SelectedIndex = 1;
+        Find<PasswordBox>(_ => true).Password = RtcConfig.NewKey();
+        Click("Сохранить профиль");
+        Expect("existing meeting, no login", app.Data.Pick(2)?.Rtc?.Room == "12345678901234" && !app.session.Busy);
+        app.OpenSettings(9);
+        Click("Тёмная");
+        Expect("theme change", Dark);
+        app.ToggleWindow();
+        Arrange();
+        app.Go(3);
+        var search = Find<TextBox>(b => AutomationProperties.GetName(b) == "Поиск настроек");
+        search.Text = "xray xmux";
+        Click("Транспорт Xray");
+        Expect("multiword settings search opens the transport pane", app.settingsIndex == 1 && app.settingsSegment == 1 &&
+            Walk<ComboBox>(app.body).Any(b => AutomationProperties.GetName(b) == "Стратегия доменов"));
+        app.Go(3);
+        search = Find<TextBox>(b => AutomationProperties.GetName(b) == "Поиск настроек");
+        search.Text = "DNS";
+        Click("DNS и сеть");
+        Expect("compact settings search", app.settingsSelected && app.settingsIndex == 6);
+        Click("Локальный SOCKS5 + HTTP");
+        var auth = Find<CheckBox>(v => AutomationProperties.GetName(v) == "Требовать логин и пароль");
+        auth.IsChecked = true;
+        auth.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, auth));
+        Find<PasswordBox>(v => v.MaxLength == 128).Password = "Local_synthetic_123";
+        Click("Сохранить");
+        Expect("enable credentials in local proxy settings", app.Pref.ProxyAuthentication && app.Pref.ProxyPassword.Length > 0);
+        Click("Локальный SOCKS5 + HTTP");
+        auth = Find<CheckBox>(v => AutomationProperties.GetName(v) == "Требовать логин и пароль");
+        auth.IsChecked = false;
+        auth.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, auth));
+        Click("Сохранить");
+        Expect("forget disabled local proxy password", !app.Pref.ProxyAuthentication && app.Pref.ProxyPassword.Length == 0);
         app.Go(2);
         app.NewRtc(true);
-        Click("Подставить пример встречи");Click("Далее  ·  Выбрать VPS");Click("VPS");Click("Посмотреть план");
-        Expect("Telemost install preview without credentials or network",app.operation==null&&
-            app.modal.Visibility==Visibility.Visible&&Walk<TextBlock>(app.modal).Any(v=>v.Text.Contains("debian 12")));
+        app.Back();
+        Expect("cancelled creation leaves data intact", app.Data.Profiles.Count == 3 && !app.session.Busy);
+        app.Go(0);
+        var pending = app.PreviewSubscription();
+        app.Push(() => app.ReviewPolicy(pending.Id));
+        var bypass = Find<CheckBox>(v => AutomationProperties.GetName(v) == "Разрешить предложенные прямые маршруты");
+        Expect("subscription direct access requires explicit consent", bypass.IsChecked == false);
+        Find<CheckBox>(v => AutomationProperties.GetName(v) == "Добавить правила VPN и блокировки").IsChecked = true;
+        Click("Применить");
+        var checkedProfile = app.Data.Profiles.Single(p => p.SubscriptionId == pending.Id);
+        Expect("approve protected rules only", checkedProfile.CustomRules?.Items.Last().Action == PathChoice.Block &&
+            checkedProfile.CustomRules.Items.All(x => x.Value != "office.example.net") && app.Data.Rules.Items.Count == 2);
+        for (int i = 1; i <= 2048; i++)
+            app.Data.Profiles.Add(new Profile { Engine = Engine.Xray, Protocol = "vless", Name = $"Node {i:0000}" });
+        app.ToggleWindow();
+        app.Go(0);
+        var sources = Find<ComboBox>(v => AutomationProperties.GetName(v) == "Источник профилей");
+        sources.SelectedIndex = 1;
+        Arrange();
+        Expect("filter Xray by subscription without changing the selection", sources.Items.Count == 3 &&
+            app.Data.Pick(0)?.Favorite == true && Walk<Button>(app.body).Any(b => AutomationProperties.GetName(b) == checkedProfile.Title));
+        sources.SelectedIndex = 0;
+        Click("Следующая страница");
+        Expect("paging keeps rendered servers bounded", Walk<Button>(app.body).Count() < 100);
+        Find<TextBox>(v => AutomationProperties.GetName(v) == "Поиск по профилям").Text = "Node 2048";
+        Click("Node 2048");
+        Expect("search reaches the last of 2048 imported servers", app.Data.Pick(0)?.Title == "Node 2048");
+        Click("Очистить поиск");
+        Click("Только избранные");
+        Click("Edited sample");
+        Expect("favorites selection", app.Data.Pick(0)?.Favorite == true);
+        var host = new Server { Name = "Local test", Address = "203.0.113.1", Login = LoginKind.Password };
+        app.Data.Servers.Add(host);
+        var managed = ProvisionPlan.Prepare(host, new DeployChoice
+        {
+            Engine = Engine.OlcRtc,
+            Name = "Synthetic",
+            Meeting = new RtcOptions { Room = "12345678901234", Key = RtcConfig.NewKey() }
+        }).Profile;
+        app.Data.Add(managed);
+        app.Go(2);
+        app.EditProfile(managed);
+        Click("Статус");
+        Click("Продолжить");
+        Expect("service controls require credentials before SSH", managed.PendingInstall && app.operation == null);
+        app.Back();
+        Click("Остановить");
+        Expect("stop targets only the selected installation", Find<TextBlock>(v => v.Text.Contains(managed.TunnelName)).Text.Contains(".service"));
+        app.Back();
+        app.Back();
+        Click("Подключить профиль");
+        Expect("pending deployment cannot start a session", !app.session.Busy && app.modal.Visibility != Visibility.Visible);
+        app.CleanUp();
+        app = Preview.Demo();
+        view = (FrameworkElement)app.Content;
+        new WindowInteropHelper(app).EnsureHandle();
+        Arrange();
+        Expect("demo is isolated from the real vault and defaults to Telemost", app.demo && app.vault == null && app.tab == 2 &&
+            app.Data.Pick(2)?.Rtc?.Service == ServiceKind.Telemost &&
+            Walk<Button>(app.body).Any(b => AutomationProperties.GetName(b) == "Проверить без подключения"));
+        app.Go(0);
+        app.Fetch(app.Data.Subscriptions.Single());
+        Expect("demo subscription review without a network request", app.operation == null && app.pages.Count == 1 && app.Data.Subscriptions.Single().PendingPolicy != null);
+        app.Go(0);
+        var feed = app.Data.Subscriptions.Single();
+        app.FailedRefresh(feed, true, new TimeoutException("NOT_FOR_HISTORY"));
+        app.Push(() => app.RefreshLog(feed.Id));
+        Arrange();
+        Expect("failed sync shows a redacted history and keeps the selected profile",
+            Walk<TextBlock>(app.body).Any(v => v.Text == "Время ожидания истекло.") &&
+            Walk<TextBlock>(app.body).All(v => !v.Text.Contains("NOT_FOR_HISTORY")) && app.Data.Pick(0) != null);
+        app.Go(0);
+        Click("Добавить подписку");
+        Click("Вставить пример");
+        Click("Продолжить");
+        Click("Добавить выбранные");
+        Expect("demo paste uses a fixture", app.Data.Profiles.Any(p => p.Host == "sample.example.org"));
+        var limits = Uri.EscapeDataString("""{"xmux":{"maxConnections":"2-4"},"scMaxBufferedPosts":8}""");
+        var xhttp = XrayImport.Parse(Preview.ExampleUri.Replace("type=ws", "type=xhttp&extra=" + limits)).Profiles.Single();
+        app.Data.Add(xhttp);
+        app.Push(() => app.XrayPage(xhttp.Id));
+        Find<TextBox>(v => v.Text == "2-4").Text = "3-6";
+        Click("Применить");
+        Expect("XHTTP and XMUX settings revalidated on apply", app.Data.Profiles.Single(p => p.Id == xhttp.Id).Payload.Contains("3-6"));
+        app.Go(3);
+        app.Data.Rules = new RoutingPolicy
+        {
+            Mode = TrafficMode.All,
+            Items = Enumerable.Range(1, 1024).Select(n => new RouteRule
+            {
+                Value = $"site{n}.example.org",
+                Kind = RuleKind.Domain,
+                Action = n == 1 ? PathChoice.Direct : PathChoice.Tunnel
+            }).ToList()
+        };
+        app.OpenRules();
+        Click("Следующие правила");
+        Expect("large routing list has bounded rendering and absolute priority", Walk<Button>(app.body).Count() < 100 &&
+            Walk<Button>(app.body).Any(b => AutomationProperties.GetName(b) == "site21.example.org"));
+        Find<TextBox>(v => AutomationProperties.GetName(v) == "Поиск по правилам").Text = "site1024.";
+        Click("site1024.example.org");
+        Find<TextBox>(v => AutomationProperties.GetName(v) == "Позиция в списке").Text = "1";
+        Find<ComboBox>(v => AutomationProperties.GetName(v) == "Действие").SelectedIndex = (int)PathChoice.Direct;
+        Click("Готово");
+        Click("Сохранить правила");
+        Click("Применить");
+        Expect("moving the last rule to the top does not reactivate old exceptions", app.Data.Rules.Items.Count == 1024 &&
+            app.Data.Rules.Items[0].Value == "site1024.example.org" && !app.Data.Rules.Items[1].Enabled && app.Data.Rules.Effective().Count(r => r.Action == PathChoice.Direct) == 1);
+        app.Go(2);
+        app.NewRtc(true);
+        Click("Подставить пример встречи");
+        Click("Далее  ·  Выбрать VPS");
+        Click("VPS");
+        Click("Посмотреть план");
+        Expect("Telemost install preview without credentials or network", app.operation == null &&
+            app.modal.Visibility == Visibility.Visible && Walk<TextBlock>(app.modal).Any(v => v.Text.Contains("debian 12")));
         Click("Закрыть");
-        app.Go(1);app.NewWire(Engine.AmneziaWG);
-        Click("Выбрать VPS");Click("VPS");Click("Посмотреть план");
-        Expect("AmneziaWG preview with no remote changes",app.operation==null&&
-            app.modal.Visibility==Visibility.Visible&&Walk<TextBlock>(app.modal).Any(v=>v.Text.Contains("iptables")));
-        Click("Закрыть");app.Go(1);
-        app.BackupState();Arrange();
-        Expect("demo does not export secrets",app.modal.Visibility==Visibility.Visible&&Walk<TextBlock>(app.modal).Any(v=>v.Text=="Деморежим"));
-        app.Dismiss();app.Go(3);
-        var coreStates=ComponentInfo.Inspect(app.kit,default);
-        var lastStatus=new SessionStatus(ConnectionStage.Failed,"SENSITIVE_EXAMPLE","SENSITIVE_EXAMPLE");
-        app.Data.Profiles[0].Alias="SENSITIVE_EXAMPLE";
-        app.Data.Profiles[0].Notes="SENSITIVE_EXAMPLE";
-        app.Pref.ProxyPassword="SENSITIVE_EXAMPLE";
-        string report=ComponentInfo.Describe(app.Data,lastStatus,true,coreStates);
+        app.Go(1);
+        app.NewWire(Engine.AmneziaWG);
+        Click("Выбрать VPS");
+        Click("VPS");
+        Click("Посмотреть план");
+        Expect("AmneziaWG preview with no remote changes", app.operation == null &&
+            app.modal.Visibility == Visibility.Visible && Walk<TextBlock>(app.modal).Any(v => v.Text.Contains("iptables")));
+        Click("Закрыть");
+        app.Go(1);
+        app.BackupState();
+        Arrange();
+        Expect("demo does not export secrets", app.modal.Visibility == Visibility.Visible && Walk<TextBlock>(app.modal).Any(v => v.Text == "Деморежим"));
+        app.Dismiss();
+        app.Go(3);
+        var coreStates = ComponentInfo.Inspect(app.kit, default);
+        var lastStatus = new SessionStatus(ConnectionStage.Failed, "SENSITIVE_EXAMPLE", "SENSITIVE_EXAMPLE");
+        app.Data.Profiles[0].Alias = "SENSITIVE_EXAMPLE";
+        app.Data.Profiles[0].Notes = "SENSITIVE_EXAMPLE";
+        app.Pref.ProxyPassword = "SENSITIVE_EXAMPLE";
+        string report = ComponentInfo.Describe(app.Data, lastStatus, true, coreStates);
         Expect("local report verifies all cores and excludes user data",
-            coreStates.Count==6&&coreStates.Values.All(x=>x==ComponentState.Verified)&&
-            !report.Contains("SENSITIVE_EXAMPLE")&&!report.Contains("example.org")&&!report.Contains("203.0.113"));
+            coreStates.Count == 6 && coreStates.Values.All(x => x == ComponentState.Verified) &&
+            !report.Contains("SENSITIVE_EXAMPLE") && !report.Contains("example.org") && !report.Contains("203.0.113"));
         app.OpenDiagnostics(coreStates);
         Click("Готово");
         app.CleanUp();
         // Exercise WPF's actual window lifecycle in an isolated demo. No tray,
         // clipboard, network, proxy recovery or access to a user's vault.
-        app=new MainWindow(restored,null,true){
-            ShowInTaskbar=false,ShowActivated=false,Opacity=0,WindowStartupLocation=WindowStartupLocation.Manual,
-            Left=SystemParameters.VirtualScreenLeft-4096,Top=SystemParameters.VirtualScreenTop-4096
+        app = new MainWindow(restored, null, true)
+        {
+            ShowInTaskbar = false,
+            ShowActivated = false,
+            Opacity = 0,
+            WindowStartupLocation = WindowStartupLocation.Manual,
+            Left = SystemParameters.VirtualScreenLeft - 4096,
+            Top = SystemParameters.VirtualScreenTop - 4096
         };
-        void Dispatch()=>app.Dispatcher.Invoke(()=>{},System.Windows.Threading.DispatcherPriority.ApplicationIdle);
-        app.Show();Dispatch();
+        void Dispatch() => app.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+        app.Show();
+        Dispatch();
         Expect("WPF Loaded restores selected meeting and mode without starting background tasks",
-            app.IsLoaded&&app.started&&app.Wide&&app.tab==2&&app.Data.Pick(app.tab)?.Rtc?.Service==ServiceKind.WbStream&&
-            app.tray==null&&!app.pulse.IsEnabled&&app.operation==null&&!app.session.Busy);
-        app.Width=434;Dispatch();
-        Expect("live resize compacts the same meeting",!app.Wide&&!app.Pref.Expanded&&app.Data.Pick(2)?.Id==restored.Selected[2]);
-        app.Width=868;Dispatch();
-        Expect("live resize restores the profile list",app.Wide&&app.Pref.Expanded&&app.Data.Pick(2)?.Id==restored.Selected[2]);
-        app.ClosingViaShortcut();Dispatch();
-        Expect("closing demo window releases timers and cancels work",!app.IsVisible&&app.lifetime.IsCancellationRequested&&
-            !app.toastTimer.IsEnabled&&!app.pulse.IsEnabled);
+            app.IsLoaded && app.started && app.Wide && app.tab == 2 && app.Data.Pick(app.tab)?.Rtc?.Service == ServiceKind.WbStream &&
+            app.tray == null && !app.pulse.IsEnabled && app.operation == null && !app.session.Busy);
+        app.Width = 434;
+        Dispatch();
+        Expect("live resize compacts the same meeting", !app.Wide && !app.Pref.Expanded && app.Data.Pick(2)?.Id == restored.Selected[2]);
+        app.Width = 868;
+        Dispatch();
+        Expect("live resize restores the profile list", app.Wide && app.Pref.Expanded && app.Data.Pick(2)?.Id == restored.Selected[2]);
+        app.ClosingViaShortcut();
+        Dispatch();
+        Expect("closing demo window releases timers and cancels work", !app.IsVisible && app.lifetime.IsCancellationRequested &&
+            !app.toastTimer.IsEnabled && !app.pulse.IsEnabled);
         return passed;
     }
 }

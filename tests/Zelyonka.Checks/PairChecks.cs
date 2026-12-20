@@ -9,49 +9,64 @@ using Zelyonka.Core;
 static partial class Checks
 {
     // Tests consume both outputs of the real installer, but never start a system service.
-    static void CheckWirePair(CoreKit kit,string verifier)
+    static void CheckWirePair(CoreKit kit, string verifier)
     {
-        foreach(bool awg in new[]{false,true})
-        foreach(bool psk in new[]{true,false})
-        Check($"In-memory {(awg?"AmneziaWG 3.1":"WireGuard")} two-way packet transport, PSK={psk}",()=>
-        {
-            var engine=awg?Engine.AmneziaWG:Engine.WireGuard;
-            var plan=ProvisionPlan.Prepare(new Server{Address="203.0.113.1",Name="Test VPS"},
-                new DeployChoice{Engine=engine,Name="Synthetic service",UsePsk=psk,Keepalive=psk?25:0});
-            var config=JsonNode.Parse(XrayConfig.Build(plan.Profile,new(),new()))!;
-            var client=config["outbounds"]!.AsArray().Single(n=>n!["tag"]!.ToString()=="vpn")!["settings"];
-            var bytes=plan.Package(kit,new HostReport());
-            try
-            {
-                string? server=null;
-                using(var reader=new TarReader(new MemoryStream(bytes)))
+        foreach (bool awg in new[] { false, true })
+            foreach (bool psk in new[] { true, false })
+                Check($"In-memory {(awg ? "AmneziaWG 3.1" : "WireGuard")} two-way packet transport, PSK={psk}", () =>
                 {
-                    while(reader.GetNextEntry() is {} file)
+                    var engine = awg ? Engine.AmneziaWG : Engine.WireGuard;
+                    var plan = ProvisionPlan.Prepare(new Server { Address = "203.0.113.1", Name = "Test VPS" },
+                        new DeployChoice { Engine = engine, Name = "Synthetic service", UsePsk = psk, Keepalive = psk ? 25 : 0 });
+                    var config = JsonNode.Parse(XrayConfig.Build(plan.Profile, new(), new()))!;
+                    var client = config["outbounds"]!.AsArray().Single(n => n!["tag"]!.ToString() == "vpn")!["settings"];
+                    var bytes = plan.Package(kit, new HostReport());
+                    try
                     {
-                        if(file.Name!="config")continue;
-                        using var data=new StreamReader(file.DataStream!,Encoding.UTF8);
-                        server=data.ReadToEnd();
-                        break;
+                        string? server = null;
+                        using (var reader = new TarReader(new MemoryStream(bytes)))
+                        {
+                            while (reader.GetNextEntry() is { } file)
+                            {
+                                if (file.Name != "config")
+                                    continue;
+                                using var data = new StreamReader(file.DataStream!, Encoding.UTF8);
+                                server = data.ReadToEnd();
+                                break;
+                            }
+                        }
+                        Expect(server != null);
+                        var input = JsonSerializer.SerializeToUtf8Bytes(new
+                        {
+                            Awg = awg,
+                            Server = server,
+                            Client = client
+                        });
+                        try
+                        {
+                            using var proc = Process.Start(new ProcessStartInfo(verifier)
+                            {
+                                CreateNoWindow = true,
+                                UseShellExecute = false,
+                                RedirectStandardInput = true,
+                                RedirectStandardOutput = true,
+                                RedirectStandardError = true
+                            })!;
+                            _ = proc.StandardOutput.BaseStream.CopyToAsync(Stream.Null);
+                            _ = proc.StandardError.BaseStream.CopyToAsync(Stream.Null);
+                            proc.StandardInput.BaseStream.Write(input);
+                            proc.StandardInput.Close();
+                            if (!proc.WaitForExit(20000))
+                            {
+                                proc.Kill();
+                                throw new TimeoutException();
+                            }
+                            if (proc.ExitCode != 0)
+                                throw new ClientException("In-memory test stage " + proc.ExitCode);
+                        }
+                        finally { CryptographicOperations.ZeroMemory(input); }
                     }
-                }
-                Expect(server!=null);
-                var input=JsonSerializer.SerializeToUtf8Bytes(new{Awg=awg,Server=server,Client=client});
-                try
-                {
-                    using var proc=Process.Start(new ProcessStartInfo(verifier){
-                        CreateNoWindow=true,UseShellExecute=false,RedirectStandardInput=true,
-                        RedirectStandardOutput=true,RedirectStandardError=true
-                    })!;
-                    _=proc.StandardOutput.BaseStream.CopyToAsync(Stream.Null);
-                    _=proc.StandardError.BaseStream.CopyToAsync(Stream.Null);
-                    proc.StandardInput.BaseStream.Write(input);
-                    proc.StandardInput.Close();
-                    if(!proc.WaitForExit(20000)){proc.Kill();throw new TimeoutException();}
-                    if(proc.ExitCode!=0)throw new ClientException("In-memory test stage "+proc.ExitCode);
-                }
-                finally{CryptographicOperations.ZeroMemory(input);}
-            }
-            finally{CryptographicOperations.ZeroMemory(bytes);}
-        });
+                    finally { CryptographicOperations.ZeroMemory(bytes); }
+                });
     }
 }

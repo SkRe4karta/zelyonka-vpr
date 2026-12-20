@@ -5,16 +5,17 @@ namespace Zelyonka.Windows;
 
 internal sealed class ProfileVault(string folder)
 {
-    internal static readonly string Root=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"zelyonka-vpr");
-    internal string Location => Path.Combine(folder,"state.vprdata");
-    internal string Backup => Location+".prev";
-    private static readonly byte[] Entropy="zelyonka vpr/state/v1"u8.ToArray();
-    private const int MaxSize=64*1024*1024;
+    internal static readonly string Root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "zelyonka-vpr");
+    internal string Location => Path.Combine(folder, "state.vprdata");
+    internal string Backup => Location + ".prev";
+    private static readonly byte[] Entropy = "zelyonka vpr/state/v1"u8.ToArray();
+    private const int MaxSize = 64 * 1024 * 1024;
     internal ClientState Load()
     {
-        if(!File.Exists(Location))
+        if (!File.Exists(Location))
         {
-            if(File.Exists(Backup))throw new ClientException("Основное хранилище отсутствует. Можно восстановить предыдущую копию.");
+            if (File.Exists(Backup))
+                throw new ClientException("Основное хранилище отсутствует. Можно восстановить предыдущую копию.");
             return new ClientState();
         }
         return Read(Location);
@@ -22,67 +23,75 @@ internal sealed class ProfileVault(string folder)
 
     internal static byte[] Protect<T>(T model)
     {
-        var bytes=JsonSerializer.SerializeToUtf8Bytes(model);
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(model);
         try
         {
-            if(bytes.Length>=MaxSize-8192)throw new ClientException("Хранилище достигло лимита 64 МБ.");
-            return ProtectedData.Protect(bytes,Entropy,DataProtectionScope.CurrentUser);
+            if (bytes.Length >= MaxSize - 8192)
+                throw new ClientException("Хранилище достигло лимита 64 МБ.");
+            return ProtectedData.Protect(bytes, Entropy, DataProtectionScope.CurrentUser);
         }
-        finally{CryptographicOperations.ZeroMemory(bytes);}
+        finally { CryptographicOperations.ZeroMemory(bytes); }
     }
     internal static T Decrypt<T>(byte[] file)
     {
-        if(file.Length is 0 or >MaxSize)throw new ClientException("Превышен допустимый размер данных.");
-        var bytes=ProtectedData.Unprotect(file,Entropy,DataProtectionScope.CurrentUser);
+        if (file.Length is 0 or > MaxSize)
+            throw new ClientException("Превышен допустимый размер данных.");
+        var bytes = ProtectedData.Unprotect(file, Entropy, DataProtectionScope.CurrentUser);
         try
         {
-            return JsonSerializer.Deserialize<T>(bytes,new JsonSerializerOptions{AllowDuplicateProperties=false,RespectNullableAnnotations=true}) ??
+            return JsonSerializer.Deserialize<T>(bytes, new JsonSerializerOptions { AllowDuplicateProperties = false, RespectNullableAnnotations = true }) ??
                 throw new ClientException("Файл повреждён.");
         }
-        finally{CryptographicOperations.ZeroMemory(bytes);}
+        finally { CryptographicOperations.ZeroMemory(bytes); }
     }
 
     internal static ClientState Read(string file)
     {
-        if(new FileInfo(file).Length>MaxSize)throw new ClientException("Слишком большой файл хранилища.");
-        var state=Decrypt<ClientState>(File.ReadAllBytes(file));
+        if (new FileInfo(file).Length > MaxSize)
+            throw new ClientException("Слишком большой файл хранилища.");
+        var state = Decrypt<ClientState>(File.ReadAllBytes(file));
         StateValidation.Check(state);
         return state;
     }
     internal void Save(ClientState state)
     {
         Directory.CreateDirectory(folder);
-        Atomic(Location,Protect(state),Backup);
+        Atomic(Location, Protect(state), Backup);
     }
-    internal static void Atomic(string dest,byte[] encrypted,string? backup=null)
+    internal static void Atomic(string dest, byte[] encrypted, string? backup = null)
     {
-        string stage=dest+"."+Guid.NewGuid().ToString("N")+".tmp";
+        string stage = dest + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
-            using(var output=new FileStream(stage,FileMode.CreateNew,FileAccess.Write,FileShare.None))
-            {output.Write(encrypted);output.Flush(flushToDisk:true);}
-            if(File.Exists(dest))File.Replace(stage,dest,backup);
-            else File.Move(stage,dest);
+            using (var output = new FileStream(stage, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                output.Write(encrypted);
+                output.Flush(flushToDisk: true);
+            }
+            if (File.Exists(dest))
+                File.Replace(stage, dest, backup);
+            else
+                File.Move(stage, dest);
         }
-        finally{if(File.Exists(stage))File.Delete(stage);}
+        finally { if (File.Exists(stage)) File.Delete(stage); }
     }
 }
 
 internal static class Feedback
 {
-    internal static string Explain(Exception e)=>e switch
+    internal static string Explain(Exception e) => e switch
     {
-        ClientException safe=>safe.Message,
-        OperationCanceledException=>"Операция отменена или истекло время ожидания.",
-        CryptographicException=>"Windows не смогла расшифровать данные. Проверьте учётную запись Windows и целостность файла.",
-        UnauthorizedAccessException=>"Нет доступа к файлу или системной функции.",
-        HttpRequestException=>"Не удалось получить ответ по HTTPS. Проверьте сеть и сертификат сервиса.",
-        System.Net.Sockets.SocketException=>"Сетевое соединение недоступно. Проверьте адрес и порт.",
-        System.ComponentModel.Win32Exception {NativeErrorCode:1223}=>"Запрос прав администратора отменён.",
-        FileNotFoundException=>"Файл не найден. Проверьте расположение.",
-        IOException=>"Не удалось прочитать или записать файл. Проверьте доступ и свободное место.",
-        JsonException=>"Не удалось прочитать JSON. Проверьте формат.",
-        InvalidDataException=>"Файл повреждён или имеет неподдерживаемый формат.",
-        _=>"Операция не выполнена. Тип ошибки — "+e.GetType().Name+"."
+        ClientException safe => safe.Message,
+        OperationCanceledException => "Операция отменена или истекло время ожидания.",
+        CryptographicException => "Windows не смогла расшифровать данные. Проверьте учётную запись Windows и целостность файла.",
+        UnauthorizedAccessException => "Нет доступа к файлу или системной функции.",
+        HttpRequestException => "Не удалось получить ответ по HTTPS. Проверьте сеть и сертификат сервиса.",
+        System.Net.Sockets.SocketException => "Сетевое соединение недоступно. Проверьте адрес и порт.",
+        System.ComponentModel.Win32Exception { NativeErrorCode: 1223 } => "Запрос прав администратора отменён.",
+        FileNotFoundException => "Файл не найден. Проверьте расположение.",
+        IOException => "Не удалось прочитать или записать файл. Проверьте доступ и свободное место.",
+        JsonException => "Не удалось прочитать JSON. Проверьте формат.",
+        InvalidDataException => "Файл повреждён или имеет неподдерживаемый формат.",
+        _ => "Операция не выполнена. Тип ошибки — " + e.GetType().Name + "."
     };
 }

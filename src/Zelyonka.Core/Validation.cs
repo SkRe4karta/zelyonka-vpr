@@ -18,15 +18,20 @@ public static class Validate
     public static string Host(string? raw)
     {
         var host = Text(raw, "Адрес", 255);
-        if (host.StartsWith('[') && host.EndsWith(']')) host = host[1..^1];
-        if (host.Contains('%')) throw new ClientException("Укажите адрес без зоны интерфейса.");
+        if (host.StartsWith('[') && host.EndsWith(']'))
+            host = host[1..^1];
+        if (host.Contains('%'))
+            throw new ClientException("Укажите адрес без зоны интерфейса.");
         if (IPAddress.TryParse(host, out var ip))
         {
             if (ip.AddressFamily == AddressFamily.InterNetwork && host != ip.ToString())
                 throw new ClientException("Укажите полный IPv4-адрес.");
             return ip.ToString();
         }
-        try { host = new IdnMapping { UseStd3AsciiRules = true }.GetAscii(host.TrimEnd('.')).ToLowerInvariant(); }
+        try
+        {
+            host = new IdnMapping { UseStd3AsciiRules = true }.GetAscii(host.TrimEnd('.')).ToLowerInvariant();
+        }
         catch (ArgumentException) { throw new ClientException("Некорректное доменное имя."); }
         if (host.Length > 253 || host.Split('.').Any(x => x.Length is 0 or > 63 || x.StartsWith('-') || x.EndsWith('-') ||
             x.Any(c => !char.IsAsciiLetterOrDigit(c) && c != '-')) || host.All(c => char.IsDigit(c) || c == '.'))
@@ -48,12 +53,13 @@ public static class Validate
             throw new ClientException("Укажите адрес и порт. IPv6 заключите в квадратные скобки.");
         return (Host(value[..i]), Port(value[(i + 1)..]));
     }
-    public static string[] List(string raw) => raw.Split([',', '\n',';',' '], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+    public static string[] List(string raw) => raw.Split([',', '\n', ';', ' '], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
     public static string[] Dns(string raw)
     {
         var ips = List(raw).Select(x => IPAddress.TryParse(x, out var ip) && !x.Contains('%') && Host(x) == ip.ToString() ?
             ip.ToString() : throw new ClientException("Введите DNS в виде IP-адресов через запятую.")).Distinct().ToArray();
-        if (ips.Length is 0 or > 8) throw new ClientException("Выберите от одного до восьми DNS-серверов.");
+        if (ips.Length is 0 or > 8)
+            throw new ClientException("Выберите от одного до восьми DNS-серверов.");
         return ips;
     }
 
@@ -63,11 +69,14 @@ public static class Validate
         {
             string s = string.Concat(raw.Where(c => !char.IsWhiteSpace(c))).Replace('-', '+').Replace('_', '/');
             var data = Convert.FromBase64String(s.PadRight((s.Length + 3) / 4 * 4, '='));
-            if (data.Length > limit) throw new ClientException("Данные превышают допустимый размер.");
+            if (data.Length > limit)
+                throw new ClientException("Данные превышают допустимый размер.");
             return new UTF8Encoding(false, true).GetString(data);
         }
         catch (Exception ex) when (ex is FormatException or DecoderFallbackException)
-        { throw new ClientException("Не удалось прочитать Base64 в UTF-8."); }
+        {
+            throw new ClientException("Не удалось прочитать Base64 в UTF-8.");
+        }
     }
 
     public static string Key32(string raw)

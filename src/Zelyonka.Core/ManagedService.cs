@@ -4,81 +4,89 @@ using System.Text.RegularExpressions;
 
 namespace Zelyonka.Core;
 
-public sealed record MeetingChange(RtcOptions Settings,string Alias,string Digest);
+public sealed record MeetingChange(RtcOptions Settings, string Alias, string Digest);
 
-public sealed record ServiceReport(bool Running,string Digest)
+public sealed record ServiceReport(bool Running, string Digest)
 {
     internal static ServiceReport Parse(string response)
     {
-        var match=Regex.Match(response,@"\Azv=(running|stopped)\ndigest=([a-f0-9]{64})\z",RegexOptions.CultureInvariant);
-        if(!match.Success)throw new ClientException("Служба не вернула подтверждение состояния. Проверьте её статус.");
-        return new(match.Groups[1].Value=="running",match.Groups[2].Value);
+        var match = Regex.Match(response, @"\Azv=(running|stopped)\ndigest=([a-f0-9]{64})\z", RegexOptions.CultureInvariant);
+        if (!match.Success)
+            throw new ClientException("Служба не вернула подтверждение состояния. Проверьте её статус.");
+        return new(match.Groups[1].Value == "running", match.Groups[2].Value);
     }
 }
 
 public static class ManagedService
 {
-    internal static string Hash(ReadOnlySpan<byte> content)=>Convert.ToHexStringLower(SHA256.HashData(content));
+    internal static string Hash(ReadOnlySpan<byte> content) => Convert.ToHexStringLower(SHA256.HashData(content));
     internal static string Digest(string text)
     {
-        var bytes=Encoding.UTF8.GetBytes(text);
-        try{return Hash(bytes);}
-        finally{CryptographicOperations.ZeroMemory(bytes);}
+        var bytes = Encoding.UTF8.GetBytes(text);
+        try
+        {
+            return Hash(bytes);
+        }
+        finally { CryptographicOperations.ZeroMemory(bytes); }
     }
-    internal static string Config(RtcOptions options)=>RtcConfig.Build(options).Replace("\r\n","\n");
+    internal static string Config(RtcOptions options) => RtcConfig.Build(options).Replace("\r\n", "\n");
     private static void Verify(Profile profile)
     {
-        if(!profile.Managed || profile.ServerId==null || !Regex.IsMatch(profile.ServiceDigest,@"\A[a-f0-9]{64}\z"))
+        if (!profile.Managed || profile.ServerId == null || !Regex.IsMatch(profile.ServiceDigest, @"\A[a-f0-9]{64}\z"))
             throw new ClientException("Нет подтверждения принадлежности службы этому профилю.");
     }
 
     // Persist the proposal in the vault before opening the write session. The
     // old room/key remain authoritative until a known digest is read back.
-    public static void Stage(Profile current,Profile edited)
+    public static void Stage(Profile current, Profile edited)
     {
         Verify(current);
-        if(current.PendingInstall || current.PendingMeeting!=null)
+        if (current.PendingInstall || current.PendingMeeting != null)
             throw new ClientException("Сначала проверьте статус предыдущей операции на VPS.");
-        if(current.Id!=edited.Id || current.ServerId!=edited.ServerId || current.Engine!=Engine.OlcRtc ||
-            edited.Engine!=Engine.OlcRtc || edited.Rtc==null || current.Rtc==null)
+        if (current.Id != edited.Id || current.ServerId != edited.ServerId || current.Engine != Engine.OlcRtc ||
+            edited.Engine != Engine.OlcRtc || edited.Rtc == null || current.Rtc == null)
             throw new ClientException("Встреча не принадлежит этой службе.");
-        var copy=new ClientState().Copy(edited.Rtc);
-        current.PendingMeeting=new(copy,edited.Alias,Digest(Config(copy)));
+        var copy = new ClientState().Copy(edited.Rtc);
+        current.PendingMeeting = new(copy, edited.Alias, Digest(Config(copy)));
     }
 
-    public static bool Reconcile(Profile current,ServiceReport report)
+    public static bool Reconcile(Profile current, ServiceReport report)
     {
         Verify(current);
-        bool applied=false;
-        if(current.PendingMeeting is {} change && report.Digest==change.Digest)
+        bool applied = false;
+        if (current.PendingMeeting is { } change && report.Digest == change.Digest)
         {
-            if(Digest(Config(change.Settings))!=change.Digest)
+            if (Digest(Config(change.Settings)) != change.Digest)
                 throw new ClientException("Локальная копия встречи изменилась. Параметры не обновлены.");
-            current.Rtc=change.Settings;
-            current.Alias=change.Alias;
-            current.ServiceDigest=change.Digest;
-            applied=true;
+            current.Rtc = change.Settings;
+            current.Alias = change.Alias;
+            current.ServiceDigest = change.Digest;
+            applied = true;
         }
-        else if(current.ServiceDigest!=report.Digest)
+        else if (current.ServiceDigest != report.Digest)
             throw new ClientException("Настройки службы на VPS не совпали с сохранёнными. Обновление остановлено.");
-        current.PendingInstall=false;
-        current.PendingMeeting=null;
-        current.ServiceLastChecked=DateTimeOffset.UtcNow;
-        current.ServiceRunning=report.Running;
+        current.PendingInstall = false;
+        current.PendingMeeting = null;
+        current.ServiceLastChecked = DateTimeOffset.UtcNow;
+        current.ServiceRunning = report.Running;
         return applied;
     }
 
-    internal static string Command(Profile profile,HostAction action)
+    internal static string Command(Profile profile, HostAction action)
     {
         Verify(profile);
-        string verb=action switch{
-            HostAction.Status=>"status",HostAction.Start=>"start",HostAction.Stop=>"stop",
-            HostAction.Restart=>"restart",HostAction.ReplaceMeeting=>"meeting",
-            _=>throw new ClientException("Неизвестная операция.")
+        string verb = action switch
+        {
+            HostAction.Status => "status",
+            HostAction.Start => "start",
+            HostAction.Stop => "stop",
+            HostAction.Restart => "restart",
+            HostAction.ReplaceMeeting => "meeting",
+            _ => throw new ClientException("Неизвестная операция.")
         };
-        if(action==HostAction.ReplaceMeeting && (profile.Engine!=Engine.OlcRtc || profile.PendingMeeting==null||profile.PendingInstall))
+        if (action == HostAction.ReplaceMeeting && (profile.Engine != Engine.OlcRtc || profile.PendingMeeting == null || profile.PendingInstall))
             throw new ClientException("Сначала сохраните параметры новой встречи.");
-        string expected=profile.PendingMeeting?.Digest??"none";
-        return RemoteHost.Script("manage.sh",profile.TunnelName,profile.Id.ToString("N"),verb,expected,profile.ServiceDigest);
+        string expected = profile.PendingMeeting?.Digest ?? "none";
+        return RemoteHost.Script("manage.sh", profile.TunnelName, profile.Id.ToString("N"), verb, expected, profile.ServiceDigest);
     }
 }

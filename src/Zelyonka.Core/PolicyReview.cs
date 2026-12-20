@@ -12,7 +12,8 @@ public sealed record PolicyEdit(IReadOnlyList<RouteRule> NewRules, int Conflicts
         var added = new List<RouteRule>();
         foreach (var route in choice.Items)
         {
-            if (route.Action == PathChoice.Direct ? !allowDirect : !allowProtected) continue;
+            if (route.Action == PathChoice.Direct ? !allowDirect : !allowProtected)
+                continue;
             route.Normalize();
             if (route.Kind == RuleKind.Application || !Enum.IsDefined(route.Action) || !route.Enabled)
                 throw new ClientException("Подписка содержит недопустимое правило.");
@@ -22,8 +23,10 @@ public sealed record PolicyEdit(IReadOnlyList<RouteRule> NewRules, int Conflicts
                 current.Active(existing) && existing.Covers(route));
             if (earlier != null)
             {
-                if (earlier.Action == route.Action && current.Active(earlier)) duplicates++;
-                else conflicts++;
+                if (earlier.Action == route.Action && current.Active(earlier))
+                    duplicates++;
+                else
+                    conflicts++;
                 continue;
             }
             added.Add(route);
@@ -35,14 +38,16 @@ public sealed record PolicyEdit(IReadOnlyList<RouteRule> NewRules, int Conflicts
 
     internal void Apply(ClientState state, Profile target)
     {
-        if (NewRules.Count == 0) return;
+        if (NewRules.Count == 0)
+            return;
         var policy = target.CustomRules ??= state.Copy(state.Rules);
         if (policy.Items.Count + NewRules.Count > 1024)
             throw new ClientException("Будет превышен лимит 1024 правил на профиль. Уменьшите число правил.");
         if (EnableExceptions)
         {
             // Moving away from All must never revive old direct routes without approval.
-            foreach (var old in policy.Items.Where(x => x.Action == PathChoice.Direct)) old.Enabled = false;
+            foreach (var old in policy.Items.Where(x => x.Action == PathChoice.Direct))
+                old.Enabled = false;
             policy.Mode = TrafficMode.Except;
         }
         foreach (var route in NewRules)
@@ -59,7 +64,8 @@ public static class PolicyReview
     public static string Describe(ClientState state, IEnumerable<Profile> targets, PolicyProposal proposal)
     {
         var items = targets.ToList();
-        if (items.Count == 0) return "Нет выбранных профилей.";
+        if (items.Count == 0)
+            return "Нет выбранных профилей.";
         var message = new StringBuilder();
         if (proposal.Dns.Length > 0)
         {
@@ -70,9 +76,11 @@ public static class PolicyReview
                 message.AppendLine(group.Key == requested
                     ? $"DNS уже совпадает. Профилей с таким адресом — {group.Count()}."
                     : $"DNS · {group.Key}  →  {requested} ({group.Count()})");
-            if (before.Length > 4) message.AppendLine($"Других вариантов DNS — {before.Length-4}.");
+            if (before.Length > 4)
+                message.AppendLine($"Других вариантов DNS — {before.Length - 4}.");
             int secure = items.Count(p => p.DnsHttps != "");
-            if (secure > 0) message.AppendLine($"Профили с DoH сохранят свой DNS — {secure}.");
+            if (secure > 0)
+                message.AppendLine($"Профили с DoH сохранят свой DNS — {secure}.");
         }
         if (proposal.Items.Count != 0)
         {
@@ -85,20 +93,24 @@ public static class PolicyReview
                 direct += count * edit.NewRules.Count(x => x.Action == PathChoice.Direct);
                 conflicts += count * edit.Conflicts;
                 duplicates += count * edit.Duplicates;
-                if (edit.EnableExceptions) changed += count;
+                if (edit.EnableExceptions)
+                    changed += count;
                 inactive += count * edit.InactiveDirect;
             }
             message.AppendLine($"Новых правил во всех профилях — {added}. Из них напрямую — {direct}.");
-            if (conflicts + duplicates > 0) message.AppendLine($"Пропустим конфликты ({conflicts}) и повторы ({duplicates}).");
-            if (changed > 0) message.AppendLine($"Профилей, которые перейдут в режим с исключениями, — {changed}.");
-            if (inactive > 0) message.AppendLine($"Прежние неактивные исключения останутся выключены ({inactive}).");
+            if (conflicts + duplicates > 0)
+                message.AppendLine($"Пропустим конфликты ({conflicts}) и повторы ({duplicates}).");
+            if (changed > 0)
+                message.AppendLine($"Профилей, которые перейдут в режим с исключениями, — {changed}.");
+            if (inactive > 0)
+                message.AppendLine($"Прежние неактивные исключения останутся выключены ({inactive}).");
         }
         return message.Length == 0 ? "Совместимых изменений нет." : message.ToString().TrimEnd();
     }
 
     public static void Apply(ClientState state, IEnumerable<Profile> targets, PolicyProposal proposal, bool dns, bool routes, bool direct)
     {
-        string? servers = dns && proposal.Dns.Length > 0 ? string.Join(", ", Validate.Dns(string.Join(",",proposal.Dns))) : null;
+        string? servers = dns && proposal.Dns.Length > 0 ? string.Join(", ", Validate.Dns(string.Join(",", proposal.Dns))) : null;
         var plans = new Dictionary<RoutingPolicy, PolicyEdit>();
         foreach (var target in targets)
         {
@@ -107,7 +119,8 @@ public static class PolicyReview
                 target.Dns = servers;
                 DnsPlan.Check(target, state.Settings);
             }
-            if ((!routes && !direct) || proposal.Items.Count == 0) continue;
+            if ((!routes && !direct) || proposal.Items.Count == 0)
+                continue;
             var current = state.Policy(target);
             if (!plans.TryGetValue(current, out var edit))
                 plans[current] = edit = PolicyEdit.Analyze(current, proposal, direct, routes);

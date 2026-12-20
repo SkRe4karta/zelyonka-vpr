@@ -10,162 +10,184 @@ using Microsoft.Win32.SafeHandles;
 
 namespace Zelyonka.Windows;
 
-internal sealed record SessionRequest(Profile Profile,Preferences Settings,RoutingPolicy Rules,bool Audit);
-internal sealed record SessionReply(ConnectionStage Stage,string Caption,string? Problem=null);
-internal enum ConnectionStage{Idle,Starting,Running,Repair,Stopping,Checked,Failed}
+internal sealed record SessionRequest(Profile Profile, Preferences Settings, RoutingPolicy Rules, bool Audit);
+internal sealed record SessionReply(ConnectionStage Stage, string Caption, string? Problem = null);
+internal enum ConnectionStage
+{
+    Idle, Starting, Running, Repair, Stopping, Checked, Failed
+}
 
 internal static class ChannelIdentity
 {
-    internal static bool ClientIs(NamedPipeServerStream pipe,int process)=>
-        GetNamedPipeClientProcessId(pipe.SafePipeHandle,out uint pid)&&pid==process;
+    internal static bool ClientIs(NamedPipeServerStream pipe, int process) =>
+        GetNamedPipeClientProcessId(pipe.SafePipeHandle, out uint pid) && pid == process;
     internal static bool TrustedOwner(NamedPipeClientStream pipe)
     {
-        if(!GetNamedPipeServerProcessId(pipe.SafePipeHandle,out uint pid))return false;
-        using var owner=Process.GetProcessById((int)pid);
-        string? path=owner.MainModule?.FileName;
-        return path!=null && Environment.ProcessPath!=null && owner.SessionId==Process.GetCurrentProcess().SessionId &&
-            string.Equals(path,Environment.ProcessPath,StringComparison.OrdinalIgnoreCase) &&
-            Path.GetFileName(path).Equals("Zelyonka.exe",StringComparison.OrdinalIgnoreCase);
+        if (!GetNamedPipeServerProcessId(pipe.SafePipeHandle, out uint pid))
+            return false;
+        using var owner = Process.GetProcessById((int)pid);
+        string? path = owner.MainModule?.FileName;
+        return path != null && Environment.ProcessPath != null && owner.SessionId == Process.GetCurrentProcess().SessionId &&
+            string.Equals(path, Environment.ProcessPath, StringComparison.OrdinalIgnoreCase) &&
+            Path.GetFileName(path).Equals("Zelyonka.exe", StringComparison.OrdinalIgnoreCase);
     }
-    [DllImport("kernel32.dll")]private static extern bool GetNamedPipeClientProcessId(SafePipeHandle file,out uint process);
-    [DllImport("kernel32.dll")]private static extern bool GetNamedPipeServerProcessId(SafePipeHandle file,out uint process);
+    [DllImport("kernel32.dll")] private static extern bool GetNamedPipeClientProcessId(SafePipeHandle file, out uint process);
+    [DllImport("kernel32.dll")] private static extern bool GetNamedPipeServerProcessId(SafePipeHandle file, out uint process);
 }
 
 internal static class Broker
 {
-    private static readonly UTF8Encoding Utf8=new(false,true);
+    private static readonly UTF8Encoding Utf8 = new(false, true);
     internal static int Run(string name)
     {
-        if(!Guid.TryParseExact(name,"N",out _))return 2;
-        try{return Task.Run(()=>Serve(name)).GetAwaiter().GetResult();}
-        catch{return 3;}
+        if (!Guid.TryParseExact(name, "N", out _))
+            return 2;
+        try
+        {
+            return Task.Run(() => Serve(name)).GetAwaiter().GetResult();
+        }
+        catch { return 3; }
     }
 
     private static async Task<int> Serve(string name)
     {
-        using var channel=new NamedPipeClientStream(".","zv-session-"+name,PipeDirection.InOut,PipeOptions.Asynchronous,TokenImpersonationLevel.Identification);
-        using var handshake=new CancellationTokenSource(15000);
+        using var channel = new NamedPipeClientStream(".", "zv-session-" + name, PipeDirection.InOut, PipeOptions.Asynchronous, TokenImpersonationLevel.Identification);
+        using var handshake = new CancellationTokenSource(15000);
         await channel.ConnectAsync(handshake.Token);
-        if(!ChannelIdentity.TrustedOwner(channel))return 4;
-        byte[] prefix=new byte[4];
-        await channel.ReadExactlyAsync(prefix,handshake.Token);
-        int length=BinaryPrimitives.ReadInt32LittleEndian(prefix);
-        if(length is <1 or >4_194_304)return 5;
-        var packet=new byte[length];
-        await channel.ReadExactlyAsync(packet,handshake.Token);
-        var request=ProfileVault.Decrypt<SessionRequest>(packet);
+        if (!ChannelIdentity.TrustedOwner(channel))
+            return 4;
+        byte[] prefix = new byte[4];
+        await channel.ReadExactlyAsync(prefix, handshake.Token);
+        int length = BinaryPrimitives.ReadInt32LittleEndian(prefix);
+        if (length is < 1 or > 4_194_304)
+            return 5;
+        var packet = new byte[length];
+        await channel.ReadExactlyAsync(packet, handshake.Token);
+        var request = ProfileVault.Decrypt<SessionRequest>(packet);
         CryptographicOperations.ZeroMemory(packet);
-        using var shutdown=new CancellationTokenSource();
-        var cancel=shutdown.Token;
-        using var output=new StreamWriter(channel,Utf8,4096,true){AutoFlush=true};
-        async Task Report(ConnectionStage stage,string caption,string? problem=null)=>
-            await output.WriteLineAsync(JsonSerializer.Serialize(new SessionReply(stage,caption,problem)));
+        using var shutdown = new CancellationTokenSource();
+        var cancel = shutdown.Token;
+        using var output = new StreamWriter(channel, Utf8, 4096, true) { AutoFlush = true };
+        async Task Report(ConnectionStage stage, string caption, string? problem = null) =>
+            await output.WriteLineAsync(JsonSerializer.Serialize(new SessionReply(stage, caption, problem)));
         async Task Watch()
         {
-            try{_=await channel.ReadAsync(new byte[1],cancel);}
-            catch(Exception e) when(e is IOException or OperationCanceledException or ObjectDisposedException){}
-            finally{try{shutdown.Cancel();}catch(ObjectDisposedException){}}
+            try
+            {
+                _ = await channel.ReadAsync(new byte[1], cancel);
+            }
+            catch (Exception e) when (e is IOException or OperationCanceledException or ObjectDisposedException) { }
+            finally { try { shutdown.Cancel(); } catch (ObjectDisposedException) { } }
         }
-        var stop=Watch();
+        var stop = Watch();
         try
         {
-            await RunSession(request,Report,cancel);
-            await Report(request.Audit?ConnectionStage.Checked:ConnectionStage.Idle,request.Audit?"Проверено":"Отключено");
+            await RunSession(request, Report, cancel);
+            await Report(request.Audit ? ConnectionStage.Checked : ConnectionStage.Idle, request.Audit ? "Проверено" : "Отключено");
             return 0;
         }
-        catch(OperationCanceledException)when(cancel.IsCancellationRequested)
+        catch (OperationCanceledException) when (cancel.IsCancellationRequested)
         {
-            if(channel.IsConnected)await Report(ConnectionStage.Idle,"Отключено");
+            if (channel.IsConnected)
+                await Report(ConnectionStage.Idle, "Отключено");
             return 0;
         }
-        catch(Exception ex)
+        catch (Exception ex)
         {
-            if(channel.IsConnected)await Report(ConnectionStage.Failed,"Ошибка",Feedback.Explain(ex));
+            if (channel.IsConnected)
+                await Report(ConnectionStage.Failed, "Ошибка", Feedback.Explain(ex));
             return 6;
         }
-        finally{shutdown.Cancel();await stop;}
+        finally { shutdown.Cancel(); await stop; }
     }
 
-    private static async Task RunSession(SessionRequest request,Func<ConnectionStage,string,string?,Task> report,CancellationToken cancel)
+    private static async Task RunSession(SessionRequest request, Func<ConnectionStage, string, string?, Task> report, CancellationToken cancel)
     {
-        var p=request.Profile;
-        var settings=request.Settings;
-        var policy=request.Rules;
-        bool adapter=p.Access==AccessMode.Adapter;
-        if(!request.Audit && (p.PendingInstall||p.PendingMeeting!=null))throw new ClientException("Сначала проверьте статус службы на VPS.");
-        var kit=new CoreKit(Path.Combine(AppContext.BaseDirectory,"cores"));
-        using var core=kit.OpenVerified(CoreKit.EngineFile(p.Engine));
-        using var dll=adapter?kit.OpenVerified(CoreKit.Wintun):null;
-        using var rtc=p.Engine==Engine.OlcRtc?kit.OpenVerified(CoreKit.Rtc):null;
-        var bridge=p.Engine==Engine.OlcRtc?LocalBridge.Ephemeral(settings.LocalPort==19117?19118:19117):null;
-        var json=XrayConfig.Build(p,settings,policy,bridge,kit.Location(CoreKit.Rtc));
-        await report(ConnectionStage.Starting,"Проверка настроек",null);
-        if(!request.Audit && p.Engine!=Engine.OlcRtc)
+        var p = request.Profile;
+        var settings = request.Settings;
+        var policy = request.Rules;
+        bool adapter = p.Access == AccessMode.Adapter;
+        if (!request.Audit && (p.PendingInstall || p.PendingMeeting != null))
+            throw new ClientException("Сначала проверьте статус службы на VPS.");
+        var kit = new CoreKit(Path.Combine(AppContext.BaseDirectory, "cores"));
+        using var core = kit.OpenVerified(CoreKit.EngineFile(p.Engine));
+        using var dll = adapter ? kit.OpenVerified(CoreKit.Wintun) : null;
+        using var rtc = p.Engine == Engine.OlcRtc ? kit.OpenVerified(CoreKit.Rtc) : null;
+        var bridge = p.Engine == Engine.OlcRtc ? LocalBridge.Ephemeral(settings.LocalPort == 19117 ? 19118 : 19117) : null;
+        var json = XrayConfig.Build(p, settings, policy, bridge, kit.Location(CoreKit.Rtc));
+        await report(ConnectionStage.Starting, "Проверка настроек", null);
+        if (!request.Audit && p.Engine != Engine.OlcRtc)
         {
-            await report(ConnectionStage.Starting,"Подготовка адресов сервера",null);
-            json=await SessionBootstrap.PrepareAsync(json,p.Engine,System.Net.Dns.GetHostAddressesAsync,cancel,
-                fromSubscription:p.SubscriptionId.HasValue);
+            await report(ConnectionStage.Starting, "Подготовка адресов сервера", null);
+            json = await SessionBootstrap.PrepareAsync(json, p.Engine, System.Net.Dns.GetHostAddressesAsync, cancel,
+                fromSubscription: p.SubscriptionId.HasValue);
         }
-        await kit.ValidateAsync(p.Engine,json,cancel);
-        if(request.Audit)return;
-        if(adapter&&!new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator))
+        await kit.ValidateAsync(p.Engine, json, cancel);
+        if (request.Audit)
+            return;
+        if (adapter && !new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator))
             throw new ClientException("Для создания адаптера нужны права администратора.");
-        if(!adapter)TransportHost.RequirePort(settings.LocalPort);
-        if(adapter && settings.UpstreamInterface!="auto" && (settings.UpstreamInterface==p.TunnelName ||
-            TransportHost.FindAdapter(settings.UpstreamInterface)?.OperationalStatus!=System.Net.NetworkInformation.OperationalStatus.Up))
+        if (!adapter)
+            TransportHost.RequirePort(settings.LocalPort);
+        if (adapter && settings.UpstreamInterface != "auto" && (settings.UpstreamInterface == p.TunnelName ||
+            TransportHost.FindAdapter(settings.UpstreamInterface)?.OperationalStatus != System.Net.NetworkInformation.OperationalStatus.Up))
             throw new ClientException("Выбранный сетевой интерфейс Windows недоступен. Проверьте раздел «DNS и сеть».");
-        if(adapter && TransportHost.FindAdapter(p.TunnelName)!=null)
+        if (adapter && TransportHost.FindAdapter(p.TunnelName) != null)
             throw new ClientException("Сетевой интерфейс уже существует.");
-        int tries=settings.AutoReconnect?Math.Clamp(settings.ReconnectLimit,1,10):0;
-        using var guard=adapter && policy.OnFailure!=FailPolicy.Off?new WfpGuard(kit,p,policy,settings):null;
-        SystemProxy? lease=null;
+        int tries = settings.AutoReconnect ? Math.Clamp(settings.ReconnectLimit, 1, 10) : 0;
+        using var guard = adapter && policy.OnFailure != FailPolicy.Off ? new WfpGuard(kit, p, policy, settings) : null;
+        SystemProxy? lease = null;
         try
         {
-            int attempt=0;
-            while(true)
+            int attempt = 0;
+            while (true)
             {
                 cancel.ThrowIfCancellationRequested();
-                var uptime=new Stopwatch();
+                var uptime = new Stopwatch();
                 try
                 {
-                    await using var host=new TransportHost(kit);
-                    if(p.Engine==Engine.OlcRtc)
+                    await using var host = new TransportHost(kit);
+                    if (p.Engine == Engine.OlcRtc)
                     {
-                        bridge=TransportHost.NewBridge(settings.LocalPort);
-                        json=XrayConfig.Build(p,settings,policy,bridge,kit.Location(CoreKit.Rtc));
-                        await report(ConnectionStage.Starting,"Подключение к встрече",null);
-                        await host.StartRtc(p.Rtc!,bridge,cancel);
+                        bridge = TransportHost.NewBridge(settings.LocalPort);
+                        json = XrayConfig.Build(p, settings, policy, bridge, kit.Location(CoreKit.Rtc));
+                        await report(ConnectionStage.Starting, "Подключение к встрече", null);
+                        await host.StartRtc(p.Rtc!, bridge, cancel);
                     }
-                    await report(ConnectionStage.Starting,adapter?"Настройка адаптера":"Запуск прокси",null);
-                    await host.StartXray(p,json,settings.LocalPort,cancel);
+                    await report(ConnectionStage.Starting, adapter ? "Настройка адаптера" : "Запуск прокси", null);
+                    await host.StartXray(p, json, settings.LocalPort, cancel);
                     guard?.Attach(p.TunnelName);
-                    if(p.Access==AccessMode.SystemProxy)lease??=new SystemProxy(settings.LocalPort);
+                    if (p.Access == AccessMode.SystemProxy)
+                        lease ??= new SystemProxy(settings.LocalPort);
                     uptime.Start();
-                    string caption=p.Access switch{
-                        AccessMode.Adapter=>"Адаптер активен",
-                        AccessMode.SystemProxy=>"Прокси Windows включён",
-                        _=>"SOCKS5 + HTTP · "+settings.LocalPort
+                    string caption = p.Access switch
+                    {
+                        AccessMode.Adapter => "Адаптер активен",
+                        AccessMode.SystemProxy => "Прокси Windows включён",
+                        _ => "SOCKS5 + HTTP · " + settings.LocalPort
                     };
-                    await report(ConnectionStage.Running,caption,null);
-                    await host.Supervise(p,cancel,recovering=>recovering
-                        ?report(ConnectionStage.Repair,"olcRTC · восстановление канала",null)
-                        :report(ConnectionStage.Running,caption,null));
+                    await report(ConnectionStage.Running, caption, null);
+                    await host.Supervise(p, cancel, recovering => recovering
+                        ? report(ConnectionStage.Repair, "olcRTC · восстановление канала", null)
+                        : report(ConnectionStage.Running, caption, null));
                 }
-                catch(Exception ex) when(!cancel.IsCancellationRequested && ex is ClientException or IOException or TimeoutException or System.Net.NetworkInformation.NetworkInformationException)
+                catch (Exception ex) when (!cancel.IsCancellationRequested && ex is ClientException or IOException or TimeoutException or System.Net.NetworkInformation.NetworkInformationException)
                 {
                     guard?.Detach();
-                    if(uptime.Elapsed>TimeSpan.FromMinutes(2))attempt=0;
-                    if(ex is ClientException{CanRetry:false} || attempt++>=tries)
+                    if (uptime.Elapsed > TimeSpan.FromMinutes(2))
+                        attempt = 0;
+                    if (ex is ClientException { CanRetry: false } || attempt++ >= tries)
                     {
-                        if(guard==null)throw;
-                        await report(ConnectionStage.Repair,"Защита активна · сеть ограничена",Feedback.Explain(ex)+" Отключите сеанс, чтобы снять защиту.");
-                        await Task.Delay(Timeout.Infinite,cancel);
+                        if (guard == null)
+                            throw;
+                        await report(ConnectionStage.Repair, "Защита активна · сеть ограничена", Feedback.Explain(ex) + " Отключите сеанс, чтобы снять защиту.");
+                        await Task.Delay(Timeout.Infinite, cancel);
                     }
-                    await report(ConnectionStage.Repair,$"Повтор {attempt} из {tries}",Feedback.Explain(ex));
-                    await Task.Delay(TimeSpan.FromSeconds(Math.Min(1<<attempt,30)),cancel);
+                    await report(ConnectionStage.Repair, $"Повтор {attempt} из {tries}", Feedback.Explain(ex));
+                    await Task.Delay(TimeSpan.FromSeconds(Math.Min(1 << attempt, 30)), cancel);
                 }
             }
         }
-        finally{lease?.Dispose();}
+        finally { lease?.Dispose(); }
     }
 }

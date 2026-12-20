@@ -7,369 +7,545 @@ namespace Zelyonka.Windows;
 
 internal sealed partial class MainWindow
 {
-    internal static readonly Dictionary<string,string> Regions=new()
+    internal static readonly Dictionary<string, string> Regions = new()
     {
-        [""]="По названию",["FI"]="Финляндия",["NL"]="Нидерланды",["DE"]="Германия",["SE"]="Швеция",
-        ["PL"]="Польша",["FR"]="Франция",["RU"]="Россия",["EE"]="Эстония",["US"]="США",["JP"]="Япония",
-        ["GB"]="Великобритания",["IT"]="Италия",["LV"]="Латвия",["LT"]="Литва",["CA"]="Канада",["CH"]="Швейцария",
-        ["TR"]="Турция",["KZ"]="Казахстан",["ES"]="Испания",["AT"]="Австрия",["UA"]="Украина",["CZ"]="Чехия"
+        [""] = "По названию",
+        ["FI"] = "Финляндия",
+        ["NL"] = "Нидерланды",
+        ["DE"] = "Германия",
+        ["SE"] = "Швеция",
+        ["PL"] = "Польша",
+        ["FR"] = "Франция",
+        ["RU"] = "Россия",
+        ["EE"] = "Эстония",
+        ["US"] = "США",
+        ["JP"] = "Япония",
+        ["GB"] = "Великобритания",
+        ["IT"] = "Италия",
+        ["LV"] = "Латвия",
+        ["LT"] = "Литва",
+        ["CA"] = "Канада",
+        ["CH"] = "Швейцария",
+        ["TR"] = "Турция",
+        ["KZ"] = "Казахстан",
+        ["ES"] = "Испания",
+        ["AT"] = "Австрия",
+        ["UA"] = "Украина",
+        ["CZ"] = "Чехия"
     };
     private static string Region(Profile p)
     {
-        if(p.Region.Length==2&&Regions.ContainsKey(p.Region))return p.Region;
-        var symbols=p.Title.EnumerateRunes().Take(2).Select(v=>v.Value-0x1F1E6).ToArray();
-        if(symbols.Length==2&&symbols.All(x=>x is >=0 and <26))
+        if (p.Region.Length == 2 && Regions.ContainsKey(p.Region))
+            return p.Region;
+        var symbols = p.Title.EnumerateRunes().Take(2).Select(v => v.Value - 0x1F1E6).ToArray();
+        if (symbols.Length == 2 && symbols.All(x => x is >= 0 and < 26))
         {
-            string key=string.Concat(symbols.Select(i=>(char)('A'+i)));
-            if(Regions.ContainsKey(key))return key;
+            string key = string.Concat(symbols.Select(i => (char)('A' + i)));
+            if (Regions.ContainsKey(key))
+                return key;
         }
         return "";
     }
     private string Friendly(Profile p)
     {
-        var title=p.Title;
-        if(Pref.MaskHosts && p.Host.Length>0 && title.Contains(p.Host,StringComparison.OrdinalIgnoreCase))
-            title=title.Replace(p.Host,"••••",StringComparison.OrdinalIgnoreCase);
-        if(title.Length>4 && char.IsHighSurrogate(title[0])&&char.IsHighSurrogate(title[2]) && Region(p)!="")
-            title=title[4..].Trim();
-        return title.Length==0?p.TypeLabel:title;
+        var title = p.Title;
+        if (Pref.MaskHosts && p.Host.Length > 0 && title.Contains(p.Host, StringComparison.OrdinalIgnoreCase))
+            title = title.Replace(p.Host, "••••", StringComparison.OrdinalIgnoreCase);
+        if (title.Length > 4 && char.IsHighSurrogate(title[0]) && char.IsHighSurrogate(title[2]) && Region(p) != "")
+            title = title[4..].Trim();
+        return title.Length == 0 ? p.TypeLabel : title;
     }
     private string Summary(Profile p)
     {
-        List<string> parts=[];
-        if(!string.IsNullOrWhiteSpace(p.City))parts.Add(p.City);
-        if(p.Engine==Engine.OlcRtc)
+        List<string> parts = [];
+        if (!string.IsNullOrWhiteSpace(p.City))
+            parts.Add(p.City);
+        if (p.Engine == Engine.OlcRtc)
         {
-            var server=Data.Servers.FirstOrDefault(x=>x.Id==p.ServerId);
-            if(server!=null)parts.Add(server.Name);
-            else if(p.TypeLabel==Friendly(p))parts.Add("olcRTC");
-            else parts.Add(p.TypeLabel);
+            var server = Data.Servers.FirstOrDefault(x => x.Id == p.ServerId);
+            if (server != null)
+                parts.Add(server.Name);
+            else if (p.TypeLabel == Friendly(p))
+                parts.Add("olcRTC");
+            else
+                parts.Add(p.TypeLabel);
         }
-        else parts.Add(p.TypeLabel);
-        if(p.NodeTcpOnly)parts.Add("Только TCP");
-        if(Region(p) is {Length:>0} key)parts.Add(Regions[key]);
-        if(!Pref.MaskHosts && p.Host!="")parts.Add(Validate.Endpoint(p.Host,p.Port));
-        if(parts.Count<2)parts.Add(p.Access switch{AccessMode.Adapter=>"Адаптер",AccessMode.SystemProxy=>"Прокси Windows",_=>"Локальный прокси"});
-        return string.Join("  ·  ",parts);
+        else
+            parts.Add(p.TypeLabel);
+        if (p.NodeTcpOnly)
+            parts.Add("Только TCP");
+        if (Region(p) is { Length: > 0 } key)
+            parts.Add(Regions[key]);
+        if (!Pref.MaskHosts && p.Host != "")
+            parts.Add(Validate.Endpoint(p.Host, p.Port));
+        if (parts.Count < 2)
+            parts.Add(p.Access switch
+            {
+                AccessMode.Adapter => "Адаптер",
+                AccessMode.SystemProxy => "Прокси Windows",
+                _ => "Локальный прокси"
+            });
+        return string.Join("  ·  ", parts);
     }
-    private static FrameworkElement Mark(Profile p,double w=30)
+    private static FrameworkElement Mark(Profile p, double w = 30)
     {
-        string code=Region(p);
-        if(code=="")
+        string code = Region(p);
+        if (code == "")
         {
-            string icon=p.Engine==Engine.AmneziaWG?"awg":TabIcons[p.Tab];
-            return Card(Icon(icon,w*.64,"Accent"),"Tint",8,0).Size(w+3,w+3);
+            string icon = p.Engine == Engine.AmneziaWG ? "awg" : TabIcons[p.Tab];
+            return Card(Icon(icon, w * .64, "Accent"), "Tint", 8, 0).Size(w + 3, w + 3);
         }
-        var c=new Canvas{Width=36,Height=24,Clip=new RectangleGeometry(new Rect(0,0,36,24),4,4)};
-        void Stripe(string color,double x,double y,double width,double height)
+        var c = new Canvas { Width = 36, Height = 24, Clip = new RectangleGeometry(new Rect(0, 0, 36, 24), 4, 4) };
+        void Stripe(string color, double x, double y, double width, double height)
         {
-            var rect=new Rectangle{Width=width,Height=height,Fill=Paint("#"+color)};
-            Canvas.SetLeft(rect,x);Canvas.SetTop(rect,y);c.Children.Add(rect);
+            var rect = new Rectangle { Width = width, Height = height, Fill = Paint("#" + color) };
+            Canvas.SetLeft(rect, x);
+            Canvas.SetTop(rect, y);
+            c.Children.Add(rect);
         }
-        void Bands(bool vertical,params string[] colors)
+        void Bands(bool vertical, params string[] colors)
         {
-            int n=colors.Length;
-            for(int i=0;i<n;i++)Stripe(colors[i],vertical?i*36d/n:0,vertical?0:i*24d/n,vertical?36d/n:36,vertical?24:24d/n);
+            int n = colors.Length;
+            for (int i = 0; i < n; i++)
+                Stripe(colors[i], vertical ? i * 36d / n : 0, vertical ? 0 : i * 24d / n, vertical ? 36d / n : 36, vertical ? 24 : 24d / n);
         }
-        switch(code)
+        switch (code)
         {
             case "FI" or "SE":
-                bool fi=code=="FI";string cross=fi?"15519D":"FDD152";
-                Bands(false,fi?"FFFFFF":"0960A2");Stripe(cross,10,0,5,24);Stripe(cross,0,9.5,36,5);break;
-            case "DE":Bands(false,"211F1C","DA3042","FFCB37");break;
-            case "NL":Bands(false,"BE2645","FFFFFF","2D5597");break;
-            case "RU":Bands(false,"FFFFFF","2255AA","D93241");break;
-            case "PL":Bands(false,"FFFFFF","DD2144");break;
-            case "FR":Bands(true,"244B92","FFFFFF","E43943");break;
-            case "IT":Bands(true,"159366","FFFFFF","D23640");break;
-            case "LT":Bands(false,"F9C341","007F57","C52D40");break;
-            case "LV":Bands(false,"9B2638","9B2638","FFFFFF","9B2638","9B2638");break;
-            case "EE":Bands(false,"369ADA","1B1E22","FFFFFF");break;
-            case "UA":Bands(false,"0873BE","FDD052");break;
-            case "AT":Bands(false,"D53145","FFFFFF","D53145");break;
-            case "JP":
-                Bands(false,"FFFFFF");var disk=new Ellipse{Width=14,Height=14,Fill=Paint("#C71942")};
-                Canvas.SetLeft(disk,11);Canvas.SetTop(disk,5);c.Children.Add(disk);break;
-            case "CH":Bands(false,"DD253F");Stripe("FFFFFF",16,4,4,16);Stripe("FFFFFF",10,10,16,4);break;
-            case "US":
-                Bands(false,Enumerable.Range(0,13).Select(i=>i%2==0?"BF3344":"FFFFFF").ToArray());
-                Stripe("304A84",0,0,15,13);
-                for(int i=0;i<4;i++)for(int j=0;j<3;j++)Stripe("FFFFFF",2+i*3,2+j*4,1.3,1.3);
+                bool fi = code == "FI";
+                string cross = fi ? "15519D" : "FDD152";
+                Bands(false, fi ? "FFFFFF" : "0960A2");
+                Stripe(cross, 10, 0, 5, 24);
+                Stripe(cross, 0, 9.5, 36, 5);
                 break;
-            default:return Card(Txt(code,11,"Accent",true).Centered(),"Tint",5,0).Size(w,23);
+            case "DE":
+                Bands(false, "211F1C", "DA3042", "FFCB37");
+                break;
+            case "NL":
+                Bands(false, "BE2645", "FFFFFF", "2D5597");
+                break;
+            case "RU":
+                Bands(false, "FFFFFF", "2255AA", "D93241");
+                break;
+            case "PL":
+                Bands(false, "FFFFFF", "DD2144");
+                break;
+            case "FR":
+                Bands(true, "244B92", "FFFFFF", "E43943");
+                break;
+            case "IT":
+                Bands(true, "159366", "FFFFFF", "D23640");
+                break;
+            case "LT":
+                Bands(false, "F9C341", "007F57", "C52D40");
+                break;
+            case "LV":
+                Bands(false, "9B2638", "9B2638", "FFFFFF", "9B2638", "9B2638");
+                break;
+            case "EE":
+                Bands(false, "369ADA", "1B1E22", "FFFFFF");
+                break;
+            case "UA":
+                Bands(false, "0873BE", "FDD052");
+                break;
+            case "AT":
+                Bands(false, "D53145", "FFFFFF", "D53145");
+                break;
+            case "JP":
+                Bands(false, "FFFFFF");
+                var disk = new Ellipse { Width = 14, Height = 14, Fill = Paint("#C71942") };
+                Canvas.SetLeft(disk, 11);
+                Canvas.SetTop(disk, 5);
+                c.Children.Add(disk);
+                break;
+            case "CH":
+                Bands(false, "DD253F");
+                Stripe("FFFFFF", 16, 4, 4, 16);
+                Stripe("FFFFFF", 10, 10, 16, 4);
+                break;
+            case "US":
+                Bands(false, Enumerable.Range(0, 13).Select(i => i % 2 == 0 ? "BF3344" : "FFFFFF").ToArray());
+                Stripe("304A84", 0, 0, 15, 13);
+                for (int i = 0; i < 4; i++)
+                    for (int j = 0; j < 3; j++)
+                        Stripe("FFFFFF", 2 + i * 3, 2 + j * 4, 1.3, 1.3);
+                break;
+            default:
+                return Card(Txt(code, 11, "Accent", true).Centered(), "Tint", 5, 0).Size(w, 23);
         }
-        return Card(new Viewbox{Child=c,Width=w,Height=w*2/3},"Surface",5,0,"Line").Centered();
+        return Card(new Viewbox { Child = c, Width = w, Height = w * 2 / 3 }, "Surface", 5, 0, "Line").Centered();
     }
 
     private FrameworkElement Dashboard(int index)
     {
-        Profile? current=Data.Pick(index);
-        var hero=Hero(index,current,session.Status);
-        var add=ActionButton(AddNames[index],()=>AddProfile(index),"plus","soft");
-        if(Wide)
+        Profile? current = Data.Pick(index);
+        var hero = Hero(index, current, session.Status);
+        var add = ActionButton(AddNames[index], () => AddProfile(index), "plus", "soft");
+        if (Wide)
         {
-            var summary=current==null?V(Txt("Профиль не выбран",16,"Ink",true).Centered(),Gap(5),
-                Txt("Добавьте первый сервер справа",12.5,"Muted").Centered()):
-                V(H(Mark(current,25),Gap(10),Txt(Friendly(current),16,"Ink",true).Limit(275)).Centered(),Gap(6),
-                    Txt(Summary(current),12.5,"Muted").Limit(344).Centered());
-            var selected=Btn(summary,current==null?()=>AddProfile(index):()=>EditProfile(current),"bare");
-            selected.Height=79;selected.Margin=new Thickness(9,1,9,16);
-            var left=Frame(hero,bottom:selected);
-            var right=Frame(ProfileList(index),bottom:add.MarginOf(22,10,22,20));
-            return Columns(left,new Border{BorderBrush=Ink("Line"),BorderThickness=new Thickness(1,0,0,0),Child=right});
+            var summary = current == null ? V(Txt("Профиль не выбран", 16, "Ink", true).Centered(), Gap(5),
+                Txt("Добавьте первый сервер справа", 12.5, "Muted").Centered()) :
+                V(H(Mark(current, 25), Gap(10), Txt(Friendly(current), 16, "Ink", true).Limit(275)).Centered(), Gap(6),
+                    Txt(Summary(current), 12.5, "Muted").Limit(344).Centered());
+            var selected = Btn(summary, current == null ? () => AddProfile(index) : () => EditProfile(current), "bare");
+            selected.Height = 79;
+            selected.Margin = new Thickness(9, 1, 9, 16);
+            var left = Frame(hero, bottom: selected);
+            var right = Frame(ProfileList(index), bottom: add.MarginOf(22, 10, 22, 20));
+            return Columns(left, new Border { BorderBrush = Ink("Line"), BorderThickness = new Thickness(1, 0, 0, 0), Child = right });
         }
-        var profile=current==null?Row(index<2?"Открыть файл":"Создать встречу",index switch{
-            0=>"JSON, YAML, TXT или список в Base64",1=>"Конфигурация .conf или архив ZIP",_=>"Яндекс Телемост через Яндекс ID"},
-            ()=>{if(index<2)ImportFile(index);else NewRtc(true);},index<2?"file":"rtc","line"):ProfileButton(current,false,()=>Push(()=>ProfilePicker(index)));
-        profile.MinHeight=72;
-        var actions=V(profile,Gap(10),add).MarginOf(20,8,20,15);
-        return Frame(hero,bottom:actions);
+        var profile = current == null ? Row(index < 2 ? "Открыть файл" : "Создать встречу", index switch
+        {
+            0 => "JSON, YAML, TXT или список в Base64",
+            1 => "Конфигурация .conf или архив ZIP",
+            _ => "Яндекс Телемост через Яндекс ID"
+        },
+            () => { if (index < 2) ImportFile(index); else NewRtc(true); }, index < 2 ? "file" : "rtc", "line") : ProfileButton(current, false, () => Push(() => ProfilePicker(index)));
+        profile.MinHeight = 72;
+        var actions = V(profile, Gap(10), add).MarginOf(20, 8, 20, 15);
+        return Frame(hero, bottom: actions);
     }
-    private FrameworkElement Hero(int index,Profile? current,SessionStatus state)
+    private FrameworkElement Hero(int index, Profile? current, SessionStatus state)
     {
-        bool here=state.Busy&&state.ProfileId==current?.Id;
-        bool ready=here&&state.Stage==ConnectionStage.Running;
-        bool failed=here&&state.Stage==ConnectionStage.Repair;
-        bool busy=here&&!ready&&!failed;
-        string status=here?state.Caption:state.Busy?"Активен другой профиль":"Отключено";
-        string color=ready?"Accent":failed?"Warn":"Muted";
-        var dot=new Ellipse{Width=7,Height=7,Fill=Ink(ready?"Toggle":failed?"Warn":"Disabled")};
-        var top=H(Card(dot,ready?"Tint":"Clear",8,4),Gap(3),Txt(status,13.2,color,true).Limit(284)).Centered();
-        var button=Btn(Icon(busy?"refresh":"power",Wide?50:46,ready?"Over":"Accent"),
-            ()=>{if(state.Busy&&!here)JumpToActive();else Power(index,current);}, "ghost",
-            here?"Остановить подключение":state.Busy?"К активному профилю":current==null?"Добавить профиль":demo?"Проверить без подключения":"Подключить профиль");
-        button.Padding=new Thickness(0);button.VerticalAlignment=VerticalAlignment.Center;
-        button.HorizontalAlignment=HorizontalAlignment.Center;button.MinHeight=0;
-        var outer=new Grid();
-        double diameter=Wide?158:146;
-        var ring=new Ellipse{Fill=Ink("Tint"),Stroke=Ink(ready?"Solid":"Ring"),StrokeThickness=1,Opacity=.84};
-        var orb=new Ellipse{Fill=ready?Ink("Solid"):new LinearGradientBrush(Ink("Surface").Color,Ink("Raised").Color,65),
-            Stroke=Ink(ready?"Solid":"Ring"),StrokeThickness=1,Margin=new Thickness(9)};
-        var glyph=(UIElement)button.Content;button.Content=null;
-        outer.Size(diameter,diameter).AddViews(ring,orb,glyph);
-        button.Content=outer;
-        button.Template=RoundButtonTemplate();
-        outer.RenderTransformOrigin=new Point(.5,.5);
-        var zoom=new ScaleTransform(1,1);outer.RenderTransform=zoom;
+        bool here = state.Busy && state.ProfileId == current?.Id;
+        bool ready = here && state.Stage == ConnectionStage.Running;
+        bool failed = here && state.Stage == ConnectionStage.Repair;
+        bool busy = here && !ready && !failed;
+        string status = here ? state.Caption : state.Busy ? "Активен другой профиль" : "Отключено";
+        string color = ready ? "Accent" : failed ? "Warn" : "Muted";
+        var dot = new Ellipse { Width = 7, Height = 7, Fill = Ink(ready ? "Toggle" : failed ? "Warn" : "Disabled") };
+        var top = H(Card(dot, ready ? "Tint" : "Clear", 8, 4), Gap(3), Txt(status, 13.2, color, true).Limit(284)).Centered();
+        var button = Btn(Icon(busy ? "refresh" : "power", Wide ? 50 : 46, ready ? "Over" : "Accent"),
+            () => { if (state.Busy && !here) JumpToActive(); else Power(index, current); }, "ghost",
+            here ? "Остановить подключение" : state.Busy ? "К активному профилю" : current == null ? "Добавить профиль" : demo ? "Проверить без подключения" : "Подключить профиль");
+        button.Padding = new Thickness(0);
+        button.VerticalAlignment = VerticalAlignment.Center;
+        button.HorizontalAlignment = HorizontalAlignment.Center;
+        button.MinHeight = 0;
+        var outer = new Grid();
+        double diameter = Wide ? 158 : 146;
+        var ring = new Ellipse { Fill = Ink("Tint"), Stroke = Ink(ready ? "Solid" : "Ring"), StrokeThickness = 1, Opacity = .84 };
+        var orb = new Ellipse
+        {
+            Fill = ready ? Ink("Solid") : new LinearGradientBrush(Ink("Surface").Color, Ink("Raised").Color, 65),
+            Stroke = Ink(ready ? "Solid" : "Ring"),
+            StrokeThickness = 1,
+            Margin = new Thickness(9)
+        };
+        var glyph = (UIElement)button.Content;
+        button.Content = null;
+        outer.Size(diameter, diameter).AddViews(ring, orb, glyph);
+        button.Content = outer;
+        button.Template = RoundButtonTemplate();
+        outer.RenderTransformOrigin = new Point(.5, .5);
+        var zoom = new ScaleTransform(1, 1);
+        outer.RenderTransform = zoom;
         void Scale(double to)
         {
-            if(!SystemParameters.ClientAreaAnimation)return;
-            var anim=new DoubleAnimation(to,TimeSpan.FromMilliseconds(135)){EasingFunction=new QuadraticEase{EasingMode=EasingMode.EaseOut}};
-            zoom.BeginAnimation(ScaleTransform.ScaleXProperty,anim);zoom.BeginAnimation(ScaleTransform.ScaleYProperty,anim);
+            if (!SystemParameters.ClientAreaAnimation)
+                return;
+            var anim = new DoubleAnimation(to, TimeSpan.FromMilliseconds(135)) { EasingFunction = new QuadraticEase { EasingMode = EasingMode.EaseOut } };
+            zoom.BeginAnimation(ScaleTransform.ScaleXProperty, anim);
+            zoom.BeginAnimation(ScaleTransform.ScaleYProperty, anim);
         }
-        button.MouseEnter+=(_,_)=>Scale(1.045);button.MouseLeave+=(_,_)=>Scale(1);
-        button.PreviewMouseLeftButtonDown+=(_,_)=>Scale(.96);
-        button.PreviewMouseLeftButtonUp+=(_,_)=>Scale(1.045);
-        var action=here?busy?"Отменить":"Отключить":state.Busy?"К активному профилю":current==null?"Настроить":demo?"Проверить":"Подключить";
-        var label=Txt(action,20,"Ink",true).Centered();
-        var group=V(top,Gap(Wide?20:15),button,Gap(16),label);
-        counters=null;
-        if(ready){counters=Txt("00:00:00",12,"Muted").Centered();group.AddViews(Gap(6),counters);}
-        if(!state.Busy && current!=null)
+        button.MouseEnter += (_, _) => Scale(1.045);
+        button.MouseLeave += (_, _) => Scale(1);
+        button.PreviewMouseLeftButtonDown += (_, _) => Scale(.96);
+        button.PreviewMouseLeftButtonUp += (_, _) => Scale(1.045);
+        var action = here ? busy ? "Отменить" : "Отключить" : state.Busy ? "К активному профилю" : current == null ? "Настроить" : demo ? "Проверить" : "Подключить";
+        var label = Txt(action, 20, "Ink", true).Centered();
+        var group = V(top, Gap(Wide ? 20 : 15), button, Gap(16), label);
+        counters = null;
+        if (ready)
         {
-            var guard=Data.Policy(current).OnFailure;
-            string hint=current.Access switch{
-                AccessMode.Adapter=>"Адаптер  ·  "+(guard==FailPolicy.Off?"Без защиты при обрыве":Protection[(int)guard]),
-                AccessMode.SystemProxy=>"Прокси Windows  ·  127.0.0.1:"+Pref.LocalPort,
-                _=>"Локальный прокси  ·  127.0.0.1:"+Pref.LocalPort
+            counters = Txt("00:00:00", 12, "Muted").Centered();
+            group.AddViews(Gap(6), counters);
+        }
+        if (!state.Busy && current != null)
+        {
+            var guard = Data.Policy(current).OnFailure;
+            string hint = current.Access switch
+            {
+                AccessMode.Adapter => "Адаптер  ·  " + (guard == FailPolicy.Off ? "Без защиты при обрыве" : Protection[(int)guard]),
+                AccessMode.SystemProxy => "Прокси Windows  ·  127.0.0.1:" + Pref.LocalPort,
+                _ => "Локальный прокси  ·  127.0.0.1:" + Pref.LocalPort
             };
-            group.AddViews(Gap(6),Txt(hint,12.5,"Muted").Centered());
+            group.AddViews(Gap(6), Txt(hint, 12.5, "Muted").Centered());
         }
         group.Centered();
-        var g=new Grid{ClipToBounds=true};
-        g.AddViews(new WaveField(ready),new Viewbox{Stretch=Stretch.Uniform,StretchDirection=StretchDirection.DownOnly,
-            Child=group,Margin=new Thickness(15,9,15,9)});
+        var g = new Grid { ClipToBounds = true };
+        g.AddViews(new WaveField(ready), new Viewbox
+        {
+            Stretch = Stretch.Uniform,
+            StretchDirection = StretchDirection.DownOnly,
+            Child = group,
+            Margin = new Thickness(15, 9, 15, 9)
+        });
         return g;
     }
     private static ControlTemplate RoundButtonTemplate()
     {
-        var t=new ControlTemplate(typeof(Button));
-        var border=new FrameworkElementFactory(typeof(Border));
-        border.SetValue(Border.BackgroundProperty,Brushes.Transparent);
-        border.SetValue(Border.CornerRadiusProperty,new CornerRadius(100));
-        var content=new FrameworkElementFactory(typeof(ContentPresenter));
-        border.AppendChild(content);t.VisualTree=border;
+        var t = new ControlTemplate(typeof(Button));
+        var border = new FrameworkElementFactory(typeof(Border));
+        border.SetValue(Border.BackgroundProperty, Brushes.Transparent);
+        border.SetValue(Border.CornerRadiusProperty, new CornerRadius(100));
+        var content = new FrameworkElementFactory(typeof(ContentPresenter));
+        border.AppendChild(content);
+        t.VisualTree = border;
         return t;
     }
     private FrameworkElement ProfilePicker(int index)
     {
-        var title=Between(Txt("Выбор профиля",19,"Ink",true),Gap(4),IconButton("back","Назад",Back,"Ink").MarginOf(0,0,8,0));
-        return Frame(ProfileList(index,true),title.MarginOf(17,12,17,0),
-            ActionButton(AddNames[index],()=>AddProfile(index),"plus","soft").MarginOf(18,9,18,14));
+        var title = Between(Txt("Выбор профиля", 19, "Ink", true), Gap(4), IconButton("back", "Назад", Back, "Ink").MarginOf(0, 0, 8, 0));
+        return Frame(ProfileList(index, true), title.MarginOf(17, 12, 17, 0),
+            ActionButton(AddNames[index], () => AddProfile(index), "plus", "soft").MarginOf(18, 9, 18, 14));
     }
-    private readonly string[] profileSearch=["","",""];
-    private readonly bool[] favoritesOnly=new bool[3];
+    private readonly string[] profileSearch = ["", "", ""];
+    private readonly bool[] favoritesOnly = new bool[3];
     private Guid? filterSource;
-    private FrameworkElement ProfileList(int index,bool compact=false)
+    private FrameworkElement ProfileList(int index, bool compact = false)
     {
-        var all=Data.Profiles.Where(p=>p.Tab==index&&!p.Archived).OrderByDescending(x=>Pref.ShowFavoritesFirst&&x.Favorite).ToList();
-        string title=index switch{0=>"Серверы Xray",1=>"Туннели WireGuard",_=>"Профили olcRTC"};
-        var heading=Between(Txt(title,18,"Ink",true),H(Badge(all.Count.ToString(),"Muted","Soft"),
-            IconButton("settings","Настройки протокола",()=>OpenSettings(index switch{0=>1,1=>3,_=>0})).MarginOf(7,0,0,0)));
-        var top=V(compact?null:heading);
-        var list=V();
-        var viewport=Scroll(list.MarginOf(19,1,15,6));
-        var pager=new Border();
-        int page=0;
-        const int pageSize=36;
-        var active=Data.Pick(index)?.Id;
-        if(all.Count<5){profileSearch[index]="";favoritesOnly[index]=false;}
-        var search=Search("Поиск по профилям",v=>{page=0;Filter(v);},profileSearch[index]);
-        var filterIcon=new Border();
+        var all = Data.Profiles.Where(p => p.Tab == index && !p.Archived).OrderByDescending(x => Pref.ShowFavoritesFirst && x.Favorite).ToList();
+        string title = index switch
+        {
+            0 => "Серверы Xray",
+            1 => "Туннели WireGuard",
+            _ => "Профили olcRTC"
+        };
+        var heading = Between(Txt(title, 18, "Ink", true), H(Badge(all.Count.ToString(), "Muted", "Soft"),
+            IconButton("settings", "Настройки протокола", () => OpenSettings(index switch { 0 => 1, 1 => 3, _ => 0 })).MarginOf(7, 0, 0, 0)));
+        var top = V(compact ? null : heading);
+        var list = V();
+        var viewport = Scroll(list.MarginOf(19, 1, 15, 6));
+        var pager = new Border();
+        int page = 0;
+        const int pageSize = 36;
+        var active = Data.Pick(index)?.Id;
+        if (all.Count < 5)
+        {
+            profileSearch[index] = "";
+            favoritesOnly[index] = false;
+        }
+        var search = Search("Поиск по профилям", v => { page = 0; Filter(v); }, profileSearch[index]);
+        var filterIcon = new Border();
         void DrawFavorites()
         {
-            bool only=favoritesOnly[index];
-            var button=IconButton(only?"starOn":"star",only?"Показать все профили":"Только избранные",()=>{
-                favoritesOnly[index]=!favoritesOnly[index];page=0;DrawFavorites();Filter(profileSearch[index]);
-            },only?"Accent":"Muted",18);
-            filterIcon.Child=button;
+            bool only = favoritesOnly[index];
+            var button = IconButton(only ? "starOn" : "star", only ? "Показать все профили" : "Только избранные", () =>
+            {
+                favoritesOnly[index] = !favoritesOnly[index];
+                page = 0;
+                DrawFavorites();
+                Filter(profileSearch[index]);
+            }, only ? "Accent" : "Muted", 18);
+            filterIcon.Child = button;
         }
         DrawFavorites();
-        top.AddViews(all.Count>=5?Between(search,filterIcon.MarginOf(6,0,0,0)).MarginOf(0,9,0,0):null);
-        if(index==0)
+        top.AddViews(all.Count >= 5 ? Between(search, filterIcon.MarginOf(6, 0, 0, 0)).MarginOf(0, 9, 0, 0) : null);
+        if (index == 0)
         {
-            var groups=all.GroupBy(p=>p.SubscriptionId??Guid.Empty).ToDictionary(g=>g.Key,g=>g.Count());
-            if(groups.Count<2 || !groups.ContainsKey(filterSource??Guid.Empty))filterSource=null;
-            if(groups.Count>=2)
+            var groups = all.GroupBy(p => p.SubscriptionId ?? Guid.Empty).ToDictionary(g => g.Key, g => g.Count());
+            if (groups.Count < 2 || !groups.ContainsKey(filterSource ?? Guid.Empty))
+                filterSource = null;
+            if (groups.Count >= 2)
             {
-                var ids=new List<Guid?>{null};
-                var names=new List<string>{"Все источники  ·  "+all.Count};
-                foreach(var sub in Data.Subscriptions)
+                var ids = new List<Guid?> { null };
+                var names = new List<string> { "Все источники  ·  " + all.Count };
+                foreach (var sub in Data.Subscriptions)
                 {
-                    if(!groups.TryGetValue(sub.Id,out int count))continue;
-                    ids.Add(sub.Id);names.Add(sub.Name+"  ·  "+count);
+                    if (!groups.TryGetValue(sub.Id, out int count))
+                        continue;
+                    ids.Add(sub.Id);
+                    names.Add(sub.Name + "  ·  " + count);
                 }
-                if(groups.TryGetValue(Guid.Empty,out int standalone))
+                if (groups.TryGetValue(Guid.Empty, out int standalone))
                 {
-                    ids.Add(Guid.Empty);names.Add("Без подписки  ·  "+standalone);
+                    ids.Add(Guid.Empty);
+                    names.Add("Без подписки  ·  " + standalone);
                 }
-                var sources=Select(ids.IndexOf(filterSource),names.ToArray());
-                System.Windows.Automation.AutomationProperties.SetName(sources,"Источник профилей");
-                sources.SelectionChanged+=(_,_)=>{
-                    if(sources.SelectedIndex<0)return;
-                    filterSource=ids[sources.SelectedIndex];page=0;Filter(profileSearch[index]);
+                var sources = Select(ids.IndexOf(filterSource), names.ToArray());
+                System.Windows.Automation.AutomationProperties.SetName(sources, "Источник профилей");
+                sources.SelectionChanged += (_, _) =>
+                {
+                    if (sources.SelectedIndex < 0)
+                        return;
+                    filterSource = ids[sources.SelectedIndex];
+                    page = 0;
+                    Filter(profileSearch[index]);
                 };
-                top.AddViews(sources.MarginOf(0,7,0,0));
+                top.AddViews(sources.MarginOf(0, 7, 0, 0));
             }
         }
         top.AddViews(pager);
-        void Filter(string query,bool scrollToSelected=false)
+        void Filter(string query, bool scrollToSelected = false)
         {
-            profileSearch[index]=query;
-            list.Children.Clear();pager.Child=null;
+            profileSearch[index] = query;
+            list.Children.Clear();
+            pager.Child = null;
             viewport.ScrollToTop();
-            if(all.Count==0)
+            if (all.Count == 0)
             {
-                var outline=Card(Icon(TabIcons[index],28,"Accent"),"Tint",17,15).Centered();
-                string head=index switch{0=>"Нет серверов",1=>"Нет туннелей",_=>"Нет встреч"};
-                string msg=index switch{0=>"Импортируйте подписку из 3x-ui или Remnawave, ссылку узла или JSON.",
-                    1=>"Импортируйте готовый профиль или установите WireGuard и AmneziaWG на свой VPS.",
-                    _=>"Добавьте встречу Яндекс Телемоста и подключите свой сервер olcRTC."};
-                var sub=Detail(msg);sub.TextAlignment=TextAlignment.Center;sub.MaxWidth=280;
-                var prompt=V(outline,Gap(13),Txt(head,17,"Ink",true).Centered(),Gap(6),sub.Centered());
-                prompt.Margin=new Thickness(7,54,7,0);
-                if(index<2)prompt.AddViews(Gap(13),ActionButton("Открыть файл",()=>ImportFile(index),"file","text").Centered());
-                list.Children.Add(prompt);return;
+                var outline = Card(Icon(TabIcons[index], 28, "Accent"), "Tint", 17, 15).Centered();
+                string head = index switch
+                {
+                    0 => "Нет серверов",
+                    1 => "Нет туннелей",
+                    _ => "Нет встреч"
+                };
+                string msg = index switch
+                {
+                    0 => "Импортируйте подписку из 3x-ui или Remnawave, ссылку узла или JSON.",
+                    1 => "Импортируйте готовый профиль или установите WireGuard и AmneziaWG на свой VPS.",
+                    _ => "Добавьте встречу Яндекс Телемоста и подключите свой сервер olcRTC."
+                };
+                var sub = Detail(msg);
+                sub.TextAlignment = TextAlignment.Center;
+                sub.MaxWidth = 280;
+                var prompt = V(outline, Gap(13), Txt(head, 17, "Ink", true).Centered(), Gap(6), sub.Centered());
+                prompt.Margin = new Thickness(7, 54, 7, 0);
+                if (index < 2)
+                    prompt.AddViews(Gap(13), ActionButton("Открыть файл", () => ImportFile(index), "file", "text").Centered());
+                list.Children.Add(prompt);
+                return;
             }
-            var matches=all.Where(p=>(index!=0||filterSource==null||(p.SubscriptionId??Guid.Empty)==filterSource)&&
-                (!favoritesOnly[index]||p.Favorite)&&
-                (query.Length==0||Friendly(p).Contains(query,StringComparison.OrdinalIgnoreCase)||
-                Summary(p).Contains(query,StringComparison.OrdinalIgnoreCase))).ToList();
-            if(scrollToSelected)page=Math.Max(0,matches.FindIndex(p=>p.Id==active))/pageSize;
-            page=Math.Clamp(page,0,Math.Max(0,(matches.Count-1)/pageSize));
-            if(matches.Count>pageSize)
+            var matches = all.Where(p => (index != 0 || filterSource == null || (p.SubscriptionId ?? Guid.Empty) == filterSource) &&
+                (!favoritesOnly[index] || p.Favorite) &&
+                (query.Length == 0 || Friendly(p).Contains(query, StringComparison.OrdinalIgnoreCase) ||
+                Summary(p).Contains(query, StringComparison.OrdinalIgnoreCase))).ToList();
+            if (scrollToSelected)
+                page = Math.Max(0, matches.FindIndex(p => p.Id == active)) / pageSize;
+            page = Math.Clamp(page, 0, Math.Max(0, (matches.Count - 1) / pageSize));
+            if (matches.Count > pageSize)
             {
-                var previous=IconButton("back","Предыдущая страница",()=>{page--;Filter(query);});
-                var next=IconButton("next","Следующая страница",()=>{page++;Filter(query);});
-                previous.IsEnabled=page>0;
-                next.IsEnabled=(page+1)*pageSize<matches.Count;
-                pager.Child=Between(Detail($"{page*pageSize+1}–{Math.Min(matches.Count,(page+1)*pageSize)} из {matches.Count}").Centered(),
-                    next,previous).MarginOf(0,5,0,0);
+                var previous = IconButton("back", "Предыдущая страница", () => { page--; Filter(query); });
+                var next = IconButton("next", "Следующая страница", () => { page++; Filter(query); });
+                previous.IsEnabled = page > 0;
+                next.IsEnabled = (page + 1) * pageSize < matches.Count;
+                pager.Child = Between(Detail($"{page * pageSize + 1}–{Math.Min(matches.Count, (page + 1) * pageSize)} из {matches.Count}").Centered(),
+                    next, previous).MarginOf(0, 5, 0, 0);
             }
-            foreach(var p in matches.Skip(page*pageSize).Take(pageSize))
+            foreach (var p in matches.Skip(page * pageSize).Take(pageSize))
             {
-                bool selected=active==p.Id;
-                var select=ProfileButton(p,selected,()=>{
-                    Data.Selected[index]=p.Id;Save();
-                    if(compact)Back();else RenderBody();
+                bool selected = active == p.Id;
+                var select = ProfileButton(p, selected, () =>
+                {
+                    Data.Selected[index] = p.Id;
+                    Save();
+                    if (compact)
+                        Back();
+                    else
+                        RenderBody();
                 });
-                select.MouseDoubleClick+=(_,e)=>{e.Handled=true;EditProfile(p);};
-                var edit=IconButton("edit","Изменить профиль",()=>EditProfile(p),"Muted",16).MarginOf(2,0,0,0);
-                list.AddViews(Between(select,edit).MarginOf(0,0,0,5));
+                select.MouseDoubleClick += (_, e) => { e.Handled = true; EditProfile(p); };
+                var edit = IconButton("edit", "Изменить профиль", () => EditProfile(p), "Muted", 16).MarginOf(2, 0, 0, 0);
+                list.AddViews(Between(select, edit).MarginOf(0, 0, 0, 5));
             }
-            if(list.Children.Count==0)list.AddViews(Detail("По этому запросу профилей нет.").MarginOf(4,10));
+            if (list.Children.Count == 0)
+                list.AddViews(Detail("По этому запросу профилей нет.").MarginOf(4, 10));
         }
-        Filter(profileSearch[index],true);
-        return Frame(viewport,top.MarginOf(22,compact?9:20,19,12));
+        Filter(profileSearch[index], true);
+        return Frame(viewport, top.MarginOf(22, compact ? 9 : 20, 19, 12));
     }
-    private Button ProfileButton(Profile p,bool chosen,Action click)
+    private Button ProfileButton(Profile p, bool chosen, Action click)
     {
-        var end=H(p.Favorite?Icon("starOn",15,"Accent").MarginOf(4):null,Icon(chosen?"check":"next",17,chosen?"Accent":"Hint"));
-        var content=Between(V(Txt(Friendly(p),14.5,"Ink",true),Gap(3),Txt(Summary(p),12,"Muted")),end,
-            Mark(p,Wide?30:34).MarginOf(0,0,12,0));
-        var b=Btn(content,click,chosen?"selected":Wide?"bare":"line");
-        b.HorizontalContentAlignment=HorizontalAlignment.Stretch;b.Padding=new Thickness(12,10,12,10);
-        if(chosen)b.BorderBrush=Ink("Ring");
-        b.MinHeight=62;
-        System.Windows.Automation.AutomationProperties.SetName(b,Friendly(p));
+        var end = H(p.Favorite ? Icon("starOn", 15, "Accent").MarginOf(4) : null, Icon(chosen ? "check" : "next", 17, chosen ? "Accent" : "Hint"));
+        var content = Between(V(Txt(Friendly(p), 14.5, "Ink", true), Gap(3), Txt(Summary(p), 12, "Muted")), end,
+            Mark(p, Wide ? 30 : 34).MarginOf(0, 0, 12, 0));
+        var b = Btn(content, click, chosen ? "selected" : Wide ? "bare" : "line");
+        b.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+        b.Padding = new Thickness(12, 10, 12, 10);
+        if (chosen)
+            b.BorderBrush = Ink("Ring");
+        b.MinHeight = 62;
+        System.Windows.Automation.AutomationProperties.SetName(b, Friendly(p));
         return b;
     }
-    private static Grid Search(string hint,Action<string> onText,string initial="")
+    private static Grid Search(string hint, Action<string> onText, string initial = "")
     {
-        var box=Box(initial);box.Padding=new Thickness(34,8,31,8);
-        System.Windows.Automation.AutomationProperties.SetName(box,hint);
-        var icon=Icon("search",16,"Muted");icon.HorizontalAlignment=HorizontalAlignment.Left;icon.Margin=new Thickness(11,0,0,0);
-        var placeholder=Txt(hint,13,"Muted");placeholder.IsHitTestVisible=false;placeholder.Margin=new Thickness(35,0,0,0);
-        var clear=IconButton("cross","Очистить поиск",()=>{box.Clear();box.Focus();},"Muted",13);
-        clear.HorizontalAlignment=HorizontalAlignment.Right;clear.Margin=new Thickness(0,0,2,0);
-        void Sync(){placeholder.ShowIf(box.Text.Length==0);clear.ShowIf(box.Text.Length!=0);}
-        Sync();box.TextChanged+=(_,_)=>{Sync();onText(box.Text.Trim());};
-        return new Grid().AddViews(box,icon,placeholder,clear);
+        var box = Box(initial);
+        box.Padding = new Thickness(34, 8, 31, 8);
+        System.Windows.Automation.AutomationProperties.SetName(box, hint);
+        var icon = Icon("search", 16, "Muted");
+        icon.HorizontalAlignment = HorizontalAlignment.Left;
+        icon.Margin = new Thickness(11, 0, 0, 0);
+        var placeholder = Txt(hint, 13, "Muted");
+        placeholder.IsHitTestVisible = false;
+        placeholder.Margin = new Thickness(35, 0, 0, 0);
+        var clear = IconButton("cross", "Очистить поиск", () => { box.Clear(); box.Focus(); }, "Muted", 13);
+        clear.HorizontalAlignment = HorizontalAlignment.Right;
+        clear.Margin = new Thickness(0, 0, 2, 0);
+        void Sync()
+        {
+            placeholder.ShowIf(box.Text.Length == 0);
+            clear.ShowIf(box.Text.Length != 0);
+        }
+        Sync();
+        box.TextChanged += (_, _) => { Sync(); onText(box.Text.Trim()); };
+        return new Grid().AddViews(box, icon, placeholder, clear);
     }
     private void JumpToActive()
     {
-        if(Data.Profiles.FirstOrDefault(p=>p.Id==session.ProfileId && !p.Archived) is {} p)
-        {Data.Selected[p.Tab]=p.Id;Go(p.Tab);}
-        else if(session.Busy)Confirm("Завершить подключение?","Активный профиль недоступен в списке.","Отключить",Disconnect);
+        if (Data.Profiles.FirstOrDefault(p => p.Id == session.ProfileId && !p.Archived) is { } p)
+        {
+            Data.Selected[p.Tab] = p.Id;
+            Go(p.Tab);
+        }
+        else if (session.Busy)
+            Confirm("Завершить подключение?", "Активный профиль недоступен в списке.", "Отключить", Disconnect);
     }
 }
 
 internal static class Dimensions
 {
-    internal static T Size<T>(this T element,double w,double h) where T:FrameworkElement
-    {element.Width=w;element.Height=h;return element;}
-    internal static T Limit<T>(this T element,double maxWidth) where T:FrameworkElement
-    {element.MaxWidth=maxWidth;return element;}
+    internal static T Size<T>(this T element, double w, double h) where T : FrameworkElement
+    {
+        element.Width = w;
+        element.Height = h;
+        return element;
+    }
+    internal static T Limit<T>(this T element, double maxWidth) where T : FrameworkElement
+    {
+        element.MaxWidth = maxWidth;
+        return element;
+    }
 }
 
-internal sealed class WaveField(bool ready):FrameworkElement
+internal sealed class WaveField(bool ready) : FrameworkElement
 {
     protected override void OnRender(DrawingContext dc)
     {
-        double w=ActualWidth,h=ActualHeight;
-        if(w<1 || h<1)return;
-        var green=Ink("Solid").Color;
-        Color Tone(byte a)=>Color.FromArgb(a,green.R,green.G,green.B);
-        var wash=new RadialGradientBrush(Tone((byte)(Dark?ready?49:25:ready?38:29)),Tone(0))
-            {Center=new Point(.5,.51),GradientOrigin=new Point(.5,.5),RadiusX=.63,RadiusY=.55};
-        dc.DrawRectangle(wash,null,new Rect(0,0,w,h));
-        var gradient=new LinearGradientBrush{StartPoint=new Point(0,0),EndPoint=new Point(1,0)};
-        gradient.GradientStops.Add(new(Tone((byte)(Dark?71:46)),0));
-        gradient.GradientStops.Add(new(Tone((byte)(Dark?23:19)),.5));
-        gradient.GradientStops.Add(new(Tone((byte)(Dark?60:43)),1));
-        var pen=new Pen(gradient,.76);pen.Freeze();
-        for(int i=0;i<31;i++)
+        double w = ActualWidth, h = ActualHeight;
+        if (w < 1 || h < 1)
+            return;
+        var green = Ink("Solid").Color;
+        Color Tone(byte a) => Color.FromArgb(a, green.R, green.G, green.B);
+        var wash = new RadialGradientBrush(Tone((byte)(Dark ? ready ? 49 : 25 : ready ? 38 : 29)), Tone(0))
         {
-            double t=i/30.0;
-            Point P(double x,double y)=>new(x*w,y*h);
-            var line=new StreamGeometry();
-            using(var g=line.Open())
+            Center = new Point(.5, .51),
+            GradientOrigin = new Point(.5, .5),
+            RadiusX = .63,
+            RadiusY = .55
+        };
+        dc.DrawRectangle(wash, null, new Rect(0, 0, w, h));
+        var gradient = new LinearGradientBrush { StartPoint = new Point(0, 0), EndPoint = new Point(1, 0) };
+        gradient.GradientStops.Add(new(Tone((byte)(Dark ? 71 : 46)), 0));
+        gradient.GradientStops.Add(new(Tone((byte)(Dark ? 23 : 19)), .5));
+        gradient.GradientStops.Add(new(Tone((byte)(Dark ? 60 : 43)), 1));
+        var pen = new Pen(gradient, .76);
+        pen.Freeze();
+        for (int i = 0; i < 31; i++)
+        {
+            double t = i / 30.0;
+            Point P(double x, double y) => new(x * w, y * h);
+            var line = new StreamGeometry();
+            using (var g = line.Open())
             {
-                g.BeginFigure(P(-.02,.08+.65*t),false,false);
-                g.BezierTo(P(.14,.08+.72*t),P(.17,.70+.28*t),P(.46,.685+.42*t),true,true);
-                g.BezierTo(P(.70,.685+.42*t),P(.78,.22+.66*t),P(1.03,.15+.81*t),true,true);
+                g.BeginFigure(P(-.02, .08 + .65 * t), false, false);
+                g.BezierTo(P(.14, .08 + .72 * t), P(.17, .70 + .28 * t), P(.46, .685 + .42 * t), true, true);
+                g.BezierTo(P(.70, .685 + .42 * t), P(.78, .22 + .66 * t), P(1.03, .15 + .81 * t), true, true);
             }
-            line.Freeze();dc.DrawGeometry(null,pen,line);
+            line.Freeze();
+            dc.DrawGeometry(null, pen, line);
         }
     }
 }

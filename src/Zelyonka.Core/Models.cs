@@ -3,16 +3,46 @@ using System.Text.Json.Serialization;
 
 namespace Zelyonka.Core;
 
-public enum Engine { Xray, WireGuard, AmneziaWG, OlcRtc }
-public enum TrafficMode { All, Except, Only }
-public enum FailPolicy { Selective, Strict, Off }
-public enum PathChoice { Tunnel, Direct, Block }
-public enum RuleKind { Application, Domain, DomainTree, Network }
-public enum AccessMode { Adapter, SystemProxy, LocalProxy }
-public enum ServiceKind { Telemost, Jitsi, WbStream }
-public enum RtcTransport { Vp8, DataChannel, Sei }
-public enum LoginKind { Key, Password }
-public enum Theme { System, Light, Dark }
+public enum Engine
+{
+    Xray, WireGuard, AmneziaWG, OlcRtc
+}
+public enum TrafficMode
+{
+    All, Except, Only
+}
+public enum FailPolicy
+{
+    Selective, Strict, Off
+}
+public enum PathChoice
+{
+    Tunnel, Direct, Block
+}
+public enum RuleKind
+{
+    Application, Domain, DomainTree, Network
+}
+public enum AccessMode
+{
+    Adapter, SystemProxy, LocalProxy
+}
+public enum ServiceKind
+{
+    Telemost, Jitsi, WbStream
+}
+public enum RtcTransport
+{
+    Vp8, DataChannel, Sei
+}
+public enum LoginKind
+{
+    Key, Password
+}
+public enum Theme
+{
+    System, Light, Dark
+}
 
 public sealed class ClientState
 {
@@ -37,41 +67,74 @@ public sealed class ClientState
     public RoutingPolicy Policy(Profile p) => p.CustomRules ?? Rules;
     public T Copy<T>(T obj)
     {
-        var buffer=JsonSerializer.SerializeToUtf8Bytes(obj);
-        try { return JsonSerializer.Deserialize<T>(buffer)!; }
+        var buffer = JsonSerializer.SerializeToUtf8Bytes(obj);
+        try
+        {
+            return JsonSerializer.Deserialize<T>(buffer)!;
+        }
         finally { System.Security.Cryptography.CryptographicOperations.ZeroMemory(buffer); }
     }
 }
 
 public sealed class Preferences
 {
-    public bool Expanded { get; set; }
-    public Theme Theme { get; set; }
-    public bool Advanced { get; set; }
+    public bool Expanded
+    {
+        get; set;
+    }
+    public Theme Theme
+    {
+        get; set;
+    }
+    public bool Advanced
+    {
+        get; set;
+    }
     public bool TrayOnClose { get; set; } = true;
     public bool ShowNotifications { get; set; } = true;
     public bool AutoReconnect { get; set; } = true;
-    public bool AllowLan { get; set; }
+    public bool AllowLan
+    {
+        get; set;
+    }
     public bool UseIPv6 { get; set; } = true;
     public int ReconnectLimit { get; set; } = 3;
     public int SshTimeout { get; set; } = 15;
     public int DownloadTimeout { get; set; } = 20;
     public int LocalPort { get; set; } = 10808;
     public bool ProxyUdp { get; set; } = true;
-    public bool ProxyAuthentication { get; set; }
+    public bool ProxyAuthentication
+    {
+        get; set;
+    }
     public string ProxyUser { get; set; } = "zelyonka";
     public string ProxyPassword { get; set; } = "";
     public string DefaultDns { get; set; } = "1.1.1.1, 1.0.0.1";
     public string UpstreamInterface { get; set; } = "auto";
     public string YandexClientId { get; set; } = "";
-    public AccessMode DefaultAccess { get; set; }
-    public ServiceKind DefaultService { get; set; }
-    public bool DefaultRtcUdp { get; set; }
+    public AccessMode DefaultAccess
+    {
+        get; set;
+    }
+    public ServiceKind DefaultService
+    {
+        get; set;
+    }
+    public bool DefaultRtcUdp
+    {
+        get; set;
+    }
     public string RtcDns { get; set; } = "1.1.1.1:53";
     public int DefaultMtu { get; set; } = 1420;
     public int DefaultAwgMtu { get; set; } = 1380;
-    public bool DefaultSniff { get; set; }
-    public bool DefaultBlockQuic { get; set; }
+    public bool DefaultSniff
+    {
+        get; set;
+    }
+    public bool DefaultBlockQuic
+    {
+        get; set;
+    }
     public string DefaultStrategy { get; set; } = "AsIs";
     public int DefaultKeepalive { get; set; } = 25;
     public bool DefaultPsk { get; set; } = true;
@@ -79,74 +142,154 @@ public sealed class Preferences
     public bool AutoRefreshNew { get; set; } = true;
     public void InitializeNew(Profile p)
     {
-        p.Access=DefaultAccess;
-        if(p.Engine!=Engine.Xray)return;
-        p.SniffRoutes=DefaultSniff;
-        p.BlockQuic=DefaultBlockQuic;
-        p.DomainStrategy=DefaultStrategy;
+        p.Access = DefaultAccess;
+        if (p.Engine != Engine.Xray)
+            return;
+        p.SniffRoutes = DefaultSniff;
+        p.BlockQuic = DefaultBlockQuic;
+        p.DomainStrategy = DefaultStrategy;
     }
     public bool MaskHosts { get; set; } = true;
     public bool MaskImports { get; set; } = true;
-    public bool ClearPastedSecrets { get; set; }
+    public bool ClearPastedSecrets
+    {
+        get; set;
+    }
     public bool ShowFavoritesFirst { get; set; } = true;
-    public bool MinimizeOnConnect { get; set; }
-    public int LastTab { get; set; }
+    public bool MinimizeOnConnect
+    {
+        get; set;
+    }
+    public int LastTab
+    {
+        get; set;
+    }
 }
 
 public sealed class Profile
 {
     public Guid Id { get; set; } = Guid.NewGuid();
-    public Engine Engine { get; set; }
+    public Engine Engine
+    {
+        get; set;
+    }
     public string Name { get; set; } = "";
     public string Host { get; set; } = "";
-    public int Port { get; set; }
+    public int Port
+    {
+        get; set;
+    }
     public string Protocol { get; set; } = "";
     // Canonical sanitized outbound JSON or validated native tunnel configuration.
     public string Payload { get; set; } = "";
-    public bool Favorite { get; set; }
-    public bool Archived { get; set; }
-    public bool ArchivedByUser { get; set; }
-    public bool UseServerAddress { get; set; }
-    public bool Managed { get; set; }
-    public bool PendingInstall { get; set; }
+    public bool Favorite
+    {
+        get; set;
+    }
+    public bool Archived
+    {
+        get; set;
+    }
+    public bool ArchivedByUser
+    {
+        get; set;
+    }
+    public bool UseServerAddress
+    {
+        get; set;
+    }
+    public bool Managed
+    {
+        get; set;
+    }
+    public bool PendingInstall
+    {
+        get; set;
+    }
     public string ServiceDigest { get; set; } = "";
-    public MeetingChange? PendingMeeting { get; set; }
-    public bool ServiceRunning { get; set; }
-    public DateTimeOffset? ServiceLastChecked { get; set; }
+    public MeetingChange? PendingMeeting
+    {
+        get; set;
+    }
+    public bool ServiceRunning
+    {
+        get; set;
+    }
+    public DateTimeOffset? ServiceLastChecked
+    {
+        get; set;
+    }
     public string Network { get; set; } = "";
-    public Guid? ServerId { get; set; }
-    public Guid? SubscriptionId { get; set; }
+    public Guid? ServerId
+    {
+        get; set;
+    }
+    public Guid? SubscriptionId
+    {
+        get; set;
+    }
     public string SourceId { get; set; } = "";
     public string Alias { get; set; } = "";
     public string Region { get; set; } = "";
     public string City { get; set; } = "";
     public string Notes { get; set; } = "";
     public string Dns { get; set; } = "";
-    public int? Mtu { get; set; }
+    public int? Mtu
+    {
+        get; set;
+    }
     public AccessMode Access { get; set; } = AccessMode.Adapter;
-    public bool Mux { get; set; }
+    public bool Mux
+    {
+        get; set;
+    }
     public int MuxConcurrency { get; set; } = 8;
-    public int TcpKeepAlive { get; set; }
-    public bool BlockQuic { get; set; }
-    public bool NodeTcpOnly { get; set; }
+    public int TcpKeepAlive
+    {
+        get; set;
+    }
+    public bool BlockQuic
+    {
+        get; set;
+    }
+    public bool NodeTcpOnly
+    {
+        get; set;
+    }
     public bool RouteOnly { get; set; } = true;
-    public bool UseTcpDns { get; set; }
-    public bool DisableDnsCache { get; set; }
+    public bool UseTcpDns
+    {
+        get; set;
+    }
+    public bool DisableDnsCache
+    {
+        get; set;
+    }
     public int DnsTimeout { get; set; } = 5;
     public string DnsHttps { get; set; } = "";
     public string SplitDns { get; set; } = "";
     public string QueryStrategy { get; set; } = "UseIP";
-    public bool SniffRoutes { get; set; }
+    public bool SniffRoutes
+    {
+        get; set;
+    }
     public string DomainStrategy { get; set; } = "AsIs";
-    public RtcOptions? Rtc { get; set; }
-    public RoutingPolicy? CustomRules { get; set; }
+    public RtcOptions? Rtc
+    {
+        get; set;
+    }
+    public RoutingPolicy? CustomRules
+    {
+        get; set;
+    }
     public DateTimeOffset Created { get; set; } = DateTimeOffset.UtcNow;
     [JsonIgnore] public int Tab => Engine switch { Engine.Xray => 0, Engine.OlcRtc => 2, _ => 1 };
     [JsonIgnore] public string Title => string.IsNullOrWhiteSpace(Alias) ? Name : Alias;
     [JsonIgnore] public string TunnelName => "zv" + Id.ToString("N")[..13];
-    [JsonIgnore] public string TypeLabel => Engine switch
+    [JsonIgnore]
+    public string TypeLabel => Engine switch
     {
-        Engine.Xray => Protocol=="hysteria"?"Hysteria 2":Protocol.ToUpperInvariant(),
+        Engine.Xray => Protocol == "hysteria" ? "Hysteria 2" : Protocol.ToUpperInvariant(),
         Engine.OlcRtc => Rtc?.ProviderLabel ?? "olcRTC",
         Engine.AmneziaWG => "AmneziaWG 3.1",
         _ => "WireGuard"
@@ -159,17 +302,41 @@ public sealed class Subscription
     public string Name { get; set; } = "";
     public string Url { get; set; } = "";
     public int RefreshHours { get; set; } = 24;
-    public int? SuggestedRefreshHours { get; set; }
-    public bool AutoUpdate { get; set; }
+    public int? SuggestedRefreshHours
+    {
+        get; set;
+    }
+    public bool AutoUpdate
+    {
+        get; set;
+    }
     public string UserAgent { get; set; } = "zelyonka-vpr/0.1";
     public string Filter { get; set; } = "";
-    public string? PendingPolicy { get; set; }
-    public string? ReviewedDigest { get; set; }
-    public DateTimeOffset? LastSuccess { get; set; }
+    public string? PendingPolicy
+    {
+        get; set;
+    }
+    public string? ReviewedDigest
+    {
+        get; set;
+    }
+    public DateTimeOffset? LastSuccess
+    {
+        get; set;
+    }
     public List<RefreshEntry> History { get; set; } = [];
-    public DateTimeOffset? Expires { get; set; }
-    public long? UsedBytes { get; set; }
-    public long? TotalBytes { get; set; }
+    public DateTimeOffset? Expires
+    {
+        get; set;
+    }
+    public long? UsedBytes
+    {
+        get; set;
+    }
+    public long? TotalBytes
+    {
+        get; set;
+    }
 }
 
 public sealed class Server
@@ -180,11 +347,17 @@ public sealed class Server
     public string EndpointOverride { get; set; } = "";
     public int Port { get; set; } = 22;
     public string Username { get; set; } = "root";
-    public LoginKind Login { get; set; }
+    public LoginKind Login
+    {
+        get; set;
+    }
     public string KeyPath { get; set; } = "";
     public string Fingerprint { get; set; } = "";
     public string LastPlatform { get; set; } = "";
-    public DateTimeOffset? VerifiedAt { get; set; }
+    public DateTimeOffset? VerifiedAt
+    {
+        get; set;
+    }
     [JsonIgnore] public string Endpoint => string.IsNullOrEmpty(EndpointOverride) ? Address : EndpointOverride;
 }
 
@@ -193,21 +366,37 @@ public sealed class RtcOptions
     public ServiceKind Service { get; set; } = ServiceKind.Telemost;
     public string Room { get; set; } = "";
     public string Key { get; set; } = "";
-    public RtcTransport Transport { get; set; }
+    public RtcTransport Transport
+    {
+        get; set;
+    }
     public int Frames { get; set; } = 30;
     public int BatchSize { get; set; } = 64;
-    public bool Udp { get; set; }
+    public bool Udp
+    {
+        get; set;
+    }
     public int UdpFlows { get; set; } = 1024;
     public int PingInterval { get; set; } = 10;
     public int Timeout { get; set; } = 15;
     public int Failures { get; set; } = 4;
     public string Resolver { get; set; } = "1.1.1.1:53";
-    public int SessionMinutes { get; set; }
-    public int MaxPayload { get; set; }
+    public int SessionMinutes
+    {
+        get; set;
+    }
+    public int MaxPayload
+    {
+        get; set;
+    }
     public string ServerIceAddress { get; set; } = "";
-    public bool Stats { get; set; }
+    public bool Stats
+    {
+        get; set;
+    }
     public int StatsPort { get; set; } = 18808;
-    [JsonIgnore] public string ProviderLabel => Service switch
+    [JsonIgnore]
+    public string ProviderLabel => Service switch
     {
         ServiceKind.Telemost => "Яндекс Телемост",
         ServiceKind.Jitsi => "Jitsi Meet",
@@ -215,7 +404,7 @@ public sealed class RtcOptions
     };
 }
 
-public class ClientException(string message,bool canRetry=true) : Exception(message)
+public class ClientException(string message, bool canRetry = true) : Exception(message)
 {
-    public bool CanRetry { get; }=canRetry;
+    public bool CanRetry { get; } = canRetry;
 }

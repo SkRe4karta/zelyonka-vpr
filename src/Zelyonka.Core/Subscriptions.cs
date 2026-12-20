@@ -12,198 +12,226 @@ public static class Subscriptions
 {
     public static Uri CheckUrl(string url)
     {
-        if (url.Length>8192 || url.Any(char.IsControl) || url.Contains('\\') || !Uri.TryCreate(url.Trim(),UriKind.Absolute,out var uri) ||
-            uri.Scheme!="https" || uri.UserInfo.Length!=0 || uri.Fragment.Length!=0 || uri.IsLoopback ||
-            uri.Port==0 || uri.HostNameType is not (UriHostNameType.Dns or UriHostNameType.IPv4 or UriHostNameType.IPv6))
+        if (url.Length > 8192 || url.Any(char.IsControl) || url.Contains('\\') || !Uri.TryCreate(url.Trim(), UriKind.Absolute, out var uri) ||
+            uri.Scheme != "https" || uri.UserInfo.Length != 0 || uri.Fragment.Length != 0 || uri.IsLoopback ||
+            uri.Port == 0 || uri.HostNameType is not (UriHostNameType.Dns or UriHostNameType.IPv4 or UriHostNameType.IPv6))
             throw new ClientException("Нужен адрес HTTPS без логина, пароля и фрагмента.");
-        if(!IsExternalHost(Validate.Host(uri.IdnHost)))
+        if (!IsExternalHost(Validate.Host(uri.IdnHost)))
             throw new ClientException("Для подписки нужен внешний адрес HTTPS.");
         return uri;
     }
 
     internal static bool IsExternalHost(string host)
     {
-        if(IPAddress.TryParse(host,out var ip))return Networks.IsPublic(ip);
-        return host.Contains('.') && !host.EndsWith(".local",StringComparison.Ordinal) &&
-            !host.EndsWith(".localhost",StringComparison.Ordinal) && !host.EndsWith(".home.arpa",StringComparison.Ordinal);
+        if (IPAddress.TryParse(host, out var ip))
+            return Networks.IsPublic(ip);
+        return host.Contains('.') && !host.EndsWith(".local", StringComparison.Ordinal) &&
+            !host.EndsWith(".localhost", StringComparison.Ordinal) && !host.EndsWith(".home.arpa", StringComparison.Ordinal);
     }
 
-    private static async ValueTask<Stream> ConnectPublic(SocketsHttpConnectionContext context,CancellationToken cancel)
+    private static async ValueTask<Stream> ConnectPublic(SocketsHttpConnectionContext context, CancellationToken cancel)
     {
-        var ep=context.DnsEndPoint;
+        var ep = context.DnsEndPoint;
         var addresses = await Dns.GetHostAddressesAsync(ep.Host, cancel);
-        if (addresses.Length==0 || !addresses.All(Networks.IsPublic)) throw new ClientException("Источник использует локальный или служебный адрес.");
+        if (addresses.Length == 0 || !addresses.All(Networks.IsPublic))
+            throw new ClientException("Источник использует локальный или служебный адрес.");
         foreach (var ip in addresses)
         {
-            var sock=new Socket(ip.AddressFamily,SocketType.Stream,ProtocolType.Tcp);
+            var sock = new Socket(ip.AddressFamily, SocketType.Stream, ProtocolType.Tcp);
             try
             {
-                await sock.ConnectAsync(new IPEndPoint(ip,ep.Port),cancel);
-                return new NetworkStream(sock,ownsSocket:true);
+                await sock.ConnectAsync(new IPEndPoint(ip, ep.Port), cancel);
+                return new NetworkStream(sock, ownsSocket: true);
             }
-            catch(SocketException) { sock.Dispose(); }
+            catch (SocketException) { sock.Dispose(); }
             catch { sock.Dispose(); throw; }
         }
         throw new ClientException("Сервер подписки не отвечает.");
     }
 
-    public static async Task<ImportResult> FetchAsync(Subscription source,int timeoutSeconds,CancellationToken cancel)
+    public static async Task<ImportResult> FetchAsync(Subscription source, int timeoutSeconds, CancellationToken cancel)
     {
-        using var timeout=CancellationTokenSource.CreateLinkedTokenSource(cancel);
-        timeout.CancelAfter(TimeSpan.FromSeconds(Math.Clamp(timeoutSeconds,5,90)));
-        using var handler=new SocketsHttpHandler{
-            AllowAutoRedirect=false,UseProxy=false,UseCookies=false,ConnectCallback=ConnectPublic,
-            AutomaticDecompression=DecompressionMethods.GZip|DecompressionMethods.Deflate|DecompressionMethods.Brotli,
-            MaxResponseHeadersLength=64
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+        timeout.CancelAfter(TimeSpan.FromSeconds(Math.Clamp(timeoutSeconds, 5, 90)));
+        using var handler = new SocketsHttpHandler
+        {
+            AllowAutoRedirect = false,
+            UseProxy = false,
+            UseCookies = false,
+            ConnectCallback = ConnectPublic,
+            AutomaticDecompression = DecompressionMethods.GZip | DecompressionMethods.Deflate | DecompressionMethods.Brotli,
+            MaxResponseHeadersLength = 64
         };
-        using var client=new HttpClient(handler);
-        return await DownloadAsync(source,client,timeout.Token);
+        using var client = new HttpClient(handler);
+        return await DownloadAsync(source, client, timeout.Token);
     }
 
-    internal static async Task<ImportResult> DownloadAsync(Subscription source,HttpClient client,CancellationToken cancel)
+    internal static async Task<ImportResult> DownloadAsync(Subscription source, HttpClient client, CancellationToken cancel)
     {
-        if (!client.DefaultRequestHeaders.UserAgent.TryParseAdd(Validate.Text(source.UserAgent,"User-Agent")))
+        if (!client.DefaultRequestHeaders.UserAgent.TryParseAdd(Validate.Text(source.UserAgent, "User-Agent")))
             throw new ClientException("Проверьте User-Agent.");
-        var url=CheckUrl(source.Url);
-        for(int i=0;i<4;i++)
+        var url = CheckUrl(source.Url);
+        for (int i = 0; i < 4; i++)
         {
-            using var response=await client.GetAsync(url,HttpCompletionOption.ResponseHeadersRead,cancel);
-            if ((int)response.StatusCode is >=300 and <=399 && response.Headers.Location != null)
+            using var response = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, cancel);
+            if ((int)response.StatusCode is >= 300 and <= 399 && response.Headers.Location != null)
             {
-                var next=CheckUrl(new Uri(url,response.Headers.Location).AbsoluteUri);
-                if(next.IdnHost!=url.IdnHost || next.Port!=url.Port)
+                var next = CheckUrl(new Uri(url, response.Headers.Location).AbsoluteUri);
+                if (next.IdnHost != url.IdnHost || next.Port != url.Port)
                     throw new ClientException("Источник перенаправляет на другой сервер. Проверьте адрес у провайдера.");
-                url=next;continue;
+                url = next;
+                continue;
             }
             if (response.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.Unauthorized)
-                throw new ProviderException(RefreshStatus.Denied,"Провайдер отклонил запрос. Проверьте доступ и лимит устройств.");
+                throw new ProviderException(RefreshStatus.Denied, "Провайдер отклонил запрос. Проверьте доступ и лимит устройств.");
             if (response.StatusCode is HttpStatusCode.Gone)
-                throw new ProviderException(RefreshStatus.Gone,"Ссылка больше не действует. Уточните адрес у провайдера.");
+                throw new ProviderException(RefreshStatus.Gone, "Ссылка больше не действует. Уточните адрес у провайдера.");
             if (response.StatusCode is HttpStatusCode.TooManyRequests)
-                throw new ProviderException(RefreshStatus.Limited,"Источник ограничил частоту запросов. Повторите позже.");
-            if ((int)response.StatusCode>=500)
-                throw new ProviderException(RefreshStatus.Network,"Источник временно недоступен. Повторите позже.");
-            if (!response.IsSuccessStatusCode) throw new ClientException($"Ошибка подписки HTTP {(int)response.StatusCode}.");
+                throw new ProviderException(RefreshStatus.Limited, "Источник ограничил частоту запросов. Повторите позже.");
+            if ((int)response.StatusCode >= 500)
+                throw new ProviderException(RefreshStatus.Network, "Источник временно недоступен. Повторите позже.");
+            if (!response.IsSuccessStatusCode)
+                throw new ClientException($"Ошибка подписки HTTP {(int)response.StatusCode}.");
             if (response.Content.Headers.ContentLength > XrayImport.Limit)
                 throw new ClientException("Размер ответа больше 2 МБ.");
-            await using var stream=await response.Content.ReadAsStreamAsync(cancel);
-            var buffer=new byte[XrayImport.Limit+1];
-            int read=await stream.ReadAtLeastAsync(buffer,buffer.Length,throwOnEndOfStream:false,cancel);
-            if(read>XrayImport.Limit) throw new ClientException("Превышен допустимый размер подписки.");
+            await using var stream = await response.Content.ReadAsStreamAsync(cancel);
+            var buffer = new byte[XrayImport.Limit + 1];
+            int read = await stream.ReadAtLeastAsync(buffer, buffer.Length, throwOnEndOfStream: false, cancel);
+            if (read > XrayImport.Limit)
+                throw new ClientException("Превышен допустимый размер подписки.");
             ImportResult result;
-            try{result=XrayImport.Parse(new UTF8Encoding(false,true).GetString(buffer,0,read));}
-            catch(DecoderFallbackException){throw new ClientException("Содержимое подписки должно быть в кодировке UTF-8.");}
-            finally{System.Security.Cryptography.CryptographicOperations.ZeroMemory(buffer.AsSpan(0,read));}
-            ParseInfo(source,response.Headers.TryGetValues("subscription-userinfo",out var values)?string.Join(";",values):"");
-            source.SuggestedRefreshHours=response.Headers.TryGetValues("profile-update-interval",out var hours) &&
-                int.TryParse(hours.FirstOrDefault(),out var h) && h is >=1 and <=168?h:null;
+            try
+            {
+                result = XrayImport.Parse(new UTF8Encoding(false, true).GetString(buffer, 0, read));
+            }
+            catch (DecoderFallbackException) { throw new ClientException("Содержимое подписки должно быть в кодировке UTF-8."); }
+            finally { System.Security.Cryptography.CryptographicOperations.ZeroMemory(buffer.AsSpan(0, read)); }
+            ParseInfo(source, response.Headers.TryGetValues("subscription-userinfo", out var values) ? string.Join(";", values) : "");
+            source.SuggestedRefreshHours = response.Headers.TryGetValues("profile-update-interval", out var hours) &&
+                int.TryParse(hours.FirstOrDefault(), out var h) && h is >= 1 and <= 168 ? h : null;
             return result;
         }
         throw new ClientException("Слишком много перенаправлений.");
     }
 
-    public static void ParseInfo(Subscription source,string info)
+    public static void ParseInfo(Subscription source, string info)
     {
-        Dictionary<string,long> values=new(StringComparer.OrdinalIgnoreCase);
-        foreach(var part in info.Split(';'))
+        Dictionary<string, long> values = new(StringComparer.OrdinalIgnoreCase);
+        foreach (var part in info.Split(';'))
         {
-            var kv=part.Split('=',2,StringSplitOptions.TrimEntries);
-            if(kv.Length==2 && long.TryParse(kv[1],out var number) && number>=0) values[kv[0]]=number;
+            var kv = part.Split('=', 2, StringSplitOptions.TrimEntries);
+            if (kv.Length == 2 && long.TryParse(kv[1], out var number) && number >= 0)
+                values[kv[0]] = number;
         }
-        long u=values.GetValueOrDefault("upload"),d=values.GetValueOrDefault("download");
-        source.UsedBytes=(values.ContainsKey("upload") || values.ContainsKey("download")) && u<=long.MaxValue-d?u+d:null;
-        source.TotalBytes=values.TryGetValue("total",out var total) && total>0?total:null;
-        source.Expires=values.TryGetValue("expire",out var end) && end is >0 and <=253402300799?DateTimeOffset.FromUnixTimeSeconds(end):null;
+        long u = values.GetValueOrDefault("upload"), d = values.GetValueOrDefault("download");
+        source.UsedBytes = (values.ContainsKey("upload") || values.ContainsKey("download")) && u <= long.MaxValue - d ? u + d : null;
+        source.TotalBytes = values.TryGetValue("total", out var total) && total > 0 ? total : null;
+        source.Expires = values.TryGetValue("expire", out var end) && end is > 0 and <= 253402300799 ? DateTimeOffset.FromUnixTimeSeconds(end) : null;
     }
 
     // A changed endpoint may keep its rules only when the rest of the
     // normalized outbound (including credentials and TLS settings) still matches.
     private static string MovedHostKey(Profile profile)
     {
-        if(profile.Engine!=Engine.Xray||profile.Payload.Length==0)return "";
-        var node=JsonNode.Parse(profile.Payload);
-        if(node?["settings"] is not JsonObject settings || !settings.Remove("address"))return "";
-        string fallback=profile.Protocol.ToUpperInvariant()+" · "+profile.Host;
-        return XrayImport.Digest((profile.Name==fallback?"":profile.Name)+"\n"+node.ToJsonString());
+        if (profile.Engine != Engine.Xray || profile.Payload.Length == 0)
+            return "";
+        var node = JsonNode.Parse(profile.Payload);
+        if (node?["settings"] is not JsonObject settings || !settings.Remove("address"))
+            return "";
+        string fallback = profile.Protocol.ToUpperInvariant() + " · " + profile.Host;
+        return XrayImport.Digest((profile.Name == fallback ? "" : profile.Name) + "\n" + node.ToJsonString());
     }
 
-    public static UpdateStats Merge(ClientState model, Subscription sub, ImportResult input, bool allowReplaceMissing=true, bool automatic=false)
+    public static UpdateStats Merge(ClientState model, Subscription sub, ImportResult input, bool allowReplaceMissing = true, bool automatic = false)
     {
-        var nodes=input.Profiles.Where(p=>p.Name.Contains(sub.Filter,StringComparison.OrdinalIgnoreCase)).ToList();
-        if (nodes.Count==0) throw new ClientException("После фильтрации не осталось узлов. Прежняя версия сохранена.");
-        var previous=model.Profiles.Where(p=>p.SubscriptionId==sub.Id).ToList();
-        var remaining=new HashSet<Guid>(previous.Select(p=>p.Id));
-        var matches=new Dictionary<Guid,Profile>();
+        var nodes = input.Profiles.Where(p => p.Name.Contains(sub.Filter, StringComparison.OrdinalIgnoreCase)).ToList();
+        if (nodes.Count == 0)
+            throw new ClientException("После фильтрации не осталось узлов. Прежняя версия сохранена.");
+        var previous = model.Profiles.Where(p => p.SubscriptionId == sub.Id).ToList();
+        var remaining = new HashSet<Guid>(previous.Select(p => p.Id));
+        var matches = new Dictionary<Guid, Profile>();
         // Reserve exact credentials for all nodes before trying weaker keys.
         // In particular a rotated credential must not steal an unchanged
         // neighbour's identity when two entries have the same provider label.
-        void Match(Func<Profile,string> key)
+        void Match(Func<Profile, string> key)
         {
-            if(remaining.Count==0||matches.Count==nodes.Count)return;
-            var old=previous.Where(x=>remaining.Contains(x.Id)).ToLookup(key,StringComparer.Ordinal);
-            foreach(var group in nodes.Where(x=>!matches.ContainsKey(x.Id)).ToLookup(key,StringComparer.Ordinal))
+            if (remaining.Count == 0 || matches.Count == nodes.Count)
+                return;
+            var old = previous.Where(x => remaining.Contains(x.Id)).ToLookup(key, StringComparer.Ordinal);
+            foreach (var group in nodes.Where(x => !matches.ContainsKey(x.Id)).ToLookup(key, StringComparer.Ordinal))
             {
-                if(group.Key.Length==0 || group.Count()!=1)continue;
-                var existing=old[group.Key];
-                if(existing.Count()!=1)continue;
-                var matched=existing.First();
+                if (group.Key.Length == 0 || group.Count() != 1)
+                    continue;
+                var existing = old[group.Key];
+                if (existing.Count() != 1)
+                    continue;
+                var matched = existing.First();
                 remaining.Remove(matched.Id);
-                matches.Add(group.First().Id,matched);
+                matches.Add(group.First().Id, matched);
             }
         }
-        Match(p=>p.Payload);
-        Match(p=>p.SourceId);
+        Match(p => p.Payload);
+        Match(p => p.SourceId);
         Match(MovedHostKey);
-        int added=0, updated=0, archived=0;
+        int added = 0, updated = 0, archived = 0;
         foreach (var incoming in nodes)
         {
-            if(matches.TryGetValue(incoming.Id,out var match))
+            if (matches.TryGetValue(incoming.Id, out var match))
             {
-                if (match.Payload!=incoming.Payload || match.Name!=incoming.Name || match.NodeTcpOnly!=incoming.NodeTcpOnly || match.Archived&&!match.ArchivedByUser) updated++;
-                match.Payload=incoming.Payload;
-                match.NodeTcpOnly=incoming.NodeTcpOnly;
-                match.SourceId=incoming.SourceId;
-                match.Name=incoming.Name;
-                match.Host=incoming.Host;match.Port=incoming.Port;
-                match.Archived=match.ArchivedByUser;
+                if (match.Payload != incoming.Payload || match.Name != incoming.Name || match.NodeTcpOnly != incoming.NodeTcpOnly || match.Archived && !match.ArchivedByUser)
+                    updated++;
+                match.Payload = incoming.Payload;
+                match.NodeTcpOnly = incoming.NodeTcpOnly;
+                match.SourceId = incoming.SourceId;
+                match.Name = incoming.Name;
+                match.Host = incoming.Host;
+                match.Port = incoming.Port;
+                match.Archived = match.ArchivedByUser;
             }
             else
             {
-                incoming.SubscriptionId=sub.Id;
+                incoming.SubscriptionId = sub.Id;
                 model.Settings.InitializeNew(incoming);
-                model.Profiles.Add(incoming);added++;
+                model.Profiles.Add(incoming);
+                added++;
             }
         }
-        if(allowReplaceMissing && input.RejectedNodes==0)
-            foreach(var item in previous.Where(x=>remaining.Contains(x.Id) && !x.Archived))
+        if (allowReplaceMissing && input.RejectedNodes == 0)
+            foreach (var item in previous.Where(x => remaining.Contains(x.Id) && !x.Archived))
             {
-                item.Archived=true; archived++;
+                item.Archived = true;
+                archived++;
             }
-        string? pending=input.Proposals.Count!=0?JsonSerializer.Serialize(input.Proposals):null;
-        sub.PendingPolicy=pending!=null && XrayImport.Digest(pending)!=sub.ReviewedDigest?pending:null;
-        var stats=new UpdateStats(added,updated,archived,input.Warnings.Count);
-        RefreshHistory.Record(sub,automatic,stats,input.RejectedNodes);
-        int i=model.Subscriptions.FindIndex(x=>x.Id==sub.Id);
-        if(i>=0)model.Subscriptions[i]=sub;else model.Subscriptions.Add(sub);
-        if (!model.Selected.TryGetValue(0,out var selected) || !model.Profiles.Any(x=>x.Id==selected&&!x.Archived))
+        string? pending = input.Proposals.Count != 0 ? JsonSerializer.Serialize(input.Proposals) : null;
+        sub.PendingPolicy = pending != null && XrayImport.Digest(pending) != sub.ReviewedDigest ? pending : null;
+        var stats = new UpdateStats(added, updated, archived, input.Warnings.Count);
+        RefreshHistory.Record(sub, automatic, stats, input.RejectedNodes);
+        int i = model.Subscriptions.FindIndex(x => x.Id == sub.Id);
+        if (i >= 0)
+            model.Subscriptions[i] = sub;
+        else
+            model.Subscriptions.Add(sub);
+        if (!model.Selected.TryGetValue(0, out var selected) || !model.Profiles.Any(x => x.Id == selected && !x.Archived))
         {
             model.Selected.Remove(0);
-            if(model.Pick(0) is {} next) model.Selected[0]=next.Id;
+            if (model.Pick(0) is { } next)
+                model.Selected[0] = next.Id;
         }
         return stats;
     }
 
-    public static void Review(ClientState state,Subscription source,PolicyProposal? choice,bool dns,bool routes,bool direct)
+    public static void Review(ClientState state, Subscription source, PolicyProposal? choice, bool dns, bool routes, bool direct)
     {
-        if(source.PendingPolicy==null) return;
-        if(choice!=null)
+        if (source.PendingPolicy == null)
+            return;
+        if (choice != null)
         {
-            var current=JsonSerializer.Deserialize<List<PolicyProposal>>(source.PendingPolicy)!;
-            if(!current.Any(x=>JsonSerializer.Serialize(x)==JsonSerializer.Serialize(choice)))
+            var current = JsonSerializer.Deserialize<List<PolicyProposal>>(source.PendingPolicy)!;
+            if (!current.Any(x => JsonSerializer.Serialize(x) == JsonSerializer.Serialize(choice)))
                 throw new ClientException("Состав предложений изменился. Откройте проверку заново.");
-            PolicyReview.Apply(state,state.Profiles.Where(x=>x.SubscriptionId==source.Id&&!x.Archived),choice,dns,routes,direct);
+            PolicyReview.Apply(state, state.Profiles.Where(x => x.SubscriptionId == source.Id && !x.Archived), choice, dns, routes, direct);
         }
-        source.ReviewedDigest=XrayImport.Digest(source.PendingPolicy);
-        source.PendingPolicy=null;
+        source.ReviewedDigest = XrayImport.Digest(source.PendingPolicy);
+        source.PendingPolicy = null;
     }
 }
