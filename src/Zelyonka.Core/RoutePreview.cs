@@ -19,6 +19,8 @@ public static class RoutePreview
         bool adapter = profile == null || profile.Access == AccessMode.Adapter;
         if (stage == PreviewStage.Restarting && !adapter)
             return new(PathChoice.Block, "Локальный прокси остановлен. У других приложений может сохраниться прямой доступ.");
+        if (!adapter && flow.Transport == "udp" && (profile?.Access != AccessMode.LocalProxy || !settings.ProxyUdp))
+            return new(PathChoice.Block, "Выбранный прокси не принимает UDP. Приложения могут отправлять его в обход прокси.");
         if (stage == PreviewStage.Restarting && policy.OnFailure == FailPolicy.Off)
             return new(PathChoice.Direct, "Фильтры защиты отключены. До запуска адаптера возможен прямой выход.");
         if (flow.Ip?.AddressFamily == AddressFamily.InterNetworkV6 && !settings.UseIPv6)

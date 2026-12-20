@@ -49,7 +49,7 @@ internal sealed partial class MainWindow
         raw.Height=116;
         var name=Box("",80);
         var auto=Switch("Обновлять узлы автоматически",Pref.AutoRefreshNew);
-        var paste=ActionButton("Вставить",()=>Safe(()=>{raw.Text=Clipboard.GetText().Trim();raw.CaretIndex=raw.Text.Length;}),"clipboard","soft");
+        var paste=ActionButton("Вставить",()=>Safe(()=>PasteImport(raw)),"clipboard","soft");
         var open=ActionButton("Из файла",()=>ImportFile(0),"file","soft");
         var advanced=V();
         var refresh=Box(Pref.SubscriptionHours.ToString(),3);
@@ -61,7 +61,7 @@ internal sealed partial class MainWindow
             Advanced(advanced,"Параметры загрузки"));
         bool Url()=>raw.Text.TrimStart().StartsWith("https://",StringComparison.OrdinalIgnoreCase);
         options.ShowIf(Url());raw.TextChanged+=(_,_)=>options.ShowIf(Url());
-        var fields=V(Field("Ссылка подписки или конфигурация",raw,"HTTPS, JSON Xray, Base64, VLESS, VMess, Trojan или Shadowsocks. Также совместимые узлы sing-box и Clash/Mihomo."),
+        var fields=V(Field("Ссылка подписки или конфигурация",ProtectedImport(raw),"HTTPS, JSON Xray, Base64, VLESS, VMess, Trojan или Shadowsocks. Также совместимые узлы sing-box и Clash/Mihomo."),
             Pair(paste,open),options,Gap(14),Note("Серверы обновляются отдельно. DNS и маршруты из подписки появятся в списке предложений и потребуют подтверждения.","lock"));
         void Proceed()
         {
@@ -175,8 +175,8 @@ internal sealed partial class MainWindow
     {
         var name=Box("Мой туннель");
         var raw=Box("",524288,true);raw.Height=190;
-        var form=V(Field("Название",name),Field("Конфигурация",raw,"WireGuard или AmneziaWG определяется по полям. Команды PostUp и PreDown запрещены."),
-            ActionButton("Вставить из буфера",()=>Safe(()=>raw.Text=Clipboard.GetText()),"clipboard","soft"));
+        var form=V(Field("Название",name),Field("Конфигурация",ProtectedImport(raw),"WireGuard или AmneziaWG определяется по полям. Команды PostUp и PreDown запрещены."),
+            ActionButton("Вставить из буфера",()=>Safe(()=>PasteImport(raw)),"clipboard","soft"));
         return Editor("Импорт туннеля",form,ActionButton("Проверить",()=>Safe(()=>{
             var item=WireConfig.Parse(raw.Text).CreateProfile(name.Text);
             Push(()=>ReviewProfiles([item]));
@@ -212,7 +212,8 @@ internal sealed partial class MainWindow
         try
         {
             var input=await Subscriptions.FetchAsync(source,Pref.DownloadTimeout,lifetime.Token);
-            if(pages.Count!=0 || operation!=null || modal.IsVisible || session.Busy || !Data.Subscriptions.Any(s=>s.Id==item.Id&&s.Url==item.Url&&s.AutoUpdate))return;
+            if(lifetime.IsCancellationRequested || pages.Count!=0 || operation!=null || modal.IsVisible || session.Busy ||
+                !Data.Subscriptions.Any(s=>ReferenceEquals(s,item)&&s.AutoUpdate))return;
             Commit(state=>Subscriptions.Merge(state,source,input));
             Log("Узлы подписки обновлены."+ (source.PendingPolicy!=null?" Настройки ожидают подтверждения.":""));
             RenderBody();

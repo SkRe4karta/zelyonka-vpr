@@ -214,7 +214,9 @@ internal sealed partial class MainWindow
             Option("Доступ к локальной сети",Pref.AllowLan,on=>Pref.AllowLan=on),Gap(6),
             Note("Прямой доступ к локальным сетям открывает путь к принтерам и файловым серверам. В недоверенной сети такой доступ лучше отключить."),
             Gap(11),Caption("Прокси"),NumericSetting("Порт HTTP и SOCKS5",Pref.LocalPort,1024,65535,n=>Pref.LocalPort=n),
-            Detail("Локальный адрес 127.0.0.1. Работа системного прокси зависит от приложения. В этих режимах общесистемная защита при обрыве недоступна."));
+            Detail("Локальный адрес 127.0.0.1. Работа системного прокси зависит от приложения. В этих режимах общесистемная защита при обрыве недоступна."),Gap(10),
+            Row("Локальный SOCKS5 + HTTP",Pref.ProxyAuthentication?"Вход по логину и паролю":"Без пароля · только на этом компьютере",
+                ()=>Push(ProxySettings),"lock","line"));
         if(Pref.Advanced)group.AddViews(Gap(12),Setting("Внешний интерфейс",Pref.UpstreamInterface=="auto"?"Автоматически":Pref.UpstreamInterface,ChooseInterface),
             Detail("Выбор сетевого подключения Windows для выхода из адаптера. Если выбранный интерфейс недоступен, подключение остановится."),Gap(12),
             Row("Проверить остаточные настройки","Восстановить прокси, если прежний сеанс завершился аварийно.",()=>{
@@ -222,6 +224,36 @@ internal sealed partial class MainWindow
             Toast(session.RecoverProxy()?"Прежние настройки прокси восстановлены.":"Ожидающих изменений прокси нет.");
         },"refresh","line"));
         return group;
+    }
+
+    private FrameworkElement ProxySettings()
+    {
+        var auth=Switch("Требовать логин и пароль",Pref.ProxyAuthentication);
+        var username=Box(Pref.ProxyUser,64);
+        var password=Secret(Pref.ProxyPassword,128);
+        var udp=Switch("Разрешить UDP через SOCKS5",Pref.ProxyUdp);
+        var credentials=V(Gap(12),Field("Логин",username),Field("Пароль",password,
+            "12–128 печатных символов ASCII без пробелов. Пароль хранится вместе с защищёнными настройками Windows."));
+        void Draw()=>credentials.ShowIf(auth.IsChecked==true);
+        auth.Click+=(_,_)=>Draw();Draw();
+        void Apply()
+        {
+            bool enabled=auth.IsChecked==true;
+            string user=username.Text.Trim();
+            if(enabled)XrayConfig.CheckProxyLogin(user,password.Password);
+            Commit(state=>{
+                state.Settings.ProxyAuthentication=enabled;
+                state.Settings.ProxyUser=enabled?user:"zelyonka";
+                state.Settings.ProxyPassword=enabled?password.Password:"";
+                state.Settings.ProxyUdp=udp.IsChecked==true;
+            });
+            password.Clear();
+            Back();Toast("Параметры будут использованы при следующем запуске прокси.");
+        }
+        return Editor("Локальный прокси",V(Card(V(Txt($"127.0.0.1:{Pref.LocalPort}",17,"Accent",true),Gap(6),
+            Detail("Укажите этот адрес в программе, которая поддерживает HTTP или SOCKS5.")),"Tint"),Gap(16),
+            auth,credentials,Gap(12),udp,Gap(14),Note("Настройки действуют в режиме локального прокси. Для системного прокси Windows используется HTTP без пароля. Другие процессы на этом компьютере также смогут подключиться.")),
+            ActionButton("Сохранить",()=>Safe(Apply),"check"));
     }
 
     private void ChooseInterface()
@@ -260,6 +292,9 @@ internal sealed partial class MainWindow
         var group=V(Card(V(Txt("Хранилище защищено Windows",14,"Accent",true),Gap(6),
             Detail("DPAPI привязывает данные к учётной записи Windows. Копии содержат ключи профилей и ссылки подписок, зашифрованные для этой записи.")),"Tint"),
             Gap(8),Option("Скрывать адреса в списках",Pref.MaskHosts,on=>Pref.MaskHosts=on),Line(),
+            Option("Скрывать введённые конфигурации",Pref.MaskImports,on=>Pref.MaskImports=on),Line(),
+            Option("Очищать буфер после кнопки «Вставить»",Pref.ClearPastedSecrets,on=>Pref.ClearPastedSecrets=on),
+            Detail("Клиент очистит только текст, вставленный кнопкой импорта. История буфера Windows и облачная синхронизация управляются отдельно."),Line(),
             Row("При обрыве соединения",Protection[(int)Data.Rules.OnFailure],()=>OpenRules(),"lock"),Line(),
             Row("Сохранить резервную копию","Зашифрованный файл .vpr для этой учётной записи",BackupState,"folder"),Line(),
             Row("Восстановить копию","Текущее состояние будет заменено после подтверждения.",RestoreState,"refresh"),Line(),

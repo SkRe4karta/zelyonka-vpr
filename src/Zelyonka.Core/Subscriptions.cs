@@ -11,13 +11,13 @@ public static class Subscriptions
 {
     public static Uri CheckUrl(string url)
     {
-        if (url.Length>8192 || !Uri.TryCreate(url.Trim(),UriKind.Absolute,out var uri) ||
+        if (url.Length>8192 || url.Any(char.IsControl) || url.Contains('\\') || !Uri.TryCreate(url.Trim(),UriKind.Absolute,out var uri) ||
             uri.Scheme!="https" || uri.UserInfo.Length!=0 || uri.Fragment.Length!=0 || uri.IsLoopback ||
-            uri.HostNameType is not (UriHostNameType.Dns or UriHostNameType.IPv4 or UriHostNameType.IPv6))
+            uri.Port==0 || uri.HostNameType is not (UriHostNameType.Dns or UriHostNameType.IPv4 or UriHostNameType.IPv6))
             throw new ClientException("Нужен адрес HTTPS без логина, пароля и фрагмента.");
         var host=Validate.Host(uri.IdnHost);
         if(IPAddress.TryParse(host,out var ip) && !Networks.IsPublic(ip) || !host.Contains('.') && !host.Contains(':') ||
-            host.EndsWith(".local") || host.EndsWith(".localhost"))
+            host.EndsWith(".local",StringComparison.Ordinal) || host.EndsWith(".localhost",StringComparison.Ordinal))
             throw new ClientException("Для подписки нужен внешний адрес HTTPS.");
         return uri;
     }
@@ -51,12 +51,17 @@ public static class Subscriptions
             MaxResponseHeadersLength=64
         };
         using var client=new HttpClient(handler);
+        return await DownloadAsync(source,client,timeout.Token);
+    }
+
+    internal static async Task<ImportResult> DownloadAsync(Subscription source,HttpClient client,CancellationToken cancel)
+    {
         if (!client.DefaultRequestHeaders.UserAgent.TryParseAdd(Validate.Text(source.UserAgent,"User-Agent")))
             throw new ClientException("Проверьте User-Agent.");
         var url=CheckUrl(source.Url);
         for(int i=0;i<4;i++)
         {
-            using var response=await client.GetAsync(url,HttpCompletionOption.ResponseHeadersRead,timeout.Token);
+            using var response=await client.GetAsync(url,HttpCompletionOption.ResponseHeadersRead,cancel);
             if ((int)response.StatusCode is >=300 and <=399 && response.Headers.Location != null)
             {
                 var next=CheckUrl(new Uri(url,response.Headers.Location).AbsoluteUri);
@@ -69,13 +74,15 @@ public static class Subscriptions
             if (!response.IsSuccessStatusCode) throw new ClientException($"Ошибка подписки HTTP {(int)response.StatusCode}.");
             if (response.Content.Headers.ContentLength > XrayImport.Limit)
                 throw new ClientException("Размер ответа больше 2 МБ.");
-            await using var stream=await response.Content.ReadAsStreamAsync(timeout.Token);
+            await using var stream=await response.Content.ReadAsStreamAsync(cancel);
             var buffer=new byte[XrayImport.Limit+1];
-            int read=await stream.ReadAtLeastAsync(buffer,buffer.Length,throwOnEndOfStream:false,timeout.Token);
+            int read=await stream.ReadAtLeastAsync(buffer,buffer.Length,throwOnEndOfStream:false,cancel);
             if(read>XrayImport.Limit) throw new ClientException("Превышен допустимый размер подписки.");
-            var result=XrayImport.Parse(Encoding.UTF8.GetString(buffer,0,read));
-            if(response.Headers.TryGetValues("subscription-userinfo",out var values))
-                ParseInfo(source,string.Join(";",values));
+            ImportResult result;
+            try{result=XrayImport.Parse(new UTF8Encoding(false,true).GetString(buffer,0,read));}
+            catch(DecoderFallbackException){throw new ClientException("Содержимое подписки должно быть в кодировке UTF-8.");}
+            finally{System.Security.Cryptography.CryptographicOperations.ZeroMemory(buffer.AsSpan(0,read));}
+            ParseInfo(source,response.Headers.TryGetValues("subscription-userinfo",out var values)?string.Join(";",values):"");
             source.SuggestedRefreshHours=response.Headers.TryGetValues("profile-update-interval",out var hours) &&
                 int.TryParse(hours.FirstOrDefault(),out var h) && h is >=1 and <=168?h:null;
             return result;

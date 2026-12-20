@@ -21,7 +21,7 @@ internal sealed partial class MainWindow
         var key=Secret(options.Key,64);
         var newKey=IconButton("refresh","Создать новый ключ",()=>Confirm("Заменить ключ?",
             "После замены ключа обновите обе стороны подключения.","Заменить",()=>key.Password=RtcConfig.NewKey()),"Accent",19);
-        var manual=V(Field("Ссылка участника или ID",room).MarginOf(0,0,0,4),roomHelp,Gap(12));
+        var manual=V(Field("Ссылка участника или ID",ProtectedImport(room)).MarginOf(0,0,0,4),roomHelp,Gap(12));
         var created=Detail("Создастся встреча без комнаты ожидания. Присоединиться сможет любой, у кого есть ссылка.","Warn");
         var automatic=V(Field("Client ID приложения Яндекс OAuth",linkId,"Для приложения нужно право "+Telemost.Scope+"."),
             Detail("Адрес возврата"),Box(Telemost.Callback).ReadOnlyField().MarginOf(0,5,0,10),created,Gap(10));

@@ -43,8 +43,10 @@ internal sealed partial class MainWindow
         }
         app.Go(0);
         Click("Добавить подписку");
-        Find<TextBox>(box=>box.MaxLength==XrayImport.Limit).Text=
+        var secretInput=Find<TextBox>(box=>box.MaxLength==XrayImport.Limit);
+        secretInput.Text=
             "vless://12345678-9abc-4def-b123-123456789abc@xray.example.org:443?security=tls&type=ws#Local%20sample";
+        Expect("hide unfocused import without undo history",secretInput.Visibility==Visibility.Hidden&&!secretInput.IsUndoEnabled);
         Click("Продолжить");
         Click("Добавить выбранные");
         var first=app.Data.Pick(0)!;
@@ -94,6 +96,17 @@ internal sealed partial class MainWindow
         search.Text="DNS";
         Click("DNS и сеть");
         Expect("compact settings search",app.settingsSelected && app.settingsIndex==6);
+        Click("Локальный SOCKS5 + HTTP");
+        var auth=Find<CheckBox>(v=>AutomationProperties.GetName(v)=="Требовать логин и пароль");
+        auth.IsChecked=true;auth.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent,auth));
+        Find<PasswordBox>(v=>v.MaxLength==128).Password="Local_synthetic_123";
+        Click("Сохранить");
+        Expect("enable credentials in local proxy settings",app.Pref.ProxyAuthentication && app.Pref.ProxyPassword.Length>0);
+        Click("Локальный SOCKS5 + HTTP");
+        auth=Find<CheckBox>(v=>AutomationProperties.GetName(v)=="Требовать логин и пароль");
+        auth.IsChecked=false;auth.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent,auth));
+        Click("Сохранить");
+        Expect("forget disabled local proxy password",!app.Pref.ProxyAuthentication&&app.Pref.ProxyPassword.Length==0);
         app.Go(2);app.NewRtc(true);app.Back();
         Expect("cancelled creation leaves data intact",app.Data.Profiles.Count==3 && !app.session.Busy);
         app.Go(0);

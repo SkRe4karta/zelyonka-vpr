@@ -68,9 +68,35 @@ static partial class Checks
             var inbound=JsonNode.Parse(XrayConfig.Build(json,settings,policy))!["inbounds"]!.AsArray().Single()!;
             Expect(inbound["listen"]!.ToString()=="127.0.0.1" && inbound["port"]!.GetValue<int>()==settings.LocalPort);
         });
+        var account=new Preferences{ProxyUser="local-tester",ProxyPassword="Local_synthetic_123",ProxyAuthentication=true,ProxyUdp=false};
+        var proxy=XrayImport.Parse(Vless).Profiles.Single();
+        proxy.Access=AccessMode.LocalProxy;
+        var authenticated=XrayConfig.Build(proxy,account,new());
+        Check("Credentials and UDP apply only to explicit loopback proxy",()=>
+        {
+            var input=JsonNode.Parse(authenticated)!["inbounds"]![0]!;
+            var login=input["settings"]!;
+            Expect(input["listen"]!.ToString()=="127.0.0.1" && login["auth"]!.ToString()=="password");
+            Expect(login["accounts"]![0]!["user"]!.ToString()==account.ProxyUser && login["accounts"]![0]!["pass"]!.ToString()==account.ProxyPassword);
+            Expect(!login["udp"]!.GetValue<bool>());
+            foreach(var mode in new[]{AccessMode.Adapter,AccessMode.SystemProxy})
+            {
+                proxy.Access=mode;
+                string text=XrayConfig.Build(proxy,account,new());
+                Expect(!text.Contains(account.ProxyPassword) && !text.Contains(account.ProxyUser));
+            }
+        });
+        Check("Local proxy rejects ambiguous or empty credentials",()=>
+        {
+            Reject(()=>XrayConfig.CheckProxyLogin("","sample_12345"));
+            Reject(()=>XrayConfig.CheckProxyLogin("local:user","sample_12345"));
+            Reject(()=>XrayConfig.CheckProxyLogin("user","short"));
+            Reject(()=>XrayConfig.CheckProxyLogin("user","sample 12345"));
+        });
         Additional(args);
         if(args.Length<2 || args[0]!="--cores")return;
         var kit=new CoreKit(args[1]);
+        Check("Core -test authenticated SOCKS/HTTP",()=>kit.ValidateAsync(Engine.Xray,authenticated,CancellationToken.None).GetAwaiter().GetResult());
         Check("Pinned binary digests",()=>{foreach(var file in CoreKit.Names)using(kit.OpenVerified(file)){}});
         var cases=new[]{first,XrayImport.Parse(Trojan).Profiles[0],WireConfig.Parse(WireText()).CreateProfile("wg"),
             WireConfig.Parse(WireText(true)).CreateProfile("awg"),rtc,

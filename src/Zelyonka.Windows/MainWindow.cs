@@ -104,7 +104,10 @@ internal sealed partial class MainWindow : Window
         menu.Items.Add("Открыть zelyonka vpr",null,(_,_)=>Dispatcher.BeginInvoke(Reveal));
         menu.Items.Add("Отключить",null,(_,_)=>Dispatcher.BeginInvoke(Disconnect));
         menu.Items.Add(new Forms.ToolStripSeparator());
-        menu.Items.Add("Выход",null,(_,_)=>Dispatcher.BeginInvoke(ExitApp));
+        menu.Items.Add("Выход",null,(_,_)=>Dispatcher.BeginInvoke(()=>{
+            if(operation!=null || session.Busy)Reveal();
+            ClosingViaShortcut();
+        }));
         tray.ContextMenuStrip=menu;
     }
     internal void Reveal()
@@ -164,7 +167,7 @@ internal sealed partial class MainWindow : Window
     }
     private void ClosingViaShortcut()
     {
-        if(operation!=null)return;
+        if(operation!=null){Toast("Дождитесь окончания операции или отмените её.",true);return;}
         if(session.Busy)Confirm("Завершить работу?","Подключение будет остановлено.","Выйти",ExitApp,true);
         else ExitApp();
     }

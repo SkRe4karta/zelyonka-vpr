@@ -52,6 +52,10 @@ public sealed class Preferences
     public int SshTimeout { get; set; } = 15;
     public int DownloadTimeout { get; set; } = 20;
     public int LocalPort { get; set; } = 10808;
+    public bool ProxyUdp { get; set; } = true;
+    public bool ProxyAuthentication { get; set; }
+    public string ProxyUser { get; set; } = "zelyonka";
+    public string ProxyPassword { get; set; } = "";
     public string DefaultDns { get; set; } = "1.1.1.1, 1.0.0.1";
     public string UpstreamInterface { get; set; } = "auto";
     public string YandexClientId { get; set; } = "";
@@ -77,6 +81,8 @@ public sealed class Preferences
         p.DomainStrategy=DefaultStrategy;
     }
     public bool MaskHosts { get; set; } = true;
+    public bool MaskImports { get; set; } = true;
+    public bool ClearPastedSecrets { get; set; }
     public bool ShowFavoritesFirst { get; set; } = true;
     public bool MinimizeOnConnect { get; set; }
     public int LastTab { get; set; }

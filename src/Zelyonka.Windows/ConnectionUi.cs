@@ -18,6 +18,7 @@ internal sealed partial class MainWindow
         if(p.PendingInstall){Toast("Откройте настройки профиля и проверьте статус установки на VPS.",true);return;}
         var copy=Data.Copy(p);
         var settings=Data.Copy(Pref);
+        if(p.Access!=AccessMode.LocalProxy||!settings.ProxyAuthentication)settings.ProxyPassword="";
         var policy=Data.Copy(Data.Policy(p));
         string coverage=p.Access switch
         {
@@ -26,6 +27,9 @@ internal sealed partial class MainWindow
             _=>$"Для доступа через прокси настройте приложение на 127.0.0.1:{settings.LocalPort}. Остальная система выходит напрямую."
         };
         bool protectedAdapter=p.Access==AccessMode.Adapter&&policy.OnFailure!=FailPolicy.Off;
+        if(p.Access!=AccessMode.Adapter)
+            coverage+=p.Access==AccessMode.LocalProxy&&settings.ProxyAuthentication?
+                " Включён вход по логину и паролю.":" Порт доступен всем локальным процессам без пароля.";
         if(p.Engine!=Engine.OlcRtc && (p.Tab==1||!System.Net.IPAddress.TryParse(p.Host,out _)))
             coverage+=" Доменные имена самих серверов Windows разрешит до запуска туннеля.";
         var directCount=policy.Effective().Count(r=>r.Action==PathChoice.Direct);

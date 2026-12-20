@@ -41,10 +41,7 @@ public static class Telemost
             listener.ExclusiveAddressUse=true;
             try { listener.Start(4); }
             catch(SocketException){throw new ClientException("Локальный порт 39147 занят. Вставьте готовую встречу или повторите позже.");}
-            var auth=new Uri("https://oauth.yandex.ru/authorize?response_type=code&client_id="+id+
-                "&scope="+Uri.EscapeDataString(Scope)+"&redirect_uri="+Uri.EscapeDataString(Callback)+
-                "&state="+state+"&code_challenge="+challenge+"&code_challenge_method=S256");
-            launchBrowser(auth);
+            launchBrowser(AuthorizationUri(id,state,challenge));
             while(true)
             {
                 token.ThrowIfCancellationRequested();
@@ -75,13 +72,24 @@ public static class Telemost
         if(code.Length==0)throw new ClientException("Авторизация отменена. Можно вставить встречу вручную.");
         using var http=new HttpClient(new SocketsHttpHandler{UseCookies=false,AllowAutoRedirect=false,UseProxy=false})
             {Timeout=TimeSpan.FromSeconds(25),MaxResponseContentBufferSize=65536};
+        return await ExchangeAsync(http,id,verifier,code,token);
+    }
+
+    internal static Uri AuthorizationUri(string id,string state,string challenge)=>
+        new("https://oauth.yandex.ru/authorize?response_type=code&client_id="+Uri.EscapeDataString(id)+
+            "&scope="+Uri.EscapeDataString(Scope)+"&redirect_uri="+Uri.EscapeDataString(Callback)+
+            "&state="+Uri.EscapeDataString(state)+"&code_challenge="+Uri.EscapeDataString(challenge)+"&code_challenge_method=S256");
+
+    internal static async Task<string> ExchangeAsync(HttpClient http,string id,string verifier,string code,CancellationToken token)
+    {
         using var form=new FormUrlEncodedContent(new Dictionary<string,string>{
             ["grant_type"]="authorization_code",["code"]=code,["client_id"]=id,["code_verifier"]=verifier
         });
         using var response=await http.PostAsync("https://oauth.yandex.ru/token",form,token);
         if (!response.IsSuccessStatusCode) throw new ClientException("Яндекс ID не принял код. Проверьте Client ID и адрес возврата.");
-        using var payload=JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync(token));
-        if(!payload.RootElement.TryGetProperty("access_token",out var value) || value.GetString() is not {Length:>0} key)
+        using var payload=JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync(token),new JsonDocumentOptions{MaxDepth=20,AllowDuplicateProperties=false});
+        if(payload.RootElement.ValueKind!=JsonValueKind.Object||!payload.RootElement.TryGetProperty("access_token",out var value) ||
+            value.ValueKind!=JsonValueKind.String || value.GetString() is not {Length:>0 and <=4096} key || key.Any(char.IsControl))
             throw new ClientException("Яндекс ID не выдал временный доступ.");
         using var post=new HttpRequestMessage(HttpMethod.Post,Endpoint);
         post.Headers.Authorization=new AuthenticationHeaderValue("OAuth",key);
@@ -98,11 +106,14 @@ public static class Telemost
 
     public static string? ReadCode(string request,string state)
     {
-        if(request.Length>8192 || !request.Contains("\r\n\r\n"))return null;
-        var lines=request.Split("\r\n");
+        int end=request.IndexOf("\r\n\r\n",StringComparison.Ordinal);
+        if(request.Length>8192 || end<0 || state.Length==0)return null;
+        var lines=request[..end].Split("\r\n");
         var first=lines[0].Split(' ');
-        if(first.Length!=3 || first[0]!="GET" || !first[1].StartsWith("/oauth/?") ||
-            !lines.Any(l=>l.Equals("Host: 127.0.0.1:39147",StringComparison.OrdinalIgnoreCase)))return null;
+        var hosts=lines.Skip(1).Where(l=>l.StartsWith("Host:",StringComparison.OrdinalIgnoreCase)).ToArray();
+        if(first.Length!=3 || first[0]!="GET" || first[2] is not ("HTTP/1.1" or "HTTP/1.0") ||
+            !first[1].StartsWith("/oauth/?",StringComparison.Ordinal) || hosts.Length!=1 ||
+            hosts[0][5..].Trim()!="127.0.0.1:39147")return null;
         var parameters=new Dictionary<string,string>();
         foreach(string part in first[1][8..].Split('&'))
         {
@@ -111,7 +122,7 @@ public static class Telemost
         }
         if (!parameters.TryGetValue("state",out var supplied) ||
             !CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(supplied),Encoding.ASCII.GetBytes(state)))return null;
-        if(parameters.ContainsKey("error"))return "";
+        if(parameters.ContainsKey("error"))return parameters.ContainsKey("code")?null:"";
         return parameters.TryGetValue("code",out var code) && code.Length is >=4 and <=64 &&
                code.All(char.IsAsciiLetterOrDigit)?code:null;
     }

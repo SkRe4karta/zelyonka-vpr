@@ -6,6 +6,14 @@ namespace Zelyonka.Core;
 
 public static class XrayConfig
 {
+    public static void CheckProxyLogin(string username,string password)
+    {
+        if(username.Length is 0 or >64 || username.Any(c=>!char.IsAsciiLetterOrDigit(c)&&c is not ('-' or '_' or '.')))
+            throw new ClientException("Логин прокси может содержать латинские буквы, цифры, точку, дефис и подчёркивание.");
+        if(password.Length is <12 or >128 || password.Any(c=>c<'!' || c>'~'))
+            throw new ClientException("Пароль прокси должен содержать 12–128 печатных символов ASCII без пробелов.");
+    }
+
     static JsonNode Node(object data)=>JsonSerializer.SerializeToNode(data)!;
     public static string Build(Profile p,Preferences settings,RoutingPolicy policy,LocalBridge? bridge=null,string? rtcPath=null)
     {
@@ -53,8 +61,15 @@ public static class XrayConfig
         {
             int port=Validate.Number(settings.LocalPort.ToString(),"Порт прокси",1024,65535);
             if(port==bridge?.Port)throw new ClientException("Порты прокси совпали.");
-            ins.Add(Node(new{tag="local",listen="127.0.0.1",port,protocol="socks",
-                settings=new{auth="noauth",udp=true,ip="127.0.0.1"},sniffing=sniff}));
+            var local=new JsonObject{["auth"]="noauth",["udp"]=settings.ProxyUdp && p.Access==AccessMode.LocalProxy,
+                ["ip"]="127.0.0.1"};
+            if(p.Access==AccessMode.LocalProxy && settings.ProxyAuthentication)
+            {
+                CheckProxyLogin(settings.ProxyUser,settings.ProxyPassword);
+                local["auth"]="password";
+                local["accounts"]=Node(new[]{new{user=settings.ProxyUser,pass=settings.ProxyPassword}});
+            }
+            ins.Add(Node(new{tag="local",listen="127.0.0.1",port,protocol="socks",settings=local,sniffing=sniff}));
         }
         var rules=new JsonArray();
         if(rtc && adapter)
