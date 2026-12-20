@@ -12,7 +12,7 @@ internal static class LabCheck
 {
     internal static async Task<int> Run(string[] args)
     {
-        LabSignals? signals = args is ["--lab-signals", _, "wg" or "awg" or "rtc"] or ["--lab-bridge", _, "rtc"] ? new() : null;
+        LabSignals? signals = args is ["--lab-signals", _, "wg" or "awg" or "rtc"] or ["--lab-bridge" or "--lab-204", _, "rtc"] ? new() : null;
         int result = await Execute(args, signals);
         signals?.Summary(result);
         return result;
@@ -130,7 +130,7 @@ internal static class LabCheck
                 failure = 17;
                 await worker.StartRtc(profile.Rtc!, bridge, ct);
             }
-            bool isolated = args[0] == "--lab-bridge";
+            bool isolated = args[0] is "--lab-bridge" or "--lab-204";
             if (isolated && bridge != null)
             {
                 // Isolate the authenticated loopback listener from the Xray hop.
@@ -162,7 +162,9 @@ internal static class LabCheck
             IPAddress exit;
             try
             {
-                exit = await ExitCheck.ReadAsync(local, ct, isolated);
+                if (args[0] == "--lab-204" && signals != null && bridge != null)
+                    return await ExitCheck.NoContentAsync(bridge, ct, signals) ? 0 : 26;
+                exit = await ExitCheck.ReadAsync(local, ct, isolated, signals);
             }
             catch (InvalidDataException) { return 20; }
             catch (Exception e) when (verifiedPath && e is HttpRequestException or OperationCanceledException) { return 27; }

@@ -24,6 +24,16 @@ static partial class Checks
             Expect(Telemost.ReadCode(req.Replace("127.0.0.1", "other.example"), "fake") == null);
             Expect(Telemost.ReadCode(req.Replace("state=", "code=1&state="), "fake") == null);
         });
+        Check("VideoChannel lab profile uses identical QR settings and preserves legacy IDs", () =>
+        {
+            Expect((int)RtcTransport.Vp8 == 0 && (int)RtcTransport.DataChannel == 1 && (int)RtcTransport.Sei == 2);
+            var opt = new RtcOptions { Transport = RtcTransport.Video, Room = "12345678901234", Key = RtcConfig.NewKey() };
+            var server = JsonNode.Parse(RtcConfig.Build(opt))!;
+            var client = JsonNode.Parse(RtcConfig.Build(opt, LocalBridge.Ephemeral(18081)))!;
+            Expect(server["net"]!["transport"]!.ToString() == "videochannel" && client["net"]!["transport"]!.ToString() == "videochannel");
+            Expect(server["video"]!["codec"]!.ToString() == "qrcode" && JsonNode.DeepEquals(server["video"], client["video"]));
+            Expect(server["vp8"] == null && client["sei"] == null && server["socks"] == null);
+        });
         Check("RTC server and local credentials are isolated", () =>
         {
             var o = new RtcOptions { Room = "12345678901234", Key = RtcConfig.NewKey(), Stats = true, ServerIceAddress = "10.0.0.2" };

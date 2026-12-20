@@ -33,7 +33,7 @@ public enum ServiceKind
 }
 public enum RtcTransport
 {
-    Vp8, DataChannel, Sei
+    Vp8, DataChannel, Sei, Video
 }
 public enum LoginKind
 {

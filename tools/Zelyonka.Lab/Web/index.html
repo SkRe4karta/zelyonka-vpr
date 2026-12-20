@@ -63,9 +63,11 @@
 <button data-run="ingress">Применить правило UDP</button>
 </div>
 <div id="rtc-tools" hidden>
+<div @LAPTOP_TESTS@ class="actions"><button data-run="measure-bridge">Сопоставить HTTPS ноутбука и VPS</button></div>
 <label><input id="rtc-ok" type="checkbox"> Разрешаю перезапуск службы olcRTC. Ссылка и ключ останутся прежними.</label>
 <div class="actions"><button data-run="rtc-restart">Перезапустить olcRTC</button><button data-run="rtc-ice">Выбрать внешний IPv4 для ICE</button><button data-run="rtc-auto">Вернуть автоматический ICE</button></div>
-<div class="actions"><button data-run="rtc-data">DataChannel</button><button data-run="rtc-sei">SEI</button><button data-run="rtc-light">VP8 · 20 кадров</button><button data-run="rtc-single">VP8 · 25 кадров</button><button data-run="rtc-small">VP8 · 384 байта</button><button data-run="rtc-vp8">VP8 · 30 кадров</button></div>
+<div class="actions"><button data-run="rtc-data">DataChannel</button><button data-run="rtc-sei">SEI</button><button data-run="rtc-video">VideoChannel · QR</button>
+<button data-run="rtc-light">VP8 · 20 кадров</button><button data-run="rtc-single">VP8 · 25 кадров</button><button data-run="rtc-small">VP8 · 384 байта</button><button data-run="rtc-vp8">VP8 · 30 кадров</button><button data-run="rtc-60">VP8 · 60 кадров</button></div>
 </div>
 <output role="status"></output>
 <div id="approval" hidden>

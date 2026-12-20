@@ -115,10 +115,11 @@ app.MapPost("/run/{task}", async Task<Outcome> (string task, HttpContext ctx) =>
             "status" when deploy != null => await deploy.Status(input, ct),
             "counters" when deploy != null => await deploy.Counters(input, ct),
             "measure" when deploy != null => await deploy.Measure(input, ct),
+            "measure-bridge" when deploy != null && second != null => await deploy.MeasureBridge(second, input, ct),
             "peer" when deploy != null => await deploy.Peer(input, ct),
             "filtermap" when deploy != null => await deploy.FilterMap(input, ct),
             "ingress" when deploy != null && chain != "" => await deploy.Ingress(input, chain, ct),
-            "rtc-restart" or "rtc-ice" or "rtc-auto" or "rtc-data" or "rtc-sei" or "rtc-light" or "rtc-single" or "rtc-small" or "rtc-vp8"
+            "rtc-restart" or "rtc-ice" or "rtc-auto" or "rtc-data" or "rtc-sei" or "rtc-light" or "rtc-single" or "rtc-small" or "rtc-vp8" or "rtc-60" or "rtc-video"
                 when deploy != null => await deploy.Conference(input, task, ct),
             _ => new("Для этой операции нужен адрес в параметрах запуска.", Ok: false)
         };

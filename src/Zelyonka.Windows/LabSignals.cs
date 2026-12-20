@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Diagnostics.Tracing;
+using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
@@ -24,7 +25,7 @@ internal sealed class LabSignals
         "key does not match the peer", "handshake", "timed out", "media ready", "selected pair", "connected to",
         "tunnel to ", "openstream failed", "connect failed", "direct to", "refusing more", "tcp connect",
         "authentication failed", "unknown socks", "failed to process", "no response", "failed to read",
-        "socks: failed", "unexpected eof", "deadline", "connected to server", "datachannel", "seichannel",
+        "socks: failed", "unexpected eof", "deadline", "connected to server", "datachannel", "seichannel", "videochannel",
         "failed to establish connection", "failed to find an available destination", "half-open", "liveness",
         "session ready", "stalled", "session ended", "ping timeout", "keyframe", "starved", "no feedback",
         "peer released", "exit reports", "peer confirmation", "slow consumer", "retransmit", "smux", "kcp",
@@ -32,6 +33,28 @@ internal sealed class LabSignals
         "pushed packets answered", "peer restart detected", "remote not ready", "authenticated peer", "frame token mismatch"
     ];
     private readonly ConcurrentDictionary<string,int> counts = new();
+
+    // Measure the test socket only. Discard SOCKS negotiation and authentication
+    // from the totals. Only the opt-in lab modes instantiate this stream.
+    internal Stream Measure(Socket socket) => new ProbeStream(socket, this);
+
+    private sealed class ProbeStream(Socket socket, LabSignals owner) : NetworkStream(socket, ownsSocket: true)
+    {
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            int n = await base.ReadAsync(buffer, cancellationToken).ConfigureAwait(false);
+            if (owner.counts.ContainsKey("tls_handshakestart"))
+                owner.counts.AddOrUpdate("tls_rx", n, (_, bytes) => bytes + n);
+            return n;
+        }
+        public override async ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            await base.WriteAsync(buffer, cancellationToken).ConfigureAwait(false);
+            int n = buffer.Length;
+            if (owner.counts.ContainsKey("tls_handshakestart"))
+                owner.counts.AddOrUpdate("tls_tx", n, (_, bytes) => bytes + n);
+        }
+    }
 
     // Measure the local HTTPS probe only. Never read or store event payloads.
     internal sealed class TlsEvents : EventListener
@@ -44,6 +67,11 @@ internal sealed class LabSignals
         }
         protected override void OnEventWritten(EventWrittenEventArgs ev)
         {
+            if (ev.EventName == "HandshakeStart")
+            {
+                metrics?.counts.TryAdd("tls_tx", 0);
+                metrics?.counts.TryAdd("tls_rx", 0);
+            }
             if (ev.EventName is "HandshakeStart" or "HandshakeStop" or "HandshakeFailed")
                 metrics?.counts.TryAdd("tls_" + ev.EventName.ToLowerInvariant(), 1);
         }

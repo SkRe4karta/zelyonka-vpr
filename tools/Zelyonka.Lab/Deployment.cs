@@ -131,12 +131,17 @@ internal sealed class Deployment(IPAddress address, string pin, CoreKit kit)
                 options.ServerIceAddress = task == "rtc-ice" ? address.ToString() : "";
             else
             {
-                options.Transport = task switch { "rtc-data" => RtcTransport.DataChannel, "rtc-sei" => RtcTransport.Sei, _ => RtcTransport.Vp8 };
+                options.Transport = task switch
+                {
+                    "rtc-data" => RtcTransport.DataChannel, "rtc-sei" => RtcTransport.Sei,
+                    "rtc-video" => RtcTransport.Video, _ => RtcTransport.Vp8
+                };
                 (options.Frames, options.BatchSize, options.MaxPayload) = task switch
                 {
                     "rtc-light" => (20, 8, 960),
                     "rtc-single" => (25, 1, 0),
                     "rtc-small" => (30, 1, 384),
+                    "rtc-60" => (60, 64, 0),
                     _ => (30, 64, 0)
                 };
             }
@@ -174,6 +179,26 @@ internal sealed class Deployment(IPAddress address, string pin, CoreKit kit)
                 Ok: outside > 0 && inside > 0);
         }
         finally { CryptographicOperations.ZeroMemory(batch); }
+    }
+
+    internal async Task<Outcome> MeasureBridge(Laptop laptop, Input input, CancellationToken ct)
+    {
+        var state = vault.Load();
+        var server = Target(state);
+        var profile = state.Profiles.Single(p => p.Engine == Engine.OlcRtc);
+        if (input.Engine != "rtc") throw new ClientException("Выберите Телемост.");
+        _ = MeetingTuning.From(profile);
+        // The VPS password stays on this PC. Use the existing lab vault on the laptop.
+        var observe = RemoteHost.CountersAsync(server, input.Secret, 20, profile, ct, observeTraffic: true);
+        await Task.Delay(1500, ct);
+        var test = laptop.Test("bridge", new Input(), ct);
+        await Task.WhenAll(observe, test);
+        var totals = await observe;
+        var result = await test;
+        string line = totals.TryGetValue("trace_samples", out var n) && n > 0
+            ? $"VPS · замеров {n}, отправлено {totals["trace_tx"]}, получено {totals["trace_rx"]} байт"
+            : "Соединение с сайтом за время наблюдения на VPS не зафиксировано.";
+        return new($"Ноутбук · {result.Text}\n{line}", Ok: result.Ok);
     }
 
     internal async Task<Outcome> Measure(Input input, CancellationToken ct)

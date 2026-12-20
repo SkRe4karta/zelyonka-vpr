@@ -131,12 +131,17 @@ internal sealed partial class MainWindow
         Find<PasswordBox>(_ => true).Password = RtcConfig.NewKey();
         Click("Сохранить профиль");
         Expect("existing meeting, no login", app.Data.Pick(2)?.Rtc?.Room == "12345678901234" && !app.session.Busy);
+        app.Power(2, app.Data.Pick(2));
+        Expect("Telemost connection discloses the preflight before starting any network operation",
+            !app.session.Busy && app.operation == null &&
+            Find<TextBlock>(v => v.Text.Contains("1.1.1.1 (Cloudflare)")).Text.Contains("До включения защиты"));
+        Click("Отмена");
         app.EditProfile(app.Data.Pick(2)!);
         Click("Действия");
         Click("Проверить канал HTTPS");
         Expect("meeting test discloses the HTTPS destination before connecting", app.operation == null &&
             Find<TextBlock>(v => v.Text.Contains("Cloudflare")).Text.Contains("1.1.1.1"));
-        app.Back();
+        Click("Отмена");
         app.Back();
         app.OpenSettings(9);
         Click("Тёмная");

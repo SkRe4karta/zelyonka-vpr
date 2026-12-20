@@ -54,6 +54,7 @@ internal static class LabAdapter
             if (update.Stage is ConnectionStage.Repair or ConnectionStage.Failed)
             {
                 failure = update.FilterError is { } w ? $"wfp={w.Code:X8} step={w.Step} family={w.Family}" :
+                    profile.Engine == Engine.OlcRtc && update.Problem?.Contains("HTTPS", StringComparison.Ordinal) == true ? "rtc_https_failed=1" :
                     update.Problem?.Contains("olcRTC", StringComparison.Ordinal) == true ? "rtc_failed=1" : "broker_failed=1";
                 ready.TrySetResult(false);
             }

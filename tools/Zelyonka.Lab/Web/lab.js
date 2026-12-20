@@ -48,7 +48,7 @@ async function run(button){
             return;
         }
     }
-    if(["review","install","status","counters","measure","peer","filtermap","ingress"].includes(task)||task.startsWith("rtc-")){
+    if(["review","install","status","counters","measure","measure-bridge","peer","filtermap","ingress"].includes(task)||task.startsWith("rtc-")){
         if(task==="ingress"){
             body.port=Number(byId("port").value);
             body.ticket=byId("inet").textContent;

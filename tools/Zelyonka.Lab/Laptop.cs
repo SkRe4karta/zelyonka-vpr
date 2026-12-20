@@ -215,6 +215,7 @@ internal sealed class Laptop
         {
             "import" when !live => "--lab-import " + server,
             "sync" when !live => "--lab-rtc-sync " + server,
+            "bridge" when !live => "--lab-bridge " + server + " rtc",
             "wg" or "awg" or "rtc" or "xray" => (live ? "--lab-adapter " : "--lab-check ") + server + " " + mode,
             _ => throw new ClientException("Нет такой операции.")
         };
@@ -245,6 +246,12 @@ internal sealed class Laptop
                 try{ {{(data == null ? "" : "[Console]::OpenStandardInput().CopyTo($p.StandardInput.BaseStream);")}} }
                 finally{$p.StandardInput.Close()};
                 if(!$p.WaitForExit(184000)){if(!$p.HasExited){$p.Kill()};exit 38};
+                if({{(mode == "bridge" ? "$true" : "$false")}}){
+                    $summary=$reading.GetAwaiter().GetResult().Trim();
+                    if($summary.Length -gt 2048 -or $summary -cnotmatch '^result=[0-9]+( [a-z0-9_]+=[0-9]+)*$' -or
+                        !$summary.StartsWith('result='+$p.ExitCode+' ')){exit 38};
+                    $summary; exit 0
+                };
                 if({{(live ? "$true" : "$false")}}){
                     $summary=$reading.GetAwaiter().GetResult().Trim();
                     if($summary.Length -gt 2048 -or $summary -notmatch '^[a-zA-Z0-9_ =\r\n]*$'){exit 38};
@@ -253,6 +260,12 @@ internal sealed class Laptop
                 if($p.ExitCode -ne 0){exit $p.ExitCode};
                 'ok'
                 """, ct, data);
+            if (mode == "bridge")
+            {
+                if (output.Length > 2048 || !Regex.IsMatch(output, @"\Aresult=[0-9]+( [a-z0-9_]+=[0-9]+)*\z"))
+                    throw new ClientException("Нет отчёта о канале Телемоста.");
+                return new(output, Ok: output.StartsWith("result=0 ", StringComparison.Ordinal));
+            }
             if (live)
             {
                 if (output.Length > 2100 || !Regex.IsMatch(output, @"\Aresult=[0-9]+[a-zA-Z0-9_ =\r\n]*\z"))

@@ -1,14 +1,43 @@
 using System.Net;
+using System.Net.Sockets;
 
 namespace Zelyonka.Windows;
 
-// Explicit diagnostics only. A bridge check must never fall back to a
-// direct request or use the system proxy. Keep the response out of logs.
+// Only an explicit lab baseline/adapter test may use a null bridge.
+// Never fall back to the system proxy or record a trace response in logs.
 internal static class ExitCheck
 {
-    internal static async Task<IPAddress> ReadAsync(LocalBridge? bridge, CancellationToken ct, bool extended = false)
+    internal static bool NeedsProbe(Profile p) =>
+        p is { Engine: Engine.OlcRtc, Rtc.Service: ServiceKind.Telemost };
+
+    internal static async Task RequireMeetingAsync(LocalBridge bridge, CancellationToken ct)
     {
-        using var sockets = new SocketsHttpHandler
+        ArgumentNullException.ThrowIfNull(bridge);
+        ct.ThrowIfCancellationRequested();
+        try { _ = await ReadAsync(bridge, ct); }
+        catch (Exception e) when (e is HttpRequestException or OperationCanceledException or IOException or InvalidDataException)
+        {
+            ct.ThrowIfCancellationRequested();
+            throw new ClientException("Сеанс olcRTC открыт, но проверка HTTPS через Телемост не прошла. Проверьте канал встречи и доступ VPS к 1.1.1.1.", false);
+        }
+    }
+
+    internal static async ValueTask<Stream> OpenBridge(DnsEndPoint endpoint, int expectedPort, LabSignals? metrics, CancellationToken ct)
+    {
+        if (endpoint.Host != "127.0.0.1" || endpoint.Port != expectedPort)
+            throw new InvalidDataException();
+        var client = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
+        try
+        {
+            await client.ConnectAsync(IPAddress.Loopback, expectedPort, ct);
+            return metrics == null ? new NetworkStream(client, ownsSocket: true) : metrics.Measure(client);
+        }
+        catch { client.Dispose(); throw; }
+    }
+
+    private static HttpClient ProbeClient(LocalBridge? bridge, bool extended, LabSignals? metrics)
+    {
+        var sockets = new SocketsHttpHandler
         {
             UseCookies = false, AllowAutoRedirect = false,
             UseProxy = bridge != null,
@@ -18,12 +47,30 @@ internal static class ExitCheck
             },
             ConnectTimeout = TimeSpan.FromSeconds(extended ? 96 : bridge == null ? 9 : 18)
         };
-        using var http = new HttpClient(sockets)
+        if (bridge != null)
+            sockets.ConnectCallback = (ctx, token) => OpenBridge(ctx.DnsEndPoint, bridge.Port, metrics, token);
+        return new HttpClient(sockets)
         {
             Timeout = TimeSpan.FromSeconds(extended ? 103 : bridge == null ? 13 : 25),
             MaxResponseContentBufferSize = 8192
         };
+    }
+
+    internal static async Task<IPAddress> ReadAsync(LocalBridge? bridge, CancellationToken ct, bool extended = false,
+        LabSignals? metrics = null)
+    {
+        using var http = ProbeClient(bridge, extended, metrics);
         return Parse(await http.GetStringAsync("https://1.1.1.1/cdn-cgi/trace", ct));
+    }
+
+    // Lab-only independent control endpoint used by olcbox. A 204 does
+    // not establish the public IP of the exit or validate a Windows route.
+    internal static async Task<bool> NoContentAsync(LocalBridge bridge, CancellationToken ct, LabSignals metrics)
+    {
+        ArgumentNullException.ThrowIfNull(bridge);
+        using var http = ProbeClient(bridge, true, metrics);
+        using var reply = await http.GetAsync("https://www.google.com/generate_204", HttpCompletionOption.ResponseHeadersRead, ct);
+        return reply.StatusCode == HttpStatusCode.NoContent;
     }
 
     internal static IPAddress Parse(string response)

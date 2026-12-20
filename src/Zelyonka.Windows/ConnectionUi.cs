@@ -61,8 +61,10 @@ internal sealed partial class MainWindow
         if (RoutePreview.CoverageWarning(p, settings) is { } warning)
             fail += "\n" + warning;
         string rules = Modes[(int)policy.Mode] + ". Прямых правил — " + directCount + ".";
-        var text = Friendly(p) + " · " + p.TypeLabel + "\n\n" + coverage + "\n\n" + rules + "\n" + fail +
-            "\n\nСтатус показывает работу ядра. Доступ в интернет и внешний IP автоматически не проверяются.";
+        string validation = ExitCheck.NeedsProbe(p)
+            ? "До включения защиты сеть работает как обычно. При подключении и восстановлении клиент проверит HTTPS через Телемост по адресу 1.1.1.1 (Cloudflare). Без ответа подключение не запустится."
+            : "Статус показывает работу ядра. Доступ в интернет и внешний IP автоматически не проверяются.";
+        var text = Friendly(p) + " · " + p.TypeLabel + "\n\n" + coverage + "\n\n" + rules + "\n" + fail + "\n\n" + validation;
         Confirm("Запустить подключение?", text, "Запустить", () =>
         {
             if (Previewing)

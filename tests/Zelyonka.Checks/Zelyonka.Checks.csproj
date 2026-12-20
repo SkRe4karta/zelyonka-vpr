@@ -6,6 +6,7 @@
     <Compile Include="../../src/Zelyonka.Windows/WfpGuard.cs" Link="Windows/WfpGuard.cs"/>
     <Compile Include="../../src/Zelyonka.Windows/AdapterSlot.cs" Link="Windows/AdapterSlot.cs"/>
     <Compile Include="../../src/Zelyonka.Windows/ExitCheck.cs" Link="Windows/ExitCheck.cs"/>
+    <Compile Include="../../src/Zelyonka.Windows/LabSignals.cs" Link="Windows/LabSignals.cs"/>
     <Compile Include="../../src/Zelyonka.Windows/WfpProblem.cs" Link="Windows/WfpProblem.cs"/>
     <Using Include="Zelyonka.Core"/>
   </ItemGroup>

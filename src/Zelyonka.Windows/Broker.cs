@@ -137,13 +137,21 @@ internal static class Broker
             throw new ClientException("Сетевой интерфейс уже существует.");
         int tries = settings.AutoReconnect ? Math.Clamp(settings.ReconnectLimit, 1, 10) : 0;
         bool protect = adapter && policy.OnFailure != FailPolicy.Off;
-        if (protect)
+        bool telemost = ExitCheck.NeedsProbe(p);
+        WfpGuard? guard = null;
+        async Task Protect()
+        {
+            if (!protect || guard != null) return;
             await report(ConnectionStage.Starting, "Настройка защиты Windows", null);
-        cancel.ThrowIfCancellationRequested();
-        using var guard = protect ? new WfpGuard(kit, p, policy, settings) : null;
+            cancel.ThrowIfCancellationRequested();
+            guard = new WfpGuard(kit, p, policy, settings);
+        }
         SystemProxy? lease = null;
         try
         {
+            // The first Telemost probe is performed with the user's original
+            // network intact. Never release an existing guard during recovery.
+            if (!telemost) await Protect();
             int attempt = 0;
             while (true)
             {
@@ -152,13 +160,27 @@ internal static class Broker
                 try
                 {
                     await using var host = new TransportHost(kit);
+                    async Task CheckMeeting()
+                    {
+                        if (!telemost) return;
+                        await ExitCheck.RequireMeetingAsync(bridge!, cancel);
+                        if (!host.MeetingReady)
+                            throw new ClientException("Канал olcRTC закрылся во время проверки HTTPS.", false);
+                    }
                     if (p.Engine == Engine.OlcRtc)
                     {
                         bridge = TransportHost.NewBridge(settings.LocalPort);
                         json = XrayConfig.Build(p, settings, policy, bridge, kit.Location(CoreKit.Rtc));
                         await report(ConnectionStage.Starting, "Подключение к встрече", null);
                         await host.StartRtc(p.Rtc!, bridge, cancel);
+                        if (telemost)
+                        {
+                            await report(ConnectionStage.Starting, "Телемост · проверка HTTPS", null);
+                            await CheckMeeting();
+                            await Protect();
+                        }
                     }
+                    cancel.ThrowIfCancellationRequested();
                     await report(ConnectionStage.Starting, adapter ? "Настройка адаптера" : "Запуск прокси", null);
                     await host.StartXray(p, json, settings.LocalPort, cancel);
                     guard?.Attach(p.TunnelName);
@@ -172,9 +194,16 @@ internal static class Broker
                         _ => "SOCKS5 + HTTP · " + settings.LocalPort
                     };
                     await report(ConnectionStage.Running, caption, null);
-                    await host.Supervise(p, cancel, recovering => recovering
-                        ? report(ConnectionStage.Repair, "olcRTC · восстановление канала", null)
-                        : report(ConnectionStage.Running, caption, null));
+                    await host.Supervise(p, cancel, async recovering =>
+                    {
+                        if (recovering)
+                            await report(ConnectionStage.Repair, "olcRTC · восстановление канала", null);
+                        else
+                        {
+                            await CheckMeeting();
+                            await report(ConnectionStage.Running, caption, null);
+                        }
+                    });
                 }
                 catch (Exception ex) when (!cancel.IsCancellationRequested && ex is ClientException or IOException or TimeoutException or System.Net.NetworkInformation.NetworkInformationException)
                 {
@@ -193,6 +222,10 @@ internal static class Broker
                 }
             }
         }
-        finally { lease?.Dispose(); }
+        finally
+        {
+            try { lease?.Dispose(); }
+            finally { guard?.Dispose(); }
+        }
     }
 }

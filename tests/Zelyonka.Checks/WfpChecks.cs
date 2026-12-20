@@ -1,10 +1,47 @@
 using Zelyonka.Windows;
+using System.Net;
 using System.Net.NetworkInformation;
+using System.Net.Sockets;
 
 static partial class Checks
 {
     static void WfpChecks()
     {
+        Check("Telemost requires working HTTPS before applying Windows networking", () =>
+        {
+            var profile = new Profile { Engine = Engine.OlcRtc, Rtc = new RtcOptions() };
+            Expect(ExitCheck.NeedsProbe(profile));
+            profile.Rtc.Service = ServiceKind.Jitsi;
+            Expect(!ExitCheck.NeedsProbe(profile));
+            profile.Engine = Engine.Xray;
+            profile.Rtc.Service = ServiceKind.Telemost;
+            Expect(!ExitCheck.NeedsProbe(profile));
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(4));
+            using var proxy = new TcpListener(IPAddress.Loopback, 0);
+            proxy.Start(1);
+            var bridge = LocalBridge.Ephemeral(((IPEndPoint)proxy.LocalEndpoint).Port);
+            var request = ExitCheck.RequireMeetingAsync(bridge, timeout.Token);
+            using var peer = proxy.AcceptTcpClientAsync(timeout.Token).AsTask().GetAwaiter().GetResult();
+            var stream = peer.GetStream();
+            stream.ReadTimeout = 2000;
+            Expect(stream.ReadByte() == 5);
+            stream.Write([5, 255]); // The SOCKS listener is open but rejects the request.
+            try { request.GetAwaiter().GetResult(); }
+            catch (ClientException ex) when (!ex.CanRetry && ex.Message.Contains("HTTPS") && !ex.Message.Contains(bridge.Password)) { return; }
+            throw new InvalidOperationException("Accepted a broken proxy");
+        });
+        Check("Meeting probes refuse direct targets and respect cancellation", () =>
+        {
+            foreach (var endpoint in new[] { new DnsEndPoint("1.1.1.1", 443), new DnsEndPoint("127.0.0.1", 9999) })
+            {
+                try { ExitCheck.OpenBridge(endpoint, 19117, null, default).AsTask().GetAwaiter().GetResult().Dispose(); }
+                catch (InvalidDataException) { continue; }
+                throw new InvalidOperationException("Allowed a connection outside the bridge");
+            }
+            try { ExitCheck.RequireMeetingAsync(LocalBridge.Ephemeral(19117), new CancellationToken(true)).GetAwaiter().GetResult(); }
+            catch (OperationCanceledException) { return; }
+            throw new InvalidOperationException("Ignored cancellation");
+        });
         Check("A trace response must contain one public IPv4 address", () =>
         {
             Expect(ExitCheck.Parse("fl=abc\nip=1.1.1.1\r\n").ToString() == "1.1.1.1");

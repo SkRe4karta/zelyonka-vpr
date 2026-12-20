@@ -84,7 +84,7 @@ internal sealed partial class MainWindow
         var meeting = V(Field("Сервис видеосвязи", service), method, automatic, manual,
             old == null ? Field("Сервер olcRTC", role) : null,
             Field("Название профиля", name), Field("Общий ключ olcRTC", Between(key, newKey.MarginOf(6, 0, 0, 0))).MarginOf(0, 0, 0, 4), keyHint);
-        var network = V(Field("Канал WebRTC", channel, "Для Телемоста используйте VP8. В профиле доступна проверка HTTPS до включения VPN. Для WB Stream доступны VP8 и SEI."),
+        var network = V(Field("Канал WebRTC", channel, "Для Телемоста используется VP8. Перед запуском VPN клиент проверит HTTPS через встречу. Для WB Stream доступны VP8 и SEI."),
             Pair(Field("Кадров в секунду", fps), Field("Размер пакета", batch)),
             Field("DNS самого olcRTC", resolver, "IP и порт сервера разрешения имён, отдельно от DNS адаптера."),
             udp, Gap(8), Field("Потоки UDP", flows, "Если UDP выключен, DNS в туннеле отправляется по TCP."),
