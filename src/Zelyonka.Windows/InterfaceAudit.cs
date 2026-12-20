@@ -174,6 +174,21 @@ internal sealed partial class MainWindow
         Find<TextBox>(v=>v.Text=="2-4").Text="3-6";
         Click("Применить");
         Expect("XHTTP and XMUX settings revalidated on apply",app.Data.Profiles.Single(p=>p.Id==xhttp.Id).Payload.Contains("3-6"));
+        app.Go(3);
+        app.Data.Rules=new RoutingPolicy{Mode=TrafficMode.All,Items=Enumerable.Range(1,1024).Select(n=>new RouteRule{
+            Value=$"site{n}.example.org",Kind=RuleKind.Domain,Action=n==1?PathChoice.Direct:PathChoice.Tunnel
+        }).ToList()};
+        app.OpenRules();
+        Click("Следующие правила");
+        Expect("large routing list has bounded rendering and absolute priority",Walk<Button>(app.body).Count()<100&&
+            Walk<Button>(app.body).Any(b=>AutomationProperties.GetName(b)=="site21.example.org"));
+        Find<TextBox>(v=>AutomationProperties.GetName(v)=="Поиск по правилам").Text="site1024.";
+        Click("site1024.example.org");
+        Find<TextBox>(v=>AutomationProperties.GetName(v)=="Позиция в списке").Text="1";
+        Find<ComboBox>(v=>AutomationProperties.GetName(v)=="Действие").SelectedIndex=(int)PathChoice.Direct;
+        Click("Готово");Click("Сохранить правила");Click("Применить");
+        Expect("moving the last rule to the top does not reactivate old exceptions",app.Data.Rules.Items.Count==1024&&
+            app.Data.Rules.Items[0].Value=="site1024.example.org"&&!app.Data.Rules.Items[1].Enabled&&app.Data.Rules.Effective().Count(r=>r.Action==PathChoice.Direct)==1);
         app.Go(2);
         app.NewRtc(true);
         Click("Подставить пример встречи");Click("Далее  ·  Выбрать VPS");Click("VPS");Click("Посмотреть план");

@@ -32,7 +32,11 @@ internal sealed partial class MainWindow
         yield return ("peers",false,true,1,w=>w.Push(()=>w.WirePage(w.Data.Pick(1)!.Id)));
         yield return ("dns",true,false,0,w=>w.Push(()=>w.NetworkPage(w.Data.Pick(0)!.Id)));
         yield return ("routes",true,false,3,w=>w.OpenRules());
-        yield return ("rule",false,true,3,w=>w.EditRule(null,TrafficMode.Except,_=>{}));
+        yield return ("rule",false,true,3,w=>w.EditRule(null,TrafficMode.Except,(_,_)=>{},3,3));
+        yield return ("long-rules",false,true,3,w=>{
+            for(int i=1;i<=88;i++)w.Data.Rules.Items.Add(new(){Kind=RuleKind.Domain,Value=$"server{i}.example.net"});
+            w.OpenRules();
+        });
         yield return ("tester",true,true,3,w=>w.TestRoute(w.Data.Rules,null));
         yield return ("review",false,true,0,w=>w.Push(()=>w.ReviewProfiles(w.Data.Profiles.Where(p=>p.Tab==0).ToList())));
         yield return ("proposal",true,true,0,w=>{

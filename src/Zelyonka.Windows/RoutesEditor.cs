@@ -29,6 +29,12 @@ internal sealed partial class MainWindow
         var rules=V();
         var count=Badge("0");
         var group=V();
+        const int pageSize=20;
+        int page=0;
+        string filter="";
+        Grid? search=null;
+        var navigation=new Border();
+        var footerNavigation=new Border();
         var inherit=Note("Действует общий набор правил. Включите собственные правила, чтобы начать с его копии.","routes");
         var add=ActionButton("Добавить правило",()=>RuleForm(null),"plus","soft");
         var preview=ActionButton("Проверить маршрут",()=>TestRoute(active?.IsChecked==false?Data.Rules:policy,profile),"routes","soft");
@@ -41,9 +47,9 @@ internal sealed partial class MainWindow
         {
             if(from==to || from<0 || to<0 || to>=policy.Items.Count)return;
             var moved=policy.Items[from];policy.Items.RemoveAt(from);policy.Items.Insert(to,moved);
-            Draw();
+            Draw(to);
         }
-        void Draw()
+        void Draw(int? focus=null)
         {
             policy.Mode=(TrafficMode)mode.SelectedIndex;
             policy.OnFailure=(FailPolicy)guard.SelectedIndex;
@@ -61,11 +67,34 @@ internal sealed partial class MainWindow
             };
             rules.Children.Clear();
             count.Child=Txt(policy.Effective().Count()+" / "+policy.Items.Count,11.5,"Accent",true);
+            search?.ShowIf(policy.Items.Count>8||filter.Length>0);
+            var matches=Enumerable.Range(0,policy.Items.Count).Where(i=>{
+                if(filter.Length==0)return true;
+                var rule=policy.Items[i];
+                var keywords=$"{i+1} {rule.Value} {Kinds[(int)rule.Kind]} {Destinations[(int)rule.Action]} {rule.Transport} {rule.PortRange}";
+                return keywords.Contains(filter,StringComparison.OrdinalIgnoreCase);
+            }).ToArray();
+            int index=focus.HasValue?Array.IndexOf(matches,focus.Value):-1;
+            if(index>=0)page=index/pageSize;
+            page=Math.Clamp(page,0,Math.Max(0,(matches.Length-1)/pageSize));
+            FrameworkElement? Pages()
+            {
+                if(matches.Length<=pageSize)return null;
+                void Jump(int step){page+=step;Draw();navigation.BringIntoView();}
+                var previous=IconButton("back","Предыдущие правила",()=>Jump(-1));
+                var next=IconButton("next","Следующие правила",()=>Jump(1));
+                previous.IsEnabled=page>0;
+                next.IsEnabled=(page+1)*pageSize<matches.Length;
+                return Between(Detail($"{page*pageSize+1}–{Math.Min(matches.Length,(page+1)*pageSize)} из {matches.Length}").Centered(),
+                    next,previous).MarginOf(0,3,0,6);
+            }
+            navigation.Child=Pages();
+            footerNavigation.Child=Pages();
             if(policy.Items.Count==0)
                 rules.AddViews(Note("Пока нет правил. Приоритет задаётся порядком сверху вниз. Первое совпадение определяет маршрут.","routes"));
-            for(int index=0;index<policy.Items.Count;index++)
+            else if(matches.Length==0)rules.AddViews(Detail("Совпадений нет. Измените запрос или очистите поиск.").MarginOf(3,10));
+            foreach(int pos in matches.Skip(page*pageSize).Take(pageSize))
             {
-                int pos=index;
                 var r=policy.Items[pos];
                 var shadow=policy.Items.Take(pos).FirstOrDefault(q=>policy.Active(q)&&q.Covers(r));
                 var grip=Icon("drag",18,"Hint");
@@ -110,20 +139,30 @@ internal sealed partial class MainWindow
             }
         }
         mode.SelectionChanged+=(_,_)=>Draw();guard.SelectionChanged+=(_,_)=>Draw();
+        search=Search("Поиск по правилам",query=>{filter=query;page=0;Draw();}).MarginOf(0,0,0,7);
         group.AddViews(Field("Режим",mode).MarginOf(0,0,0,5),explanation,Gap(14),Field("Защита при обрыве",guard).MarginOf(0,0,0,5),
-            fallback,Gap(14),Between(Caption("Приоритет правил"),count),rules,Gap(7),add);
+            fallback,Gap(14),Between(Caption("Приоритет правил"),count),search,navigation,rules,footerNavigation,Gap(7),add);
         var form=V(active,active==null?null:Gap(9),warning==null?null:Note(warning,"info","Warn","WarnTint").MarginOf(0,0,0,11),
             inherit,group,Gap(8),preview,Gap(12),
             Note("Защита соединения доступна в режиме адаптера. В прокси-режимах правила применяются только к запросам внутри прокси.","lock"));
         Enable();Draw();
-        void RuleForm(RouteRule? old)=>EditRule(old,policy.Mode,added=>
+        void RuleForm(RouteRule? old)
         {
-            int at=old==null?policy.Items.Count:policy.Items.IndexOf(old);
-            if(old!=null)policy.Items.RemoveAt(at);
-            policy.Items.InsertRange(at,added);
-            if(policy.Mode==TrafficMode.All && added.Any(r=>r.Action==PathChoice.Direct))mode.SelectedIndex=(int)TrafficMode.Except;
-            Draw();
-        });
+            if(old==null&&policy.Items.Count>=1024){Toast("Предел — 1024 правила.",true);return;}
+            int current=old==null?policy.Items.Count:policy.Items.IndexOf(old);
+            EditRule(old,policy.Mode,(added,at)=>{
+                if(old!=null)policy.Items.RemoveAt(current);
+                if(policy.Mode==TrafficMode.All && added.Any(r=>r.Action==PathChoice.Direct))
+                {
+                    // A new exception must not reactivate old exceptions.
+                    foreach(var other in policy.Items.Where(r=>r.Action==PathChoice.Direct))other.Enabled=false;
+                    mode.SelectedIndex=(int)TrafficMode.Except;
+                }
+                policy.Items.InsertRange(at,added);
+                if(added.Count!=0&&filter.Length>0)search?.Children.OfType<TextBox>().First().Clear();
+                Draw(at);
+            },current,policy.Items.Count);
+        }
         void SavePolicy()
         {
             if(session.Busy)throw new ClientException("Сначала отключите соединение.");
@@ -149,7 +188,7 @@ internal sealed partial class MainWindow
         return Editor("Маршрутизация",form,ActionButton("Сохранить правила",()=>Safe(SavePolicy),"check"),
             profile==null?"Общий набор · первое совпадение сверху вниз":profile.Title);
     }
-    private void EditRule(RouteRule? item,TrafficMode mode,Action<List<RouteRule>> save)
+    private void EditRule(RouteRule? item,TrafficMode mode,Action<List<RouteRule>,int> save,int current=0,int number=0)
     {
         var type=Select((int)(item?.Kind??RuleKind.DomainTree),Kinds);
         var raw=Box(item?.Value??"",65535,true);raw.Height=70;
@@ -160,6 +199,8 @@ internal sealed partial class MainWindow
         var action=Select((int)(item?.Action??(mode==TrafficMode.Only?PathChoice.Tunnel:PathChoice.Direct)),Destinations);
         var transport=Select(Array.IndexOf(Protocols,item?.Transport??""),"TCP и UDP","TCP","UDP");
         var range=Box(item?.PortRange??"",11);
+        int max=number+(item==null?1:0);
+        var order=Box((current+1).ToString(),4);
         void Change()
         {
             chooser.ShowIf(type.SelectedIndex==0);
@@ -174,9 +215,11 @@ internal sealed partial class MainWindow
         type.SelectionChanged+=(_,_)=>Change();Change();
         var group=V(Caption(item==null?"Новое правило":"Правило"),Field("Условие",type),
             raw,Gap(4),example,Gap(7),chooser,Gap(9),Field("Действие",action),
-            Pair(Field("Протокол",transport),Field("Порт или диапазон",range)));
+            Pair(Field("Протокол",transport),Field("Порт или диапазон",range)),
+            max>1?Field("Позиция в списке",order,$"От 1 до {max}. У первого правила высший приоритет."):null);
         void Apply()
         {
+            int position=Validate.Number(order.Text.Trim(),"Позиция",1,max)-1;
             var values=type.SelectedIndex==0?raw.Text.Split('\n',StringSplitOptions.RemoveEmptyEntries):Validate.List(raw.Text);
             if(values.Length is 0 or >256)throw new ClientException("Укажите от 1 до 256 значений.");
             var list=new List<RouteRule>();
@@ -187,9 +230,10 @@ internal sealed partial class MainWindow
                     Transport=Protocols[transport.SelectedIndex],PortRange=range.Text};
                 rule.Normalize();list.Add(rule);
             }
-            Dismiss();save(list);
+            if(max-1+list.Count>1024)throw new ClientException("Список превысит 1024 правила.");
+            Dismiss();save(list,position);
         }
-        if(item!=null)group.AddViews(ActionButton("Удалить правило",()=>{Dismiss();save([]);},"remove","danger").MarginOf(0,0,0,9));
+        if(item!=null)group.AddViews(ActionButton("Удалить правило",()=>{Dismiss();save([],current);},"remove","danger").MarginOf(0,0,0,9));
         group.AddViews(Pair(ActionButton("Отмена",Dismiss,style:"soft"),ActionButton("Готово",()=>Safe(Apply),"check")));
         PopUp(group,520);
     }
