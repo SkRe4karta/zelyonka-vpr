@@ -1,6 +1,6 @@
 #requires -Version 7.3
 [CmdletBinding()]
-param([switch]$Offline, [ValidatePattern('^[a-zA-Z0-9][a-zA-Z0-9_-]{0,40}$')][string]$Label = 'release')
+param([switch]$Offline, [switch]$Loopback, [ValidatePattern('^[a-zA-Z0-9][a-zA-Z0-9_-]{0,40}$')][string]$Label = 'release')
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
@@ -15,7 +15,7 @@ try {
     foreach ($item in 'LICENSE','LICENSE-Wintun','LICENSE-amneziawg-go','LICENSE-olcRTC','NOTICE-olcRTC','NOTICE-Go.txt') {
         if (!(Test-Path -LiteralPath "$repo/artifacts/cores/$item" -PathType Leaf)) { throw 'Run Prepare-Cores.ps1 first.' }
     }
-    & "$PSScriptRoot/Check.ps1" -WithCores -Offline:$Offline
+    & "$PSScriptRoot/Check.ps1" -WithCores -Offline:$Offline -Loopback:$Loopback
     $packages = if ($env:NUGET_PACKAGES) { $env:NUGET_PACKAGES } else { Join-Path $HOME '.nuget/packages' }
     $source = 'https://api.nuget.org/v3/index.json'
     $extra = @()
@@ -66,7 +66,7 @@ try {
         if (!(Get-ChildItem -LiteralPath $notices -File -Filter $pattern)) { throw "Missing $pattern" }
     }
 
-    & "$PSScriptRoot/Check-Desktop.ps1" -Executable "$folder/Zelyonka.exe" -Capture
+    & "$PSScriptRoot/Check-Desktop.ps1" -Executable "$folder/Zelyonka.exe" -Capture -Loopback:$Loopback
     $hashes = [ordered]@{}
     foreach ($file in (Get-ChildItem -LiteralPath $folder -Recurse -File | Sort-Object FullName)) {
         $relative = [IO.Path]::GetRelativePath($folder, $file.FullName).Replace('\','/')

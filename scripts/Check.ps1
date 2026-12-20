@@ -1,11 +1,12 @@
 #requires -Version 7.3
 [CmdletBinding()]
-param([switch]$Offline, [switch]$WithCores)
+param([switch]$Offline, [switch]$WithCores, [switch]$Loopback)
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 Push-Location -LiteralPath $repo
 try {
+    if ($Loopback -and !$WithCores) { throw 'Use -Loopback with -WithCores.' }
     $source = 'https://api.nuget.org/v3/index.json'
     $extra = @()
     if ($Offline) {
@@ -28,7 +29,14 @@ try {
     }
     dotnet run --project tests/Zelyonka.Checks --no-build --no-restore -- @flags
     if ($WithCores) {
+        if ($Loopback) {
+            $fixture = Join-Path $repo 'artifacts/zv-ssh.exe'
+            if ((Get-FileHash -LiteralPath $fixture).Hash -ne '258CF248BDA0A3DD2788AAF621207F7048B5052B4C296A820F0301838BE4EDE9') {
+                throw 'Unexpected SSH test fixture. Build with the pinned Go toolchain.'
+            }
+            dotnet run --project tests/Zelyonka.Checks --no-build --no-restore -- --ssh (Join-Path $repo 'artifacts/cores') $fixture
+        }
         & (Join-Path $PSScriptRoot 'Check-Deploy.ps1')
-        & (Join-Path $PSScriptRoot 'Check-Desktop.ps1') -Executable "$repo/src/Zelyonka.Windows/bin/Debug/net10.0-windows/Zelyonka.exe"
+        & (Join-Path $PSScriptRoot 'Check-Desktop.ps1') -Executable "$repo/src/Zelyonka.Windows/bin/Debug/net10.0-windows/Zelyonka.exe" -Loopback:$Loopback
     }
 } finally { Pop-Location }

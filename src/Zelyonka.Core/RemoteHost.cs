@@ -137,7 +137,7 @@ public static class RemoteHost
     public static Task<HostReport> PreflightAsync(Server server,string secret,int timeout,ProvisionPlan plan,CancellationToken cancel)=>
         WithSession(server,secret,timeout,cancel,async client=>plan.Review(await Run(client,plan.CheckCommand(),cancel)));
 
-    public static Task<bool> InstallAsync(Server server,string secret,int timeout,ProvisionPlan plan,HostReport approved,CoreKit kit,CancellationToken cancel)=>
+    public static Task<ServiceReport> InstallAsync(Server server,string secret,int timeout,ProvisionPlan plan,HostReport approved,CoreKit kit,CancellationToken cancel)=>
         WithSession(server,secret,timeout,cancel,async client=>
         {
             if(server.Id!=plan.Profile.ServerId)throw new ClientException("Профиль относится к другому VPS.");
@@ -148,9 +148,17 @@ public static class RemoteHost
             try
             {
                 string result=await Run(client,plan.InstallCommand(data,current),cancel,data);
-                return result.EndsWith("zv=installed",StringComparison.Ordinal);
+                if(result!="zv=installed")
+                    throw new ClientException("Сервер не подтвердил установку. Проверьте статус службы в профиле.");
             }
             finally{CryptographicOperations.ZeroMemory(data);}
+            // Verify ownership, unit, config and actual service state through
+            // the same read-only path used to recover an interrupted install.
+            string verify=ManagedService.Command(plan.Profile,HostAction.Status);
+            var report=ServiceReport.Parse(await Run(client,verify,cancel));
+            if(report.Digest!=plan.Profile.ServiceDigest)
+                throw new ClientException("Установленная конфигурация не совпадает с планом. Проверьте статус на VPS.");
+            return report;
         });
 
     public static Task<ServiceReport> ManageAsync(Server server,string secret,int timeout,Profile profile,HostAction action,CancellationToken cancel)=>

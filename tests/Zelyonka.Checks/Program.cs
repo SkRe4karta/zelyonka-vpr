@@ -48,6 +48,12 @@ static partial class Checks
     }
     public static int Main(string[] args)
     {
+        if(args is ["--ssh",string cores,string server])
+        {
+            CheckSsh(new CoreKit(cores),server);
+            Console.WriteLine($"{ok} passed, {failed} failed");
+            return failed==0?0:1;
+        }
         if(args is ["--pairs",string dir,string helper])
         {
             CheckWirePair(new CoreKit(dir),helper);

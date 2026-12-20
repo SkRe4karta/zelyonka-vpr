@@ -212,17 +212,13 @@ internal sealed partial class MainWindow
             Log("Начата установка. Локальный профиль зарезервирован.");
             Go(plan.Profile.Tab);
             Work("Устанавливаю службу. Не закрывайте клиент…",
-                ct=>RemoteHost.InstallAsync(host,password,seconds,plan,report,kit,ct),ok=>
+                ct=>RemoteHost.InstallAsync(host,password,seconds,plan,report,kit,ct),verified=>
                 {
-                    if(!ok)throw new ClientException("Сервер не подтвердил установку. Проверьте статус службы в профиле.");
-                    Commit(s=>{
-                        var current=s.Profiles.Single(x=>x.Id==plan.Profile.Id);
-                        current.PendingInstall=false;
-                        current.ServiceRunning=true;
-                        current.ServiceLastChecked=DateTimeOffset.UtcNow;
-                    });
-                    Log("Служба активна на VPS. VPN не запускался.");
-                    RenderBody();Toast("Служба установлена. Профиль готов к подключению.");
+                    Commit(s=>ManagedService.Reconcile(s.Profiles.Single(x=>x.Id==plan.Profile.Id),verified));
+                    var message=verified.Running?"Служба установлена. Профиль готов к подключению.":
+                        "Установка подтверждена, но служба остановилась. Проверьте её в профиле.";
+                    Log(message);
+                    RenderBody();Toast(message,!verified.Running);
                 });
         });
     }
