@@ -19,9 +19,9 @@ internal sealed partial class MainWindow
         ("Приложение","monitor","тема светлая темная трей окно уведомления горячие клавиши запуск переподключение"),
         ("Ядра и журнал","code","версии проверка sha256 безопасность журнал логи события компоненты диагностика")
     ];
-    private void OpenSettings(int index)
+    private void OpenSettings(int index,int segment=0)
     {
-        tab=Pref.LastTab=3;settingsIndex=index;settingsSelected=true;
+        tab=Pref.LastTab=3;settingsIndex=index;settingsSelected=true;settingsSegment=segment;
         pages.Clear();Dismiss();Save();Render();
     }
     private FrameworkElement SettingsView()
@@ -31,10 +31,11 @@ internal sealed partial class MainWindow
         void Filter(string query)
         {
             menu.Children.Clear();
+            var matches=SearchMatcher(query);
             for(int i=0;i<Sections.Length;i++)
             {
                 var info=Sections[i];int idx=i;
-                if(!(info.Name+" "+info.Keys).Contains(query,StringComparison.OrdinalIgnoreCase))continue;
+                if(!matches(info.Name+" "+info.Keys))continue;
                 if(query.Length==0 && (i==0||i==5))menu.Children.Add(Txt(i==0?"Подключения":"Общие настройки",12,"Muted",true).MarginOf(10,i==0?4:15,0,6));
                 var active=Wide&&i==settingsIndex;
                 var text=Txt(info.Name,Wide?13.5:14.5,active?"Accent":"Ink",active);
@@ -49,6 +50,7 @@ internal sealed partial class MainWindow
                 btn.HorizontalContentAlignment=HorizontalAlignment.Stretch;btn.MinHeight=Wide?32:45;
                 btn.Padding=new Thickness(10,6,9,6);menu.Children.Add(btn);
             }
+            if(query.Length>=2)AppendShortcuts(menu,matches);
             if(menu.Children.Count==0)menu.AddViews(Detail("Раздел не найден. Попробуйте другое слово.").MarginOf(9,8));
         }
         Filter("");
@@ -85,6 +87,7 @@ internal sealed partial class MainWindow
         string[] labels=index switch{0=>["Встреча","Сеть","Связь"],1=>["Серверы","Транспорт","Правила"],_=>["Туннели","Установка","Сеть"]};
         void Show(int page)
         {
+            settingsSegment=page;
             segment.Child=Segments(labels,page,Show);
             var view=V();
             if(page==0)
@@ -166,7 +169,7 @@ internal sealed partial class MainWindow
             if(profiles.Length==0)view.AddViews(Detail("Сохранённых профилей пока нет."));
             else view.AddViews(ProfileRows(profiles,p=>Row(Friendly(p),Summary(p),()=>choose(p),Sections[index].Glyph)));
         }
-        Show(0);
+        Show(settingsSegment);
         return V(segment,Gap(14),area);
     }
 
@@ -243,6 +246,7 @@ internal sealed partial class MainWindow
                 v=>Pref.DefaultDns=string.Join(", ",Validate.Dns(v)))),Line(),
             Option("Поддержка IPv6",Pref.UseIPv6,on=>Pref.UseIPv6=on),Line(),
             Option("Доступ к локальной сети",Pref.AllowLan,on=>Pref.AllowLan=on),Gap(6),
+            Row("DNS профиля","HTTPS, отдельные домены и кеш",PerProfileDns,"globe","line"),Gap(8),
             Note("Прямой доступ к локальным сетям открывает путь к принтерам и файловым серверам. В недоверенной сети такой доступ лучше отключить."),
             Gap(11),Caption("Прокси"),NumericSetting("Порт HTTP и SOCKS5",Pref.LocalPort,1024,65535,n=>Pref.LocalPort=n),
             Detail("Локальный адрес 127.0.0.1. Работа системного прокси зависит от приложения. В этих режимах общесистемная защита при обрыве недоступна."),Gap(10),

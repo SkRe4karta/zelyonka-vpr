@@ -93,6 +93,11 @@ internal sealed partial class MainWindow
         Expect("theme change",Dark);
         app.ToggleWindow();Arrange();app.Go(3);
         var search=Find<TextBox>(b=>AutomationProperties.GetName(b)=="Поиск настроек");
+        search.Text="xray xmux";
+        Click("Транспорт Xray");
+        Expect("multiword settings search opens the transport pane",app.settingsIndex==1&&app.settingsSegment==1&&
+            Walk<ComboBox>(app.body).Any(b=>AutomationProperties.GetName(b)=="Стратегия доменов"));
+        app.Go(3);search=Find<TextBox>(b=>AutomationProperties.GetName(b)=="Поиск настроек");
         search.Text="DNS";
         Click("DNS и сеть");
         Expect("compact settings search",app.settingsSelected && app.settingsIndex==6);
