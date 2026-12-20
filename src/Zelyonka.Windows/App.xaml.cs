@@ -17,6 +17,11 @@ public partial class App : Application
         bool diagnostic = e.Args is ["--snapshots", _] or ["--audit", _] or ["--loopback-check", _];
         try
         {
+            if (e.Args.Length > 0 && e.Args[0].StartsWith("--lab-", StringComparison.Ordinal))
+            {
+                Shutdown(Task.Run(() => LabCheck.Run(e.Args)).GetAwaiter().GetResult());
+                return;
+            }
             if (e.Args is ["--broker", string pipe])
             {
                 Shutdown(Broker.Run(pipe));
@@ -51,15 +56,24 @@ public partial class App : Application
                 demo.Show();
                 return;
             }
+            bool lab = e.Args is ["--lab", _];
+            if (e.Args.FirstOrDefault() == "--lab" && !lab)
+                throw new ClientException("Укажите IPv4-адрес стенда.");
             mutex = new Mutex(true, @"Local\zelyonka-vpr-" + Suffix, out ownsMutex);
             activate = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\zelyonka-open-" + Suffix);
             if (!ownsMutex)
             {
+                if (lab)
+                {
+                    MessageBox.Show("Перед открытием стенда закройте запущенный клиент через Ctrl+Q.", "zelyonka vpr");
+                    Shutdown(1);
+                    return;
+                }
                 activate.Set();
                 Shutdown(0);
                 return;
             }
-            var store = new ProfileVault(ProfileVault.Root);
+            var store = lab ? ProfileVault.Lab(e.Args[1]) : new ProfileVault(ProfileVault.Root);
             ClientState state;
             try
             {

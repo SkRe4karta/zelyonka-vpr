@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="ru"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="lab" content="@CSRF@"><title>Стенд · zelyonka vpr</title>
+<link rel="stylesheet" href="/lab.css"><script defer src="/lab.js"></script>
+</head>
+<body>
+<header><div class="brand"><svg viewBox="0 0 36 30" width="32" height="28" aria-hidden="true"><path fill="currentColor" d="M5 1h31l-6 7H2zm8 10h11L10 29H0zm9 11h14l-3 7H16z"/></svg>zelyonka vpr</div><span class="local">127.0.0.1</span></header>
+<main>
+<h1>Тестовый стенд</h1>
+<p>Проверки на этом ПК не меняют VPN, маршруты и профили приложения.</p>
+<div class="grid">
+<section>
+<h2><span>01</span>Подписка Xray</h2>
+<p>Загрузка по HTTPS и проверка конфигураций ядром. Ссылка не сохраняется.</p>
+<label>Ссылка на подписку<input type="password" id="url" autocomplete="off" placeholder="https://…" maxlength="4096"></label>
+<div class="actions"><button data-run="xray" class="primary">Проверить подписку</button><button data-run="demo">Пример</button></div>
+<output role="status"></output>
+</section>
+<section>
+<h2><span>02</span>Ноутбук Windows</h2>
+<p>Проверьте доступность OpenSSH и сравните ключ с отпечатком на ноутбуке.</p>
+<div class="host">@LAPTOP@ <small>SSH · 22</small></div>
+<div class="actions"><button data-run="laptop">Проверить SSH ноутбука</button></div>
+<div @LAPTOP_TESTS@>
+<div class="actions"><button data-run="pc-login">Проверить вход</button><button data-run="pc-copy">Передать ZIP</button><button data-run="pc-audit">Проверить сборку</button></div>
+<div class="actions"><button data-run="pc-import">Передать профили VPS</button></div>
+</div>
+<output role="status"></output>
+</section>
+</div>
+<section @LAPTOP_TESTS@>
+<h2><span>↗</span>Трафик с ноутбука</h2>
+<p>Для собственных профилей проверяется ключ SSH через туннель без авторизации. Один запрос HTTPS к 1.1.1.1 проверяет выход в интернет. Адаптеры и прокси Windows не меняются.</p>
+<div class="actions"><button data-run="pc-wg">Тест WireGuard</button><button data-run="pc-awg">Тест AmneziaWG</button><button data-run="pc-rtc">Тест olcRTC</button><button data-run="pc-xray">Тест Xray по ссылке выше</button></div>
+<output role="status"></output>
+</section>
+<section id="server">
+<h2><span>03</span>Тестовый VPS</h2>
+<div class="host">@VPS@ <small>root · SSH · 22</small></div>
+<div class="key"><code>@PIN@</code><button data-run="vps">Получить ключ VPS</button></div>
+<div class="fields">
+<label>Протокол<select id="engine"><option value="wg">WireGuard</option><option value="awg">AmneziaWG</option><option value="rtc">olcRTC · Яндекс Телемост</option></select></label>
+<div id="wire"><label>UDP-порт<input id="port" type="number" value="51820" min="1024" max="65535"></label>
+<label>Подсеть<input id="subnet" value="10.77.0.0/24"></label></div>
+<label id="meeting" hidden>Тестовая встреча<input id="room" type="password" autocomplete="off" placeholder="Ссылка участника или ID"></label>
+</div>
+<label>Пароль SSH сервера<input id="vpass" type="password" autocomplete="off" placeholder="Только для одной операции"></label>
+<div class="actions"><button class="primary" data-run="review">Проверить до установки</button><button data-run="status">Статус службы</button><button data-run="counters">Счётчики служб</button></div>
+<output role="status"></output>
+<div id="approval" hidden>
+<p>Для установки ещё раз введите пароль SSH сервера. Ключи профиля шифруются средствами Windows для текущего пользователя.</p>
+<label><input type="checkbox" id="confirm"> Разрешаю указанные изменения на VPS</label>
+<button id="install" disabled data-run="install">Установить на VPS</button>
+</div>
+</section>
+<footer>Локальный сеанс · Без журналирования запросов</footer>
+</main></body></html>

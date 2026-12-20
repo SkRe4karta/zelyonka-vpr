@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <EnableDefaultContentItems>false</EnableDefaultContentItems>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.WindowsDesktop.App" />
+    <ProjectReference Include="../../src/Zelyonka.Core/Zelyonka.Core.csproj" />
+    <Compile Include="../../src/Zelyonka.Windows/ProfileVault.cs" Link="ProfileVault.cs" />
+    <Using Include="Zelyonka.Core" />
+    <EmbeddedResource Include="Web/*" />
+  </ItemGroup>
+</Project>

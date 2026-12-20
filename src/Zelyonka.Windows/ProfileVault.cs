@@ -6,6 +6,30 @@ namespace Zelyonka.Windows;
 internal sealed class ProfileVault(string folder)
 {
     internal static readonly string Root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "zelyonka-vpr");
+    internal bool IsLab { get; private init; }
+    internal static ProfileVault Lab(string address)
+    {
+        if (!System.Net.IPAddress.TryParse(address, out var ip) || ip.ToString() != address ||
+            ip.AddressFamily != System.Net.Sockets.AddressFamily.InterNetwork || !Networks.IsPublic(ip))
+            throw new ClientException("Для стенда нужен полный внешний IPv4-адрес VPS.");
+        return new ProfileVault(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "zelyonka-vpr-lab", address)) { IsLab = true };
+    }
+
+    internal void CreateLab(ClientState state)
+    {
+        if (!IsLab || File.Exists(Location) || File.Exists(Backup))
+            throw new ClientException("Стенд уже содержит данные.");
+        StateValidation.Check(state);
+        Directory.CreateDirectory(folder);
+        var stage = Location + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            File.WriteAllBytes(stage, Protect(state));
+            File.Move(stage, Location, overwrite: false);
+        }
+        finally { if (File.Exists(stage)) File.Delete(stage); }
+    }
     internal string Location => Path.Combine(folder, "state.vprdata");
     internal string Backup => Location + ".prev";
     private static readonly byte[] Entropy = "zelyonka vpr/state/v1"u8.ToArray();

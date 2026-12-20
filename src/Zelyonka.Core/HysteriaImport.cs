@@ -35,6 +35,9 @@ public static partial class XrayImport
 
     private static Profile HysteriaLink(string authority, Dictionary<string, string> options, string name)
     {
+        if (options.Any(o => o.Key.ToLowerInvariant() is "insecure" or "allowinsecure" or "skip-cert-verify" &&
+            o.Value.ToLowerInvariant() is "true" or "1" or "yes"))
+            throw new ClientException("Hysteria 2 отключает проверку сертификата TLS.");
         foreach (var (key, value) in options)
         {
             if (value.Length == 0)
@@ -43,10 +46,23 @@ public static partial class XrayImport
             {
                 case "sni" or "alpn":
                     break;
-                case "insecure" or "allowinsecure" when value.ToLowerInvariant() is "0" or "false":
+                case "insecure" or "allowinsecure" or "skip-cert-verify" when value.ToLowerInvariant() is "0" or "false":
+                case "security" when value.Equals("tls", StringComparison.OrdinalIgnoreCase):
+                case "type" when value.Equals("hysteria", StringComparison.OrdinalIgnoreCase):
+                case "version" when value == "2":
                     break;
                 default:
-                    throw new ClientException("Ссылка Hysteria 2 содержит неподдерживаемые параметры или меняет проверку TLS.");
+                    throw new ClientException(key.ToLowerInvariant() switch
+                    {
+                        "obfs" or "obfs-password" or "obfspassword" => "Транспорт Hysteria 2 с obfs не поддерживается.",
+                        "pinsha256" or "pin" => "Hysteria 2 требует закрепления сертификата.",
+                        "mport" or "ports" or "hopinterval" => "Hysteria 2 требует смены портов.",
+                        "fp" or "fingerprint" => "Hysteria 2 задаёт отпечаток клиента TLS.",
+                        "up" or "down" or "upmbps" or "downmbps" => "У Hysteria 2 задана скорость канала.",
+                        "pcs" or "vcn" or "ech" => "Hysteria 2 меняет параметры проверки TLS.",
+                        "type" or "security" => "У Hysteria 2 другой транспорт или режим защиты.",
+                        _ => "У ссылки Hysteria 2 есть несовместимые параметры."
+                    });
             }
         }
         int sep = authority.LastIndexOf('@');

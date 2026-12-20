@@ -22,6 +22,10 @@ static partial class Checks
             Expect(value["streamSettings"]!["hysteriaSettings"]!["auth"]!.ToString() == "test:pass@word");
             foreach (string input in new[] { url.Replace("hysteria2://", "hy2://"), profile.Payload, yaml, sing })
                 Expect(XrayImport.Parse(input).Profiles.Single().Payload == profile.Payload);
+            var explicitTls = url.Replace("insecure=0", "security=tls&type=hysteria&version=2&skip-cert-verify=false");
+            Expect(XrayImport.Parse(explicitTls).Profiles.Single().Payload == profile.Payload);
+            Reject(() => XrayImport.Parse(explicitTls.Replace("security=tls", "security=none")));
+            Reject(() => XrayImport.Parse(explicitTls.Replace("verify=false", "verify=true")));
             var ip = XrayImport.Parse("hy2://demo@[2001:db8::1]:8443?sni=edge.example.org").Profiles.Single();
             Expect(ip.Host == "2001:db8::1" && ip.Port == 8443);
         });
@@ -31,6 +35,21 @@ static partial class Checks
                 url.Replace("insecure=0","obfs=x"),url.Replace("hysteria2:","hysteria:"),url.Replace("h3","h2"),
                 yaml.Replace("udp: true","skip-cert-verify: true"),sing.Replace("true","false")})
                 Reject(() => XrayImport.Parse(text));
+        });
+        Check("Hysteria diagnostics distinguish certificate and transport requirements without exposing values", () =>
+        {
+            foreach (var (option, kind) in new[]
+            {
+                ("insecure=1", "сертификата TLS"), ("allowInsecure=true", "сертификата TLS"),
+                ("obfs-password=private", "obfs"), ("pinSHA256=private", "закрепления"),
+                ("mport=443", "смены портов"), ("custom=private", "несовместимые")
+            })
+            {
+                var result = XrayImport.Parse(url + "\n" + url.Replace("insecure=0", option));
+                string message = result.Warnings.Single();
+                Expect(result.Profiles.Count == 1 && result.RejectedNodes == 1 && message.Contains(kind));
+                Expect(!message.Contains("private") && !message.Contains("example.org") && !message.Contains("pass"));
+            }
         });
         if (args.Length < 2 || args[0] != "--cores")
             return;

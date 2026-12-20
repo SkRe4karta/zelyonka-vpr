@@ -34,12 +34,15 @@ public static class RemoteHost
 
     private static string Fingerprint(HostKeyEventArgs e) => "SHA256:" + Convert.ToBase64String(SHA256.HashData(e.HostKey)).TrimEnd('=');
 
-    public static async Task<string> ProbeAsync(Server host, int seconds, CancellationToken cancel)
+    public static async Task<string> ProbeAsync(Server host, int seconds, CancellationToken cancel, LocalBridge? proxy = null)
     {
         ValidateServer(host);
         string? value = null;
         using var auth = new NoneAuthenticationMethod(host.Username);
-        var ci = new ConnectionInfo(host.Address, host.Port, host.Username, auth) { Timeout = TimeSpan.FromSeconds(Math.Clamp(seconds, 5, 90)) };
+        var ci = proxy == null ? new ConnectionInfo(host.Address, host.Port, host.Username, auth) :
+            new ConnectionInfo(host.Address, host.Port, host.Username, ProxyTypes.Socks5, "127.0.0.1",
+                proxy.Port, proxy.User, proxy.Password, auth);
+        ci.Timeout = TimeSpan.FromSeconds(Math.Clamp(seconds, 5, 90));
         using var client = new SshClient(ci);
         client.HostKeyReceived += (_, e) => { e.CanTrust = false; value = Fingerprint(e); };
         try
@@ -181,6 +184,41 @@ public static class RemoteHost
             if (report.Digest != plan.Profile.ServiceDigest)
                 throw new ClientException("Установленная конфигурация не совпадает с планом. Проверьте статус на VPS.");
             return report;
+        });
+
+    public static Task<Dictionary<string, long>> CountersAsync(Server server, string secret, int timeout,
+        Profile profile, CancellationToken cancel) =>
+        WithSession(server, secret, timeout, cancel, async client =>
+        {
+            if (server.Id != profile.ServerId || profile.PendingInstall || profile.PendingMeeting != null)
+                throw new ClientException("Сначала сверьте статус службы.");
+            _ = ManagedService.Command(profile, HostAction.Status);
+            string expectedServer = "none", expectedClient = "none";
+            if (profile.Engine is Engine.WireGuard or Engine.AmneziaWG)
+            {
+                var config = WireConfig.Parse(profile.Payload);
+                expectedServer = Convert.ToHexStringLower(SHA256.HashData(Encoding.ASCII.GetBytes(config.Peers.Single()["PublicKey"])));
+                var raw = Convert.FromBase64String(config.Interface["PrivateKey"]);
+                try
+                {
+                    var key = new Org.BouncyCastle.Crypto.Parameters.X25519PrivateKeyParameters(raw, 0).GeneratePublicKey();
+                    expectedClient = Convert.ToHexStringLower(SHA256.HashData(Encoding.ASCII.GetBytes(Convert.ToBase64String(key.GetEncoded()))));
+                }
+                finally { CryptographicOperations.ZeroMemory(raw); }
+            }
+            var command = Script("manage.sh", profile.TunnelName, profile.Id.ToString("N"), "counters", "none", profile.ServiceDigest,
+                expectedServer, expectedClient);
+            var result = new Dictionary<string, long>();
+            foreach (string row in (await Run(client, command, cancel)).Split('\n'))
+            {
+                var pair = row.Split('=');
+                if (pair.Length != 2 || pair[0] is not ("restarts" or "rx" or "tx" or "INPUT" or "FORWARD" or
+                    "INPUT_rules" or "FORWARD_rules" or "nat" or "nat_rules" or "handshake" or "in_bytes" or "out_bytes" or
+                    "tcp" or "udp" or "port" or "endpoint" or "server_ok" or "peer_ok" or "udp_in" or "udp_out" or "rx_errors") ||
+                    !long.TryParse(pair[1], out long count) || count < 0 || !result.TryAdd(pair[0], count))
+                    throw new ClientException("VPS не подтвердил счётчики службы.");
+            }
+            return result;
         });
 
     public static Task<ServiceReport> ManageAsync(Server server, string secret, int timeout, Profile profile, HostAction action, CancellationToken cancel) =>

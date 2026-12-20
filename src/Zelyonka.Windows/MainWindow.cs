@@ -47,7 +47,7 @@ internal sealed partial class MainWindow : Window
         demo = demoMode;
         tab = Pref.LastTab;
         ApplyTheme(Pref.Theme);
-        Title = demo ? "zelyonka vpr · Демо" : "zelyonka vpr";
+        Title = demo ? "zelyonka vpr · Демо" : store?.IsLab == true ? "zelyonka vpr · Стенд" : "zelyonka vpr";
         FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI");
         FontSize = 14;
         Foreground = Ink();
@@ -343,7 +343,8 @@ internal sealed partial class MainWindow : Window
     }
     private void RenderChrome()
     {
-        var title = H(Icon("logo", 23, "Accent"), Gap(11), Txt("zelyonka vpr", 19.5).MarginOf(0, 0, 0, 2));
+        var title = H(Icon("logo", 23, "Accent"), Gap(11), Txt(vault?.IsLab == true ? "zelyonka vpr · Стенд" : "zelyonka vpr",
+            vault?.IsLab == true && !Wide ? 15 : 19.5).MarginOf(0, 0, 0, 2));
         if (demo || Data.Profiles.Count == 0)
         {
             var demoButton = Btn(Txt("Демо", 11.6, "Accent", true), DemoInfo, "selected",

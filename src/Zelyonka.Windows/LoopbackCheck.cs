@@ -141,10 +141,10 @@ internal static class LoopbackCheck
                 throw new InvalidOperationException("Blocked request reached a socket.");
             passed.Add("PASS higher priority TCP port block wins over application and subnet");
         }
-        using (var free = new TcpListener(IPAddress.Loopback, local.Port))
-        {
-            free.Start(1);
-        }
+        // A closed connection can still be in TIME_WAIT. Check the actual
+        // listener table instead of trying to bind over an old connection.
+        if (ListenerOwner.IsReady(local.Port, Environment.ProcessId))
+            throw new InvalidOperationException("The listener remained active after shutdown.");
         passed.Add("PASS child stopped and local port released");
         File.WriteAllLines(Path.Combine(directory, "loopback.log"), passed);
     }
