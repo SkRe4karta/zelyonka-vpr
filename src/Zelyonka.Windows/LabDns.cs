@@ -5,7 +5,7 @@ using System.Security.Cryptography;
 
 namespace Zelyonka.Windows;
 
-// Only invoked by --lab-transfer. A direct UDP query avoids the Windows
+// Only invoked by explicit lab exercises. A direct UDP query avoids the Windows
 // resolver cache. Bind to the actual adapter, use no search suffix or EDNS.
 internal static class LabDns
 {

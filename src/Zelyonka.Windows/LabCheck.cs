@@ -22,7 +22,9 @@ internal static class LabCheck
     private static async Task<int> Execute(string[] args, LabSignals? signals)
     {
         int failure = 10;
-        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(135));
+        bool endurance = args is ["--lab-endurance", _, "direct-guest"];
+        bool recovery = args is ["--lab-recover", _, "direct-guest"];
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(endurance ? 445 : recovery ? 290 : 135));
         var ct = limit.Token;
         try
         {
@@ -104,7 +106,8 @@ internal static class LabCheck
             }
             bool transfer = args is ["--lab-transfer", _, "guest"];
             bool loss = args is ["--lab-loss", _, "guest"];
-            bool adapter = transfer || loss || args is ["--lab-adapter", _, "wg" or "awg" or "rtc" or "guest" or "xray"];
+            bool adapter = transfer || loss || recovery || endurance ||
+                args is ["--lab-adapter", _, "wg" or "awg" or "rtc" or "guest" or "xray"];
             if (args is not ["--lab-check", _, _] && signals == null && !adapter) return failure;
             Profile profile;
             Profile? guestWire = null;
@@ -136,7 +139,7 @@ internal static class LabCheck
                     p.ServerId == server.Id && p.PendingMeeting == null && !p.Archived);
                 if (args[2] == "direct-guest")
                 {
-                    if (args[0] != "--lab-check") return failure;
+                    if (args[0] != "--lab-check" && !recovery && !endurance) return failure;
                     profile = candidates.Single(p => p.Rtc?.Guest == true);
                     guestWire = GuestChannel.Resolve(state, profile);
                 }
@@ -156,7 +159,7 @@ internal static class LabCheck
                 else profile = candidates.Single(p => p.Rtc?.Guest != true);
             }
             failure = 16;
-            if (adapter) return await LabAdapter.Test(profile, address, ct, guestWire, transfer, loss);
+            if (adapter) return await LabAdapter.Test(profile, address, ct, guestWire, transfer, loss, endurance, recovery);
             var kit = new CoreKit(Path.Combine(AppContext.BaseDirectory, "cores"));
             var local = TransportHost.NewBridge(0);
             var bridge = profile.Engine == Engine.OlcRtc ? TransportHost.NewBridge(local.Port) : null;

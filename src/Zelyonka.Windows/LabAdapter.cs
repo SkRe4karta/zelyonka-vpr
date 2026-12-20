@@ -22,7 +22,8 @@ internal static class LabAdapter
     }
 
     internal static async Task<int> Test(Profile profile, string address, CancellationToken outer,
-        Profile? guestWire = null, bool transfer = false, bool loss = false)
+        Profile? guestWire = null, bool transfer = false, bool loss = false,
+        bool endurance = false, bool recovery = false)
     {
         using var log = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false)) { AutoFlush = true };
         if (!new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator))
@@ -43,20 +44,29 @@ internal static class LabAdapter
         { log.WriteLine("baseline_https=0"); }
         if (before == null) return 42;
         profile.Access = AccessMode.Adapter;
-        var settings = new Preferences { AllowLan = true, AutoReconnect = false, UseIPv6 = false };
+        var settings = new Preferences { AllowLan = true, AutoReconnect = recovery, UseIPv6 = false };
         var policy = new RoutingPolicy { Mode = TrafficMode.All, OnFailure = FailPolicy.Selective };
         using var end = CancellationTokenSource.CreateLinkedTokenSource(outer);
-        end.CancelAfter(TimeSpan.FromSeconds(98));
+        end.CancelAfter(TimeSpan.FromSeconds(endurance ? 395 : recovery ? 240 : 98));
         var ready = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         var lost = new TaskCompletionSource<ulong>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var onlineAgain = new TaskCompletionSource<ulong>(TaskCreationOptions.RunContinuationsAsynchronously);
+        ulong initialFilter = 0;
         int awaitingLoss = 0;
         string? failure = null;
         void Observe(SessionReply update)
         {
-            if (update.Stage == ConnectionStage.Running) ready.TrySetResult(true);
+            if (update.Stage == ConnectionStage.Running)
+            {
+                if (!ready.Task.IsCompleted) initialFilter = update.DnsBlockV4;
+                if (recovery && lost.Task.IsCompleted) onlineAgain.TrySetResult(update.DnsBlockV4);
+                ready.TrySetResult(true);
+            }
             if (update.Stage == ConnectionStage.Repair && update.FilterError == null && Volatile.Read(ref awaitingLoss) == 1)
             {
-                lost.TrySetResult(update.DnsBlockV4);
+                if (recovery && onlineAgain.Task.IsCompleted)
+                    failure = "lost_twice=1";
+                else lost.TrySetResult(update.DnsBlockV4);
                 return;
             }
             if (update.Stage is ConnectionStage.Repair or ConnectionStage.Failed)
@@ -68,6 +78,31 @@ internal static class LabAdapter
             }
         }
         var run = SessionController.Exchange(new(profile, settings, policy, false, guestWire), Observe, end.Token);
+        async Task<int> ProbeRecovery(Func<bool> routed, IPAddress expected)
+        {
+            if (!routed() || initialFilter == 0) return 54;
+            Volatile.Write(ref awaitingLoss, 1);
+            log.WriteLine("awaiting_interrupt=1");
+            if (await Task.WhenAny(lost.Task, run).WaitAsync(TimeSpan.FromSeconds(60), end.Token) != lost.Task) return 54;
+            var elapsed = System.Diagnostics.Stopwatch.StartNew();
+            log.WriteLine("repair=1");
+            if (await Task.WhenAny(onlineAgain.Task, run).WaitAsync(TimeSpan.FromSeconds(135), end.Token) != onlineAgain.Task)
+                return 55;
+            if (await onlineAgain.Task != initialFilter || failure != null) return 55;
+            log.WriteLine($"same_wfp_filter=1 rejoined_ms={elapsed.ElapsedMilliseconds}");
+            var adapter = TransportHost.FindAdapter(profile.TunnelName);
+            if (adapter == null || adapter.OperationalStatus != OperationalStatus.Up) return 56;
+            int current = adapter.GetIPProperties().GetIPv4Properties().Index;
+            bool ThroughTunnel() => current != original && Route("1.1.1.1") == current && Route("9.9.9.9") == current &&
+                failure == null && !run.IsCompleted;
+            for (int i = 0; i < 25 && !ThroughTunnel(); i++) await Task.Delay(200, end.Token);
+            if (!ThroughTunnel() || !(await ExitCheck.ReadAsync(null, end.Token)).Equals(expected)) return 56;
+            log.WriteLine("recovered_exit=1");
+            var source = adapter.GetIPProperties().UnicastAddresses.Single(a =>
+                a.Address.AddressFamily == AddressFamily.InterNetwork &&
+                a.DuplicateAddressDetectionState == DuplicateAddressDetectionState.Preferred);
+            return await LabDns.Probe(source.Address, ThroughTunnel, log, end.Token) && ThroughTunnel() ? 0 : 57;
+        }
         async Task<int> ProbeLoss(Func<bool> routed)
         {
             Volatile.Write(ref awaitingLoss, 1);
@@ -119,7 +154,7 @@ internal static class LabAdapter
                     log.WriteLine($"dns={Convert.ToInt32(resolved)} stable={Convert.ToInt32(stable)}");
                     if (exitOk && resolved && stable)
                     {
-                        if (!transfer && !loss) result = 0;
+                        if (!transfer && !loss && !endurance && !recovery) result = 0;
                         else
                         {
                             bool Routed() => Route("1.1.1.1") == index && Route("9.9.9.9") == index &&
@@ -128,9 +163,19 @@ internal static class LabAdapter
                             var source = adapter.GetIPProperties().UnicastAddresses.Single(a =>
                                 a.Address.AddressFamily == AddressFamily.InterNetwork &&
                                 a.DuplicateAddressDetectionState == DuplicateAddressDetectionState.Preferred);
-                            if (await LabDns.Probe(source.Address, Routed, log, end.Token))
+                            if (endurance)
                             {
-                                if (loss)
+                                result = 58;
+                                if (await Endurance(log, Routed, source.Address, ip, end.Token)) result = 0;
+                            }
+                            else if (await LabDns.Probe(source.Address, Routed, log, end.Token))
+                            {
+                                if (recovery)
+                                {
+                                    result = 54;
+                                    result = await ProbeRecovery(Routed, ip);
+                                }
+                                else if (loss)
                                 {
                                     result = 52;
                                     result = await ProbeLoss(Routed);
@@ -225,7 +270,34 @@ internal static class LabAdapter
         return false;
     }
 
-    // Explicit --lab-transfer only. No local files, cookies, proxies or redirects.
+    // Measure both the first DNS datagram and any retry. Recheck the HTTPS
+    // exit across several minutes of idle intervals and then transfer data.
+    private static async Task<bool> Endurance(TextWriter log, Func<bool> routed, IPAddress source, IPAddress exit, CancellationToken ct)
+    {
+        var time = System.Diagnostics.Stopwatch.StartNew();
+        int dnsOk = 0, httpsOk = 0;
+        const int rounds = 17;
+        for (int i = 0; i < rounds; i++)
+        {
+            var delay = TimeSpan.FromSeconds(i * 15) - time.Elapsed;
+            if (delay > TimeSpan.Zero) await Task.Delay(delay, ct);
+            if (!routed()) return false;
+            long start = time.ElapsedMilliseconds;
+            if (await LabDns.Probe(source, routed, log, ct)) dnsOk++;
+            log.WriteLine($"sample={i + 1} dns_elapsed_ms={time.ElapsedMilliseconds - start}");
+            if (!routed()) return false;
+            if (i % 4 == 0)
+            {
+                if (!(await ExitCheck.ReadAsync(null, ct)).Equals(exit) || !routed()) return false;
+                httpsOk++;
+                log.WriteLine($"verified_exit={httpsOk} elapsed_s={(int)time.Elapsed.TotalSeconds}");
+            }
+        }
+        log.WriteLine($"dns_replies={dnsOk} samples={rounds} https_replies={httpsOk}");
+        return await Transfer(log, routed, exit, ct) && dnsOk == rounds && httpsOk == 5 && routed();
+    }
+
+    // Explicit --lab-transfer or --lab-endurance only. No local files, cookies, proxies or redirects.
     private static async Task<bool> Transfer(TextWriter log, Func<bool> routed, IPAddress exit, CancellationToken ct)
     {
         using var http = new HttpClient(new SocketsHttpHandler

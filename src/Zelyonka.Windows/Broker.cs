@@ -198,7 +198,7 @@ internal static class Broker
                         AccessMode.SystemProxy => "Прокси Windows включён",
                         _ => "SOCKS5 + HTTP · " + settings.LocalPort
                     };
-                    await report(ConnectionStage.Running, caption, null);
+                    await report(ConnectionStage.Running, caption, null, null, guard?.DnsBlockV4 ?? 0);
                     await host.Supervise(p, cancel, async recovering =>
                     {
                         if (recovering)
@@ -206,7 +206,7 @@ internal static class Broker
                         else
                         {
                             await CheckMeeting();
-                            await report(ConnectionStage.Running, caption, null);
+                            await report(ConnectionStage.Running, caption, null, null, guard?.DnsBlockV4 ?? 0);
                         }
                     });
                 }
