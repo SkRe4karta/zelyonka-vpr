@@ -11,6 +11,7 @@ static partial class Checks
     static partial void Further(string[] args)
     {
         BootstrapChecks(args);
+        SubscriptionChecks();
         Check("Selective recovery keeps provable exceptions only",()=>
         {
             var client=new RouteRule{Kind=RuleKind.Application,Action=PathChoice.Tunnel,Value=@"C:\Apps\Work.exe"};

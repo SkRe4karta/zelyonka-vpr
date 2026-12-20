@@ -18,11 +18,26 @@ internal sealed partial class MainWindow
         yield return ("rule",false,true,3,w=>w.EditRule(null,TrafficMode.Except,_=>{}));
         yield return ("tester",true,true,3,w=>w.TestRoute(w.Data.Rules,null));
         yield return ("review",false,true,0,w=>w.Push(()=>w.ReviewProfiles(w.Data.Profiles.Where(p=>p.Tab==0).ToList())));
+        yield return ("proposal",true,true,0,w=>{
+            var source=w.PreviewSubscription();
+            w.Push(()=>w.ReviewPolicy(source.Id));
+        });
         for(int i=0;i<Sections.Length;i++)
         {
             int k=i;
             yield return ("section-"+k,true,i%2==1,3,w=>w.OpenSettings(k));
             yield return ("compact-"+k,false,i%2==0,3,w=>w.OpenSettings(k));
         }
+    }
+    private Subscription PreviewSubscription()
+    {
+        var source=new Subscription{Name="Пример",Url="https://feed.example.org/demo"};
+        var result=XrayImport.Parse("trojan://synthetic@vpn.example.org:443?security=tls&type=grpc#example");
+        result.Proposals.Add(new PolicyProposal{Dns=["9.9.9.9"],Items=[
+            new(){Kind=RuleKind.Network,Value="203.0.113.0/24",Action=PathChoice.Block},
+            new(){Kind=RuleKind.DomainTree,Value="office.example.net",Action=PathChoice.Direct}
+        ]});
+        Subscriptions.Merge(Data,source,result);
+        return source;
     }
 }

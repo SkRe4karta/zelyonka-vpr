@@ -84,10 +84,11 @@ internal sealed partial class MainWindow
     {
         bool open=Pref.Advanced;
         var toggle=Btn("",null,"text");
+        System.Windows.Automation.AutomationProperties.SetName(toggle,label);
         toggle.HorizontalContentAlignment=HorizontalAlignment.Stretch;toggle.Padding=new Thickness(1,6,1,6);
         void Draw()
         {
-            toggle.Content=Between(Txt(label,13,"Accent",true),Icon(open?"up":"down",16,"Accent"));
+            toggle.Content=Between(Txt(label,13,"Accent",true,true),Icon(open?"up":"down",16,"Accent"));
             content.ShowIf(open);
         }
         toggle.Click+=(_,_)=>{open=!open;Draw();};
@@ -109,7 +110,8 @@ internal sealed partial class MainWindow
         var all=Switch("Выбрать все",true);
         int page=0;
         var pager=new Border();
-        void Count()=>info.Text=$"Выбрано {selected.Count} из {profiles.Count}";
+        Action? refreshReview=null;
+        void Count(){info.Text=$"Выбрано {selected.Count} из {profiles.Count}";refreshReview?.Invoke();}
         void Draw()
         {
             list.Children.Clear();Count();
@@ -133,45 +135,24 @@ internal sealed partial class MainWindow
         all.Click+=(_,_)=>{selected.Clear();if(all.IsChecked==true)selected.UnionWith(profiles.Select(p=>p.Id));Draw();};
         var fields=V(info,Gap(10),all,Line(),list,pager);
         if(source?.Warnings.Count>0)fields.AddViews(Gap(14),Note(string.Join("\n",source.Warnings),"info","Warn","WarnTint"));
-        var applyDns=Switch("Применить предложенные DNS",false);
-        var applyRules=Switch("Применить предложенные правила",false);
-        var choice=source?.Proposals.FirstOrDefault();
-        if(source!=null && source.Proposals.Count>0)
-        {
-            var pool=source.Proposals;
-            var diff=Detail(choice!.Summary());
-            var combo=Select(0,pool.Select((_,i)=>"Вариант "+(i+1)).ToArray());
-            combo.SelectionChanged+=(_,_)=>{choice=pool[combo.SelectedIndex];diff.Text=choice.Summary();};
-            fields.AddViews(Gap(12),Caption("Предложения из файла"),pool.Count>1?combo:null,Gap(8),Card(diff),
-                Detail("Действуют только для добавляемых профилей. Прямые маршруты выводят трафик из VPN.").MarginOf(0,8),
-                applyDns,applyRules);
-        }
+        var offers=source?.Proposals;
+        var approval=offers is {Count:>0}?PolicyChoices(fields,offers,()=>profiles.Where(p=>selected.Contains(p.Id))):null;
+        refreshReview=approval?.Refresh;
         void Add()
         {
             var picked=profiles.Where(x=>selected.Contains(x.Id)).ToList();
             if(picked.Count==0)throw new ClientException("Выберите хотя бы один профиль.");
-            var fresh=picked.Where(p=>!Data.Profiles.Any(x=>!x.Archived&&x.Engine==p.Engine&&x.Payload==p.Payload)).ToList();
+            var existing=Data.Profiles.Where(p=>!p.Archived).Select(p=>(p.Engine,p.Payload)).ToHashSet();
+            var fresh=picked.Where(p=>existing.Add((p.Engine,p.Payload))).ToList();
             if(fresh.Count==0)throw new ClientException("Все выбранные профили уже есть в списке.");
             Commit(state=>{
-                foreach(var p in fresh)
+                var applied=fresh.Select(state.Copy).ToList();
+                foreach(var item in applied)
                 {
-                    var item=state.Copy(p);
-                    state.Settings.InitializeNew(item);
-                    if(choice!=null)
-                    {
-                        if(applyDns.IsChecked==true && choice.Dns.Length>0)item.Dns=string.Join(", ",choice.Dns);
-                        if(applyRules.IsChecked==true && choice.Items.Count>0)
-                        {
-                            item.CustomRules=state.Copy(state.Rules);
-                            foreach(var q in choice.Items)
-                            {
-                                var rule=state.Copy(q);rule.Id=Guid.NewGuid();item.CustomRules.Items.Add(rule);
-                                if(rule.Action==PathChoice.Direct&&item.CustomRules.Mode==TrafficMode.All)item.CustomRules.Mode=TrafficMode.Except;
-                            }
-                        }
-                    }
-                    state.Add(item);
+                    state.Settings.InitializeNew(item);state.Add(item);
                 }
+                if(approval?.Read() is {} edit)
+                    PolicyReview.Apply(state,applied,edit.Proposal,edit.Dns,edit.Routes,edit.Direct);
                 state.Selected[fresh[0].Tab]=fresh[0].Id;
             });
             Go(fresh[0].Tab);Toast($"Добавлено профилей — {fresh.Count}. Пропущено дублей — {picked.Count-fresh.Count}.");
@@ -252,7 +233,8 @@ internal sealed partial class MainWindow
         var delay=Box(sub.RefreshHours.ToString(),3);
         var filter=Box(sub.Filter);var agent=Box(sub.UserAgent);
         var fields=V(Field("Название",title),Field("Ссылка HTTPS",url,"Путь и токен скрыты. Замена адреса применяется при следующем обновлении."),
-            auto,Gap(13),Field("Период обновления, ч",delay,"Обновляется, когда открыт клиент и нет активного сеанса."),
+            auto,Gap(13),Field("Период обновления, ч",delay,"Обновляется, когда открыт клиент и нет активного сеанса."+
+                (sub.SuggestedRefreshHours is {} h?$" Провайдер рекомендует интервал {h} ч.":"")),
             Field("Фильтр названий",filter),AgentChoice(agent),
             sub.PendingPolicy==null?null:Row("Рассмотреть изменения","DNS и правила от поставщика",()=>Push(()=>ReviewPolicy(id)),"routes","selected"),
             Caption("Управление"),ActionButton("Удалить подписку",()=>RemoveSource(id),"remove","danger"));
@@ -260,8 +242,9 @@ internal sealed partial class MainWindow
         {
             sub.Name=Validate.Text(title.Text,"Название");
             string newUrl=Subscriptions.CheckUrl(url.Password).AbsoluteUri;
+            if(Data.Subscriptions.Any(s=>s.Id!=id&&s.Url==newUrl))throw new ClientException("Подписка с этой ссылкой уже есть.");
             if(newUrl!=sub.Url)
-            {sub.ReviewedDigest=null;sub.PendingPolicy=null;sub.UsedBytes=null;sub.TotalBytes=null;sub.Expires=null;sub.LastSuccess=null;}
+            {sub.ReviewedDigest=null;sub.PendingPolicy=null;sub.UsedBytes=null;sub.TotalBytes=null;sub.Expires=null;sub.LastSuccess=null;sub.SuggestedRefreshHours=null;}
             sub.Url=newUrl;sub.AutoUpdate=auto.IsChecked==true;
             sub.RefreshHours=Validate.Number(delay.Text,"Интервал",1,168);sub.Filter=filter.Text.Trim();sub.UserAgent=Validate.Text(agent.Text,"User-Agent");
             if(refresh)Fetch(sub);
@@ -284,26 +267,58 @@ internal sealed partial class MainWindow
                 OpenSettings(2);
             },style:"danger"))));
     }
+    private sealed record PolicySelection(PolicyProposal Proposal,bool Dns,bool Routes,bool Direct);
+    private sealed record ApprovalPane(Func<PolicySelection> Read,Action Refresh);
+
+    private ApprovalPane PolicyChoices(StackPanel form,List<PolicyProposal> offers,Func<IEnumerable<Profile>> targets)
+    {
+        var option=Select(0,offers.Select((_,i)=>"Предложение "+(i+1)).ToArray());
+        var summary=Detail("");
+        var changes=Detail("","Ink");
+        var dns=Switch("Изменить обычные DNS-серверы",false);
+        var routes=Switch("Добавить правила VPN и блокировки",false);
+        var direct=Switch("Разрешить предложенные прямые маршруты",false);
+        var warning=Note("Прямые маршруты разрешают доступ в обход VPN. При необходимости клиент включит режим с исключениями только у выбранных профилей.","info","Warn","WarnTint");
+        PolicyProposal Chosen()=>offers[option.SelectedIndex];
+        void Describe()
+        {
+            changes.Text=PolicyReview.Describe(Data,targets(),Chosen());
+        }
+        void Changed()
+        {
+            var choice=Chosen();
+            dns.IsChecked=routes.IsChecked=direct.IsChecked=false;
+            bool bypass=choice.Items.Any(x=>x.Action==PathChoice.Direct);
+            summary.Text=choice.Summary();
+            dns.ShowIf(choice.Dns.Length!=0);
+            routes.ShowIf(choice.Items.Any(x=>x.Action!=PathChoice.Direct));
+            direct.ShowIf(bypass);warning.ShowIf(bypass);
+            Describe();
+        }
+        option.SelectionChanged+=(_,_)=>Changed();
+        Changed();
+        form.AddViews(Gap(14),Caption("Предложенные настройки"),offers.Count>1?option:null,Gap(8),Card(summary),Gap(12),
+            Caption("Что изменится"),changes,Gap(10),Detail("Новые правила добавляются в конец списка профиля. Приоритет ваших правил сохраняется."),Gap(10),
+            dns,routes,direct,Gap(9),warning);
+        return new(()=>new(Chosen(),dns.IsChecked==true,routes.IsChecked==true,direct.IsChecked==true),Describe);
+    }
+
     private FrameworkElement ReviewPolicy(Guid id)
     {
         var source=Data.Subscriptions.Single(x=>x.Id==id);
-        var offers=JsonSerializer.Deserialize<List<PolicyProposal>>(source.PendingPolicy!)!;
-        var option=Select(0,offers.Select((_,i)=>"Предложение "+(i+1)).ToArray());
-        var summary=Detail(offers[0].Summary());
-        option.SelectionChanged+=(_,_)=>summary.Text=offers[option.SelectedIndex].Summary();
-        var dns=Switch("Обновить DNS",false);var rules=Switch("Добавить маршруты",false);
+        if(source.PendingPolicy==null)return Editor("Проверка изменений",Note("Все предложения рассмотрены."));
+        var offers=JsonSerializer.Deserialize<List<PolicyProposal>>(source.PendingPolicy)!;
         var affected=Data.Profiles.Where(x=>x.SubscriptionId==id&&!x.Archived).ToArray();
-        string current=string.Join(", ",affected.Select(x=>x.Dns==""?Pref.DefaultDns:x.Dns).Distinct().Take(5));
-        var form=V(Note($"Серверы обновлены. Предложения касаются {affected.Length} профилей этой подписки. Общие правила останутся прежними.","lock","Accent","Tint"),
-            Gap(10),Detail("Сейчас DNS — "+current),Gap(5),Detail("Своих наборов правил — "+affected.Count(p=>p.CustomRules!=null)),
-            Gap(13),offers.Count>1?option:null,Caption("Предложено"),Card(summary),Gap(14),dns,rules,Gap(12),
-            Note("Правила добавятся в конец списка профиля. Прямые маршруты разрешают выход в интернет вне VPN. При совпадении условий сохранится ваше правило.","info","Warn","WarnTint"));
+        var form=V(Note($"Серверы обновлены. Профилей в этой подписке — {affected.Length}. Общие правила останутся прежними.","lock","Accent","Tint"));
+        var pane=PolicyChoices(form,offers,()=>affected);
         void Apply(bool yes)
         {
-            if(yes&&rules.IsChecked!=true&&dns.IsChecked!=true){Toast("Отметьте изменения или отклоните их.",true);return;}
-            Commit(state=>Subscriptions.Review(state,state.Subscriptions.Single(s=>s.Id==id),yes?offers[option.SelectedIndex]:null,dns.IsChecked==true,rules.IsChecked==true));
+            var selected=pane.Read();
+            if(yes&&!selected.Routes&&!selected.Dns&&!selected.Direct){Toast("Отметьте изменения или отклоните их.",true);return;}
+            Commit(state=>Subscriptions.Review(state,state.Subscriptions.Single(s=>s.Id==id),yes?selected.Proposal:null,selected.Dns,selected.Routes,selected.Direct));
             Go(0);Toast(yes?"Выбранные настройки применены.":"Сохранены прежние правила и DNS.");
         }
-        return Editor("Проверка изменений",form,Pair(ActionButton("Отклонить",()=>Apply(false),style:"soft"),ActionButton("Применить",()=>Apply(true),"check")));
+        return Editor("Проверка изменений",form,Pair(ActionButton("Отклонить",()=>Safe(()=>Apply(false)),style:"soft"),
+            ActionButton("Применить",()=>Safe(()=>Apply(true)),"check")));
     }
 }

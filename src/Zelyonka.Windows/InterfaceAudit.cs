@@ -56,6 +56,13 @@ internal sealed partial class MainWindow
         var fav=Find<CheckBox>(v=>AutomationProperties.GetName(v)=="Избранное");fav.IsChecked=true;
         Click("Сохранить");
         Expect("edit and favorite",app.Data.Pick(0) is {Title:"Edited sample",Favorite:true});
+        app.Go(0);
+        app.EditProfile(app.Data.Pick(0)!);Click("DNS и параметры сети");
+        Click("DNS over HTTPS и раздельный DNS");
+        Find<TextBox>(v=>v.MaxLength==1024).Text="https://resolver.example.org/dns-query";
+        Find<TextBox>(v=>v.MaxLength==20000).Text="org.example = 10.77.0.1";
+        Click("Сохранить");
+        Expect("save split DNS",app.Data.Pick(0) is {DnsHttps:"https://resolver.example.org/dns-query", SplitDns:"org.example = 10.77.0.1"});
         app.Go(3);app.OpenSettings(5);Click("Настроить приоритет");Click("Добавить правило");
         Find<TextBox>(v=>v.AcceptsReturn).Text="*.example.org\napi.example.net";
         Click("Готово");Click("Понизить приоритет");
@@ -85,6 +92,16 @@ internal sealed partial class MainWindow
         Expect("compact settings search",app.settingsSelected && app.settingsIndex==6);
         app.Go(2);app.NewRtc(true);app.Back();
         Expect("cancelled creation leaves data intact",app.Data.Profiles.Count==3 && !app.session.Busy);
+        app.Go(0);
+        var pending=app.PreviewSubscription();
+        app.Push(()=>app.ReviewPolicy(pending.Id));
+        var bypass=Find<CheckBox>(v=>AutomationProperties.GetName(v)=="Разрешить предложенные прямые маршруты");
+        Expect("subscription direct access requires explicit consent",bypass.IsChecked==false);
+        Find<CheckBox>(v=>AutomationProperties.GetName(v)=="Добавить правила VPN и блокировки").IsChecked=true;
+        Click("Применить");
+        var checkedProfile=app.Data.Profiles.Single(p=>p.SubscriptionId==pending.Id);
+        Expect("approve protected rules only",checkedProfile.CustomRules?.Items.Last().Action==PathChoice.Block &&
+            checkedProfile.CustomRules.Items.All(x=>x.Value!="office.example.net") && app.Data.Rules.Items.Count==2);
         app.CleanUp();
         return passed;
     }

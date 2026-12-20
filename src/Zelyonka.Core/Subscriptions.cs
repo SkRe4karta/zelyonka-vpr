@@ -76,8 +76,8 @@ public static class Subscriptions
             var result=XrayImport.Parse(Encoding.UTF8.GetString(buffer,0,read));
             if(response.Headers.TryGetValues("subscription-userinfo",out var values))
                 ParseInfo(source,string.Join(";",values));
-            if (response.Headers.TryGetValues("profile-update-interval",out var hours) && source.LastSuccess==null &&
-                int.TryParse(hours.FirstOrDefault(),out var h)) source.RefreshHours=Math.Clamp(h,1,168);
+            source.SuggestedRefreshHours=response.Headers.TryGetValues("profile-update-interval",out var hours) &&
+                int.TryParse(hours.FirstOrDefault(),out var h) && h is >=1 and <=168?h:null;
             return result;
         }
         throw new ClientException("Слишком много перенаправлений.");
@@ -140,30 +140,15 @@ public static class Subscriptions
         return new(added,updated,archived,input.Warnings.Count);
     }
 
-    public static void Review(ClientState state,Subscription source,PolicyProposal? choice,bool dns,bool routes)
+    public static void Review(ClientState state,Subscription source,PolicyProposal? choice,bool dns,bool routes,bool direct)
     {
         if(source.PendingPolicy==null) return;
         if(choice!=null)
         {
-            foreach(var profile in state.Profiles.Where(x=>x.SubscriptionId==source.Id&&!x.Archived))
-            {
-                if(dns && choice.Dns.Length!=0) profile.Dns=string.Join(", ",choice.Dns);
-                if(routes && choice.Items.Count!=0)
-                {
-                    profile.CustomRules ??= state.Copy(state.Rules);
-                    foreach(var proposed in choice.Items)
-                    {
-                        proposed.Normalize();
-                        if(profile.CustomRules.Items.Any(x=>x.Kind==proposed.Kind && x.Value==proposed.Value &&
-                            x.Transport==proposed.Transport && x.PortRange==proposed.PortRange)) continue;
-                        var copy=state.Copy(proposed);
-                        copy.Id=Guid.NewGuid();
-                        if(copy.Action==PathChoice.Direct && profile.CustomRules.Mode==TrafficMode.All)
-                            profile.CustomRules.Mode=TrafficMode.Except;
-                        profile.CustomRules.Items.Add(copy);
-                    }
-                }
-            }
+            var current=JsonSerializer.Deserialize<List<PolicyProposal>>(source.PendingPolicy)!;
+            if(!current.Any(x=>JsonSerializer.Serialize(x)==JsonSerializer.Serialize(choice)))
+                throw new ClientException("Состав предложений изменился. Откройте проверку заново.");
+            PolicyReview.Apply(state,state.Profiles.Where(x=>x.SubscriptionId==source.Id&&!x.Archived),choice,dns,routes,direct);
         }
         source.ReviewedDigest=XrayImport.Digest(source.PendingPolicy);
         source.PendingPolicy=null;

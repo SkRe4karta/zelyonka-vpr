@@ -177,7 +177,7 @@ internal sealed partial class MainWindow
         var group=V(Row("Добавить источник","HTTPS, файл или текст",()=>AddProfile(0),"plus","selected"),Gap(12));
         foreach(var sub in Data.Subscriptions)
         {
-            var stats=Data.Profiles.Count(p=>p.SubscriptionId==sub.Id&&!p.Archived)+" узлов  ·  "+
+            var stats="Узлов — "+Data.Profiles.Count(p=>p.SubscriptionId==sub.Id&&!p.Archived)+"  ·  "+
                 (sub.LastSuccess?.LocalDateTime.ToString("dd MMM HH:mm")??"Пока не загружено");
             if(sub.TotalBytes is long total)stats+=$"\n{(sub.UsedBytes??0)/1073741824d:F1} из {total/1073741824d:F1} ГБ";
             if(sub.Expires is DateTimeOffset expires)stats+="  ·  до "+expires.LocalDateTime.ToString("dd.MM.yyyy");

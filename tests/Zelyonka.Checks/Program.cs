@@ -113,7 +113,7 @@ static partial class Checks
             var profile=state.Profiles.Single();
             profile.Alias="Local";profile.Favorite=true;
             Expect(sub.PendingPolicy!=null && profile.Dns=="");
-            Subscriptions.Review(state,sub,first.Proposals.Single(),true,true);
+            Subscriptions.Review(state,sub,first.Proposals.Single(),true,true,true);
             Expect(profile.Dns=="1.1.1.1" && profile.CustomRules!.Effective().Count()==1 && state.Rules.Items.Count==0);
             Subscriptions.Merge(state,sub,XrayImport.Parse(SubscriptionJson.Replace("12345678","12345679")));
             Expect(sub.PendingPolicy==null && state.Profiles.Single().Alias=="Local" && profile.Favorite);

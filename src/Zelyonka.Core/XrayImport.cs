@@ -25,7 +25,7 @@ public sealed class PolicyProposal
     public int Unsupported { get; set; }
     public string Summary() => string.Join(Environment.NewLine,
         (Dns.Length > 0 ? new[] { "DNS → " + string.Join(", ", Dns) } : [])
-        .Concat(Items.Select(r => $"{r.Value} → " + (r.Action switch { PathChoice.Block => "Блокировать", PathChoice.Direct => "Напрямую", _ => "VPN" })))
+        .Concat(Items.Select(r => $"{r.Value}{(r.Kind==RuleKind.DomainTree?" и поддомены":"")} → " + (r.Action switch { PathChoice.Block => "Блокировать", PathChoice.Direct => "Напрямую", _ => "VPN" })))
         .Concat(Unsupported > 0 ? new[] { $"Пропущено несовместимых условий — {Unsupported}" } : []));
 }
 

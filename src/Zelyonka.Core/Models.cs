@@ -67,7 +67,7 @@ public sealed class Preferences
     public int DefaultKeepalive { get; set; } = 25;
     public bool DefaultPsk { get; set; } = true;
     public int SubscriptionHours { get; set; } = 24;
-    public bool AutoRefreshNew { get; set; }
+    public bool AutoRefreshNew { get; set; } = true;
     public void InitializeNew(Profile p)
     {
         p.Access=DefaultAccess;
@@ -142,6 +142,7 @@ public sealed class Subscription
     public string Name { get; set; } = "";
     public string Url { get; set; } = "";
     public int RefreshHours { get; set; } = 24;
+    public int? SuggestedRefreshHours { get; set; }
     public bool AutoUpdate { get; set; }
     public string UserAgent { get; set; } = "zelyonka-vpr/0.1";
     public string Filter { get; set; } = "";
