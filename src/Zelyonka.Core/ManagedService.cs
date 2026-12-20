@@ -80,6 +80,9 @@ public static class ManagedService
         if (current.Id != edited.Id || current.ServerId != edited.ServerId || current.Engine != Engine.OlcRtc ||
             edited.Engine != Engine.OlcRtc || edited.Rtc == null || current.Rtc == null)
             throw new ClientException("Встреча не принадлежит этой службе.");
+        if (current.Rtc.Guest != edited.Rtc.Guest || current.Rtc.WireProfileId != edited.Rtc.WireProfileId ||
+            current.Rtc.WirePort != edited.Rtc.WirePort)
+            throw new ClientException("Для смены ядра или привязки WireGuard установите отдельную службу встречи.");
         var copy = new ClientState().Copy(edited.Rtc);
         current.PendingMeeting = new(copy, edited.Alias, Digest(Config(copy)));
     }

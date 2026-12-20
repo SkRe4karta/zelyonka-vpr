@@ -27,7 +27,7 @@ internal sealed class SessionController : IDisposable
     internal Guid? ProfileId => current.ProfileId;
     internal bool RecoverProxy() => SystemProxy.Recover();
 
-    internal void Start(Profile profile, Preferences settings, RoutingPolicy policy)
+    internal void Start(Profile profile, Preferences settings, RoutingPolicy policy, Profile? guestWire = null)
     {
         lock (gate)
         {
@@ -35,7 +35,7 @@ internal sealed class SessionController : IDisposable
                 throw new ClientException("Уже есть активное подключение.");
             active = new CancellationTokenSource();
             var token = active.Token;
-            var request = new SessionRequest(profile, settings, policy, false);
+            var request = new SessionRequest(profile, settings, policy, false, guestWire);
             current = new(ConnectionStage.Starting, "Подготовка", null, profile.Id, profile.Access, settings.LocalPort);
             pending = Task.Run(() => Run(request, token));
         }

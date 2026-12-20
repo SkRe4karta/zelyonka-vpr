@@ -7,10 +7,14 @@ namespace Zelyonka.Core;
 public sealed class CoreKit(string root)
 {
     public const string Xray = "xray.exe", Awg = "zv-awg.exe", Wintun = "wintun.dll", Rtc = "olcrtc.exe",
-        RtcServer = "olcrtc-linux-amd64", AwgServer = "amneziawg-go";
+        RtcServer = "olcrtc-linux-amd64", AwgServer = "amneziawg-go",
+        Guest = "zv-telemost.exe", GuestServer = "zv-telemost-linux-amd64";
+    public static string MeetingFile(Profile p) => p.Rtc?.Guest == true ? Guest : Rtc;
     public static string EngineFile(Engine engine) => engine == Engine.AmneziaWG ? Awg : Xray;
     private static readonly Dictionary<string, string> Pinned = new()
     {
+        [Guest] = "C27DB0A0648006C2A3A2F48D6844671D72D5023E7C0F6A7D50EC4F66610E57AE",
+        [GuestServer] = "63FC7A3D2C3B321F64AF4233F375AF2328ED579251C93E96EB1306A99E3C27FC",
         [Xray] = "1CA7A2CF61BA2C5D20B21A80D405B57933939751081CB289F07BD8DDF7CC3185",
         [Wintun] = "E5DA8447DC2C320EDC0FC52FA01885C103DE8C118481F683643CACC3220DAFCE",
         [Awg] = "C4BBCE32FA182C8C4BEC1131892DA2DC5343F5E4B314E3E649384B34E6F85FB1",
@@ -41,7 +45,7 @@ public sealed class CoreKit(string root)
 
     public ProcessStartInfo StartInfo(string file, params string[] args)
     {
-        if (file != Xray && file != Awg && file != Rtc)
+        if (file != Xray && file != Awg && file != Rtc && file != Guest)
             throw new ClientException("Ядро не поддерживается в Windows.");
         var info = new ProcessStartInfo(Location(file))
         {

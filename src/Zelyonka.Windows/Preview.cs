@@ -92,6 +92,12 @@ internal static class Preview
             wg.Region = country;
             wg.ServerId = server.Id;
             wg.UseServerAddress = true;
+            if (wg.Engine == Engine.WireGuard)
+            {
+                wg.Managed = true;
+                wg.ServiceRunning = true;
+                wg.ServiceDigest = new string('a', 64);
+            }
             s.Profiles.Add(wg);
         }
         s.Rules.Mode = TrafficMode.Except;
@@ -210,7 +216,7 @@ internal static class Preview
             throw new InvalidOperationException("Audit helper failed: " + result.Problem);
         var ui = MainWindow.AuditInterface(restored);
         File.WriteAllText(Path.Combine(folder, "audit.log"), "PASS CurrentUser DPAPI, backup rotation, integrity, WFP native layouts, named pipe IPC, broker validation-only mode\n" +
-            "PASS Native WFP application identifiers for all three Windows cores and loopback interface LUID\n" +
+            "PASS Native WFP application identifiers for all four Windows engines and loopback interface LUID\n" +
             "PASS Port ownership and rejection of foreign listeners\nPASS Meeting reconnect, refusal and conference end handling\n" +
             string.Join("\n", ui.Select(msg => "PASS UI " + msg)));
     }

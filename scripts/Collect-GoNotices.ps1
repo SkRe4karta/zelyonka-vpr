@@ -10,7 +10,7 @@ $modules = @{}
 $notices = [System.Text.StringBuilder]::new()
 $null = $notices.AppendLine('Go runtime and linked dependency notices').AppendLine()
 $null = $notices.AppendLine([IO.File]::ReadAllText((Join-Path $root 'LICENSE')))
-foreach ($file in 'xray.exe', 'zv-awg.exe', 'olcrtc.exe', 'olcrtc-linux-amd64', 'amneziawg-go') {
+foreach ($file in 'xray.exe', 'zv-awg.exe', 'olcrtc.exe', 'olcrtc-linux-amd64', 'amneziawg-go', 'zv-telemost.exe', 'zv-telemost-linux-amd64') {
     $metadata = go version -m -json (Join-Path $Cores $file) | ConvertFrom-Json
     $null = $notices.AppendLine().AppendLine("$file ($($metadata.GoVersion))")
     foreach ($dep in $metadata.Deps) {

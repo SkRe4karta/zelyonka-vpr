@@ -114,6 +114,25 @@ internal sealed class Deployment(IPAddress address, string pin, CoreKit kit)
         return new($"Подтверждено · inet {target} · UDP {profile.Port} · {profile.TunnelName}");
     }
 
+    internal async Task<Outcome> GuestTrial(Input input, string task, CancellationToken ct)
+    {
+        var action = task switch
+        {
+            "rtc-guest" => GuestTrialAction.Start, "rtc-restore" => GuestTrialAction.Restore,
+            "rtc-check" => GuestTrialAction.Check, _ => throw new ClientException("Нет такой операции.")
+        };
+        if (input.Engine != "rtc" || action != GuestTrialAction.Check && !input.Confirm)
+            throw new ClientException("Подтвердите временную смену службы Телемоста.");
+        var state = vault.Load();
+        var server = Target(state);
+        var original = state.Profiles.Single(p => p.Engine == Engine.OlcRtc && p.ServerId == server.Id);
+        var wire = state.Profiles.Single(p => GuestChannel.Eligible(p) && p.ServerId == server.Id);
+        bool guest = await RemoteHost.GuestTrialAsync(server, input.Secret, original, wire, action, kit, ct);
+        return new(guest ? "Гость Телемоста активен. Таймер возврата работает. SHA-256 проверен." :
+            "Штатное ядро olcRTC активно. SHA-256 проверен. Временная конфигурация отключена.",
+            Ok: action == GuestTrialAction.Check || guest == (action == GuestTrialAction.Start));
+    }
+
     internal async Task<Outcome> Conference(Input input, string task, CancellationToken ct)
     {
         var state = vault.Load();

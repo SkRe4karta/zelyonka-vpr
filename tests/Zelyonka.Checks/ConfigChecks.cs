@@ -134,6 +134,33 @@ static partial class Checks
             foreach (RtcTransport t in Enum.GetValues<RtcTransport>())
                 foreach (bool server in new[] { true, false })
                 {
+                    if (t == RtcTransport.TelemostWireGuard)
+                    {
+                        Check($"Telemost guest protocol and provider {service} {(server ? "srv" : "cnc")}", () =>
+                        {
+                            var opt = new RtcOptions
+                            {
+                                Key = RtcConfig.NewKey(), Room = "12345678901234", Udp = true, Frames = 30, BatchSize = 8,
+                                WirePort = 51820, WireProfileId = Guid.NewGuid(), Service = service, Transport = t
+                            };
+                            if (service != ServiceKind.Telemost)
+                            {
+                                Reject(() => RtcConfig.Build(opt, server ? null : bridge));
+                                return;
+                            }
+                            using var locked = kit.OpenVerified(CoreKit.Guest);
+                            using var exe = Process.Start(kit.StartInfo(CoreKit.Guest, server ? "--check-srv" : "--check-cnc"))!;
+                            exe.StandardInput.Write(RtcConfig.Build(opt, server ? null : bridge));
+                            exe.StandardInput.Close();
+                            if (!exe.WaitForExit(5000))
+                            {
+                                exe.Kill();
+                                throw new TimeoutException();
+                            }
+                            Expect(exe.ExitCode == 0);
+                        });
+                        continue;
+                    }
                     if (service == ServiceKind.WbStream && t == RtcTransport.DataChannel)
                         continue;
                     Check($"olcRTC load and validate {service} {t} {(server ? "srv" : "cnc")}", () =>

@@ -58,7 +58,7 @@ internal sealed class TransportHost : IAsyncDisposable
             collectors.Add(metrics.Collect(child.StandardOutput.BaseStream));
         else
             _ = Drain(child.StandardOutput.BaseStream);
-        if (name == CoreKit.Rtc)
+        if (name is CoreKit.Rtc or CoreKit.Guest)
         {
             meeting = child;
             observations = metrics?.Collect(child.StandardError.BaseStream) ?? signals.ObserveAsync(child.StandardError.BaseStream);
@@ -103,12 +103,24 @@ internal sealed class TransportHost : IAsyncDisposable
         }
         catch (SocketException) { throw new ClientException($"Порт {port} занят. Измените его в разделе «DNS и сеть»."); }
     }
-    internal async Task StartRtc(RtcOptions options, LocalBridge bridge, CancellationToken cancel)
+    internal async Task StartRtc(Profile profile, LocalBridge bridge, CancellationToken cancel, Profile? wire = null, int reserved = 0)
     {
+        var options = profile.Rtc ?? throw new ClientException("Проверьте параметры встречи.");
+        LocalBridge socks = bridge;
+        (Profile Profile, string Json)? inner = null;
+        if (options.Guest)
+        {
+            GuestChannel.RequirePair(profile, wire);
+            bridge = NewBridge(socks.Port);
+            if (bridge.Port == reserved) throw new ClientException("Совпали локальные порты. Подключитесь ещё раз.");
+            RequirePort(bridge.Port);
+            inner = GuestChannel.Build(profile, wire!, socks, bridge.Port);
+            await kit.ValidateAsync(Engine.WireGuard, inner.Value.Json, cancel);
+        }
         string name = "zv-room-" + Guid.NewGuid().ToString("N");
         using var pipe = new NamedPipeServerStream(name, PipeDirection.Out, 1, PipeTransmissionMode.Byte,
             PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly, 0, 8192);
-        var process = Start(CoreKit.Rtc, @"\\.\pipe\" + name);
+        var process = Start(CoreKit.MeetingFile(profile), @"\\.\pipe\" + name);
         process.StandardInput.Close();
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancel);
         timeout.CancelAfter(TimeSpan.FromSeconds(15));
@@ -130,10 +142,14 @@ internal sealed class TransportHost : IAsyncDisposable
         }
         catch (OperationCanceledException) when (!cancel.IsCancellationRequested)
         {
-            throw new ClientException("olcRTC не прочитал параметры встречи.");
+            throw new ClientException("Ядро не прочитало параметры встречи.");
         }
         meetingPort = bridge.Port;
-        await RequireReady(() => ListenerOwner.IsReady(bridge.Port, process.Id), TimeSpan.FromSeconds(70), "Не удалось открыть канал olcRTC. Проверьте встречу и сервер.", cancel);
+        await RequireReady(() => ListenerOwner.IsReady(bridge.Port, process.Id), TimeSpan.FromSeconds(70),
+            options.Guest ? "Второй гость Телемоста не ответил. Сверьте ключ, встречу и службу на VPS." :
+            "Не удалось открыть канал olcRTC. Проверьте встречу и сервер.", cancel);
+        if (inner is { } wg)
+            await StartXray(wg.Profile, metrics == null ? wg.Json : LabSignals.DebugJson(wg.Json), socks.Port, cancel);
     }
     internal async Task StartXray(Profile profile, string json, int port, CancellationToken cancel)
     {

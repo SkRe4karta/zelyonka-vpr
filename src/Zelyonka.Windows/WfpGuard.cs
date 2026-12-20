@@ -62,7 +62,7 @@ internal sealed partial class WfpGuard : IDisposable
                             Add(family, Permit, 15, WfpStep.Discovery, new Condition(Protocol, U8, 58), new Condition(LocalPort, U16, type));
                     AllowApp(family, kit.Location(CoreKit.EngineFile(profile.Engine)), 14, WfpStep.Core, []);
                     if (profile.Engine == Engine.OlcRtc)
-                        AllowApp(family, kit.Location(CoreKit.Rtc), 14, WfpStep.Conference, []);
+                        AllowApp(family, kit.Location(CoreKit.MeetingFile(profile)), 14, WfpStep.Conference, []);
                     // No raw DNS fallback to the physical network through a direct exception.
                     foreach (int port in new[] { 53, 853 })
                         Add(family, Block, 10, WfpStep.Dns, new Condition(RemotePort, U16, port));

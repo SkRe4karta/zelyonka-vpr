@@ -15,6 +15,8 @@ internal sealed class MeetingSignals
     private static readonly (byte[] Marker, MeetingPhase Phase)[] Patterns =
     [
         ("refused: reason="u8.ToArray(), MeetingPhase.Refused),
+        ("guest admission refused"u8.ToArray(), MeetingPhase.Refused),
+        ("guest authenticated peer"u8.ToArray(), MeetingPhase.Open),
         ("Client link reported conference end:"u8.ToArray(), MeetingPhase.Ended),
         (" - tearing down smux session"u8.ToArray(), MeetingPhase.Recovering),
         ("client reconnect attempt="u8.ToArray(), MeetingPhase.Recovering),

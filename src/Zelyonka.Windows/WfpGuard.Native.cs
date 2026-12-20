@@ -11,7 +11,7 @@ internal sealed partial class WfpGuard
     // engine, register a filter or create an interface.
     internal static void AuditBindings(CoreKit kit)
     {
-        foreach (string file in new[] { CoreKit.Xray, CoreKit.Awg, CoreKit.Rtc })
+        foreach (string file in new[] { CoreKit.Xray, CoreKit.Awg, CoreKit.Rtc, CoreKit.Guest })
         {
             using var locked = kit.OpenVerified(file);
             Check(FwpmGetAppIdFromFileName0(kit.Location(file), out var id), WfpStep.AppPath);

@@ -216,7 +216,8 @@ internal sealed class Laptop
             "import" when !live => "--lab-import " + server,
             "sync" when !live => "--lab-rtc-sync " + server,
             "bridge" when !live => "--lab-bridge " + server + " rtc",
-            "wg" or "awg" or "rtc" or "xray" => (live ? "--lab-adapter " : "--lab-check ") + server + " " + mode,
+            "transfer" when live => "--lab-transfer " + server + " guest",
+            "wg" or "awg" or "rtc" or "xray" or "guest" => (live ? "--lab-adapter " : "--lab-check ") + server + " " + mode,
             _ => throw new ClientException("Нет такой операции.")
         };
         byte[]? data = null;

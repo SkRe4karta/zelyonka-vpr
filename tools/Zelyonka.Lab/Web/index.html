@@ -34,6 +34,7 @@
 <h2><span>↗</span>Трафик с ноутбука</h2>
 <p>Для собственных профилей проверяется ключ SSH через туннель без авторизации. Один запрос HTTPS к 1.1.1.1 проверяет выход в интернет. Адаптеры и прокси Windows не меняются.</p>
 <div class="actions"><button data-run="pc-wg">Тест WireGuard</button><button data-run="pc-awg">Тест AmneziaWG</button><button data-run="pc-rtc">Тест olcRTC</button><button data-run="pc-xray">Тест Xray по ссылке выше</button></div>
+<div class="actions"><button data-run="pc-guest">Проверить Телемост + WireGuard</button></div>
 <output role="status"></output>
 </section>
 <section @ADAPTER_TESTS@>
@@ -41,6 +42,8 @@
 <p>На время теста весь внешний трафик IPv4 ноутбука пойдёт через выбранный VPN. Включатся Wintun и WFP. Локальная сеть останется доступна. Отключение по таймеру или при завершении проверки.</p>
 <label><input id="live" type="checkbox"> Разрешаю временно изменить сеть ноутбука для одного теста</label>
 <div class="actions"><button data-run="live-wg">VPN WireGuard</button><button data-run="live-awg">VPN AmneziaWG</button><button data-run="live-rtc">VPN Телемост</button><button data-run="live-xray">VPN Xray из подписки</button></div>
+<p>Для нового режима сначала запустите гостя на VPS. Нагрузочный тест дополнительно скачает 1344 КиБ, отправит 32 КиБ нулевых данных в Cloudflare и проверит HTTPS у Google.</p>
+<div class="actions"><button data-run="live-guest">VPN Телемост + WireGuard</button><button data-run="live-transfer">Нагрузка через Телемост</button></div>
 <output role="status"></output>
 </section>
 <section id="server">
@@ -65,6 +68,8 @@
 <div id="rtc-tools" hidden>
 <div @LAPTOP_TESTS@ class="actions"><button data-run="measure-bridge">Сопоставить HTTPS ноутбука и VPS</button></div>
 <label><input id="rtc-ok" type="checkbox"> Разрешаю перезапуск службы olcRTC. Ссылка и ключ останутся прежними.</label>
+<p>Гостевой режим временно заменит процесс olcRTC. Пакеты пойдут в WireGuard на том же VPS. Автоматический возврат через 12 минут. До возврата не меняйте канал и не перезапускайте исходную службу.</p>
+<div class="actions"><button data-run="rtc-guest">Запустить гостя на 12 минут</button><button data-run="rtc-check">Проверить гостя</button><button data-run="rtc-restore">Восстановить olcRTC</button></div>
 <div class="actions"><button data-run="rtc-restart">Перезапустить olcRTC</button><button data-run="rtc-ice">Выбрать внешний IPv4 для ICE</button><button data-run="rtc-auto">Вернуть автоматический ICE</button></div>
 <div class="actions"><button data-run="rtc-data">DataChannel</button><button data-run="rtc-sei">SEI</button><button data-run="rtc-video">VideoChannel · QR</button>
 <button data-run="rtc-light">VP8 · 20 кадров</button><button data-run="rtc-single">VP8 · 25 кадров</button><button data-run="rtc-small">VP8 · 384 байта</button><button data-run="rtc-vp8">VP8 · 30 кадров</button><button data-run="rtc-60">VP8 · 60 кадров</button></div>

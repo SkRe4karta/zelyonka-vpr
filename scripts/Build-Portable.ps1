@@ -12,7 +12,7 @@ if (!$IsWindows -or ![Environment]::Is64BitProcess) { throw 'Use PowerShell 7 x6
 if (Test-Path -LiteralPath $stage) { throw "Folder $stage already exists. Supply a new -Label." }
 Push-Location -LiteralPath $repo
 try {
-    foreach ($item in 'LICENSE','LICENSE-Wintun','LICENSE-amneziawg-go','LICENSE-olcRTC','NOTICE-olcRTC','NOTICE-Go.txt') {
+    foreach ($item in 'LICENSE','LICENSE-Wintun','LICENSE-amneziawg-go','LICENSE-olcRTC','LICENSE-Telemost','NOTICE-olcRTC','NOTICE-Go.txt') {
         if (!(Test-Path -LiteralPath "$repo/artifacts/cores/$item" -PathType Leaf)) { throw 'Run Prepare-Cores.ps1 first.' }
     }
     & "$PSScriptRoot/Check.ps1" -WithCores -Offline:$Offline -Loopback:$Loopback
@@ -70,7 +70,7 @@ try {
     $hashes = [ordered]@{}
     foreach ($file in (Get-ChildItem -LiteralPath $folder -Recurse -File | Sort-Object FullName)) {
         $relative = [IO.Path]::GetRelativePath($folder, $file.FullName).Replace('\','/')
-        if ($relative -cnotmatch '^(Zelyonka\.exe|START\.md|THIRD-PARTY\.md|scripts/xray-awg\.patch|licenses/[\w.-]+|cores/(?:LICENSE[\w.-]*|NOTICE[\w.-]*|xray\.exe|zv-awg\.exe|olcrtc\.exe|wintun\.dll|olcrtc-linux-amd64|amneziawg-go))$') {
+        if ($relative -cnotmatch '^(Zelyonka\.exe|START\.md|THIRD-PARTY\.md|scripts/xray-awg\.patch|licenses/[\w.-]+|cores/(?:LICENSE[\w.-]*|NOTICE[\w.-]*|xray\.exe|zv-awg\.exe|olcrtc\.exe|wintun\.dll|olcrtc-linux-amd64|zv-telemost\.exe|zv-telemost-linux-amd64|amneziawg-go))$') {
             throw "Unexpected file $relative in output"
         }
         $hashes[$relative] = (Get-FileHash -LiteralPath $file.FullName).Hash.ToLowerInvariant()

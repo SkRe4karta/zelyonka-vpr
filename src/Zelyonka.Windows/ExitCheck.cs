@@ -18,7 +18,7 @@ internal static class ExitCheck
         catch (Exception e) when (e is HttpRequestException or OperationCanceledException or IOException or InvalidDataException)
         {
             ct.ThrowIfCancellationRequested();
-            throw new ClientException("Сеанс olcRTC открыт, но проверка HTTPS через Телемост не прошла. Проверьте канал встречи и доступ VPS к 1.1.1.1.", false);
+            throw new ClientException("Встреча открыта, но проверка HTTPS через Телемост не прошла. Проверьте канал встречи и доступ VPS к 1.1.1.1.", false);
         }
     }
 

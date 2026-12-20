@@ -70,8 +70,8 @@ internal sealed partial class MainWindow
             if (Previewing)
                 throw new ClientException("Сетевые функции в просмотре отключены.");
             var bridge = p.Engine == Engine.OlcRtc ? LocalBridge.Ephemeral(settings.LocalPort == 19117 ? 19118 : 19117) : null;
-            _ = XrayConfig.Build(copy, settings, policy, bridge, kit.Location(CoreKit.Rtc));
-            session.Start(copy, settings, policy);
+            _ = XrayConfig.Build(copy, settings, policy, bridge, kit.Location(CoreKit.MeetingFile(copy)));
+            session.Start(copy, settings, policy, GuestChannel.Resolve(Data, copy));
         });
     }
     private void Disconnect()

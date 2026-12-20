@@ -21,6 +21,7 @@ public sealed class DeployChoice
     public int Keepalive { get; set; } = 25;
     public bool UsePsk { get; set; } = true;
     public string AwgExtras { get; set; } = "";
+    public Profile? GuestWire { get; set; }
     public RtcOptions? Meeting
     {
         get; set;
@@ -42,6 +43,7 @@ public sealed class HostReport
         return string.Join("\n", new[]{
             Platform+" · x86-64  /  systemd",
             $"Новая служба {plan.Profile.TunnelName}.service",
+            plan.Profile.Rtc is { Guest: true } g ? $"Гость Телемоста передаёт пакеты локальному WireGuard на 127.0.0.1:{g.WirePort}. Новый внешний порт не открывается." : null,
             "/etc/zelyonka-vpr/"+plan.Profile.TunnelName,
             wire?$"UDP {plan.Profile.Port} · {plan.Profile.Network}":$"Сервис — {plan.Profile.TypeLabel}. Убедитесь, что обе стороны могут войти во встречу.",
             wire?"Добавятся правила iptables для порта, пересылки и NAT. Проверьте также внешний файрвол VPS.":null,
@@ -99,6 +101,8 @@ public sealed class ProvisionPlan
                 throw new ClientException("Сначала укажите параметры встречи.");
             var rtc = RtcConfig.Create(input.Name, input.Meeting);
             rtc.ServerId = server.Id;
+            if (input.Meeting.Guest)
+                GuestChannel.RequirePair(rtc, input.GuestWire);
             return new ProvisionPlan(rtc, RtcConfig.Build(input.Meeting));
         }
         if (input.Engine is not (Engine.WireGuard or Engine.AmneziaWG))
@@ -289,7 +293,8 @@ public sealed class ProvisionPlan
             TextEntry("unit", Unit());
             if (Kind is "rtc" or "awg")
             {
-                using var binary = kit.OpenVerified(Kind == "rtc" ? CoreKit.RtcServer : CoreKit.AwgServer);
+                var serverCore = Profile.Rtc?.Guest == true ? CoreKit.GuestServer : CoreKit.RtcServer;
+                using var binary = kit.OpenVerified(Kind == "rtc" ? serverCore : CoreKit.AwgServer);
                 Entry("engine", binary);
             }
             if (Kind == "awg")

@@ -7,7 +7,7 @@ internal sealed partial class MainWindow
     private static readonly string[] ProviderLabels = ["Яндекс Телемост", "Jitsi Meet", "WB Stream"];
     private void NewRtc(bool auto = false) => Keep(() => MeetingForm(null, auto));
     private void EditRtc(Profile p) => Keep(() => MeetingForm(p, false));
-    private FrameworkElement MeetingForm(Profile? source, bool auto)
+    private FrameworkElement MeetingForm(Profile? source, bool auto, bool previewGuest = false)
     {
         var old = source == null ? null : Data.Copy(source);
         var options = old?.Rtc ?? new RtcOptions
@@ -65,7 +65,27 @@ internal sealed partial class MainWindow
         automatic.AddViews(create, Gap(13));
         var method = new Border();
         var keyHint = Detail("");
-        var channel = Select((int)options.Transport, "VP8", "DataChannel · Jitsi", "SEI");
+        var channel = Select(options.Guest ? 0 : (int)options.Transport, "VP8", "DataChannel · Jitsi", "SEI");
+        var wires = Data.Profiles.Where(GuestChannel.Eligible)
+            .Where(w => old == null || w.Id == options.WireProfileId && w.ServerId == old.ServerId).ToArray();
+        var picker = Select(0, wires.Length == 0 ? ["Нет доступных профилей"] :
+            wires.Select(w => $"{Friendly(w)}  ·  UDP {w.Port}").ToArray());
+        picker.IsEnabled = old == null && wires.Length > 0;
+        var guest = Switch("Телемост + WireGuard  ·  тестовый режим", options.Guest || previewGuest, _ => refreshMeeting?.Invoke());
+        guest.IsEnabled = old == null;
+        if (options.Guest) service.IsEnabled = false;
+        bool ViaGuest() => service.SelectedIndex == 0 && guest.IsChecked == true;
+        var guestField = V(guest, Gap(8));
+        var linked = V(Field("WireGuard на VPS", picker, "Два гостя подключаются по ссылке. Понадобится отдельная служба на том же VPS. Камера и микрофон не используются."),
+            wires.Length > 0 ? null : V(
+                Detail(old == null ? "Для начала установите обычный WireGuard из клиента." : "Верните связанный профиль WireGuard из архива.", "Warn"), Gap(10),
+                old == null ? ActionButton("Установить WireGuard", () => NewWire(Engine.WireGuard), "plus", "soft") : null, Gap(10)));
+        var roleField = Field("Сервер olcRTC", role);
+        var mediaFps = Box(options.Guest ? options.Frames.ToString() : "30", 2);
+        var mediaBatch = Box(options.Guest ? options.BatchSize.ToString() : "8", 2);
+        var guestNetwork = V(Pair(Field("Кадры в секунду", mediaFps, "10–60"), Field("Размер пакета", mediaBatch, "1–16")),
+            Note("WireGuard использует MTU 1280. Пакеты идут через встречу без прямого подключения к UDP-порту VPS. Поддерживаются TCP и UDP.", "lock", "Accent", "Tint"));
+        var guestHealth = V(Note("Перед включением адаптера клиент проверит передачу крупного пакета и HTTPS. Если гость перестанет отвечать, канал закроется. Настройки повторного подключения действуют для всего сеанса.", "info"));
         var fps = Box(options.Frames.ToString(), 3);
         var batch = Box(options.BatchSize.ToString(), 3);
         var flows = Box(options.UdpFlows.ToString(), 5);
@@ -81,9 +101,9 @@ internal sealed partial class MainWindow
         var timeout = Box(options.Timeout.ToString(), 3);
         var limit = Box(options.Failures.ToString(), 2);
         var duration = Box(options.SessionMinutes.ToString(), 5);
-        var meeting = V(Field("Сервис видеосвязи", service), method, automatic, manual,
-            old == null ? Field("Сервер olcRTC", role) : null,
-            Field("Название профиля", name), Field("Общий ключ olcRTC", Between(key, newKey.MarginOf(6, 0, 0, 0))).MarginOf(0, 0, 0, 4), keyHint);
+        var meeting = V(Field("Сервис видеосвязи", service), guestField, linked, method, automatic, manual,
+            roleField, Field("Название профиля", name),
+            Field("Общий ключ встречи", Between(key, newKey.MarginOf(6, 0, 0, 0))).MarginOf(0, 0, 0, 4), keyHint);
         var network = V(Field("Канал WebRTC", channel, "Для Телемоста используется VP8. Перед запуском VPN клиент проверит HTTPS через встречу. Для WB Stream доступны VP8 и SEI."),
             Pair(Field("Кадров в секунду", fps), Field("Размер пакета", batch)),
             Field("DNS самого olcRTC", resolver, "IP и порт сервера разрешения имён, отдельно от DNS адаптера."),
@@ -101,8 +121,8 @@ internal sealed partial class MainWindow
             pane.Child = i switch
             {
                 0 => meeting,
-                1 => network,
-                _ => health
+                1 => ViaGuest() ? guestNetwork : network,
+                _ => ViaGuest() ? guestHealth : health
             };
             modes.Child = Segments(["Встреча", "Сеть", "Связь"], i, Show);
         }
@@ -110,6 +130,13 @@ internal sealed partial class MainWindow
         void DrawMeeting()
         {
             bool tm = service.SelectedIndex == 0;
+            bool useGuest = ViaGuest();
+            guestField.ShowIf(tm && (old == null || options.Guest));
+            linked.ShowIf(useGuest);
+            roleField.ShowIf(old == null && !useGuest);
+            if (old == null && useGuest && name.Text == ProviderLabels[0]) name.Text = "Телемост + WireGuard";
+            if (old == null && !useGuest && name.Text == "Телемост + WireGuard") name.Text = ProviderLabels[service.SelectedIndex];
+            if (useGuest && old == null && role.SelectedIndex != 0) role.SelectedIndex = 0;
             if (tm) channel.SelectedIndex = 0;
             channel.IsEnabled = !tm;
             fps.IsEnabled = batch.IsEnabled = channel.SelectedIndex != 1;
@@ -126,10 +153,11 @@ internal sealed partial class MainWindow
             keyHint.Text = install ? "Сгенерирован отдельный ключ. Установщик настроит обе стороны." :
                 "Ключ должен совпадать с сервером. Введите 64 символа в шестнадцатеричном формате.";
             next.Content = install ? "Далее  ·  Выбрать VPS" : old?.Managed == true ? "Обновить встречу на VPS" : "Сохранить профиль";
+            if (useGuest && old == null) next.Content = "Далее  ·  VPS профиля WireGuard";
             if (tm && auto)
                 next.Content = "Сначала создайте встречу";
             System.Windows.Automation.AutomationProperties.SetName(next, (string)next.Content);
-            next.IsEnabled = !tm || !auto;
+            next.IsEnabled = (!tm || !auto) && (!useGuest || wires.Length != 0);
         }
         var last = service.SelectedIndex;
         service.SelectionChanged += (_, _) =>
@@ -150,7 +178,15 @@ internal sealed partial class MainWindow
         DrawMeeting();
         void Proceed()
         {
-            var o = new RtcOptions
+            var peer = ViaGuest() ? wires.ElementAtOrDefault(picker.SelectedIndex) ??
+                throw new ClientException("Сначала установите WireGuard на VPS.") : null;
+            var o = peer != null ? new RtcOptions
+            {
+                Service = ServiceKind.Telemost, Transport = RtcTransport.TelemostWireGuard,
+                Room = room.Text, Key = key.Password, Udp = true, WireProfileId = peer.Id, WirePort = peer.Port,
+                Frames = Validate.Number(mediaFps.Text, "Кадры", 10, 60),
+                BatchSize = Validate.Number(mediaBatch.Text, "Размер пакета", 1, 16)
+            } : new RtcOptions
             {
                 Service = (ServiceKind)service.SelectedIndex,
                 Transport = (RtcTransport)channel.SelectedIndex,
@@ -181,7 +217,13 @@ internal sealed partial class MainWindow
                     Replace(old);
                 return;
             }
-            if (role.SelectedIndex == 0)
+            if (peer != null)
+            {
+                var server = Data.Servers.Single(s => s.Id == peer.ServerId);
+                var choice = new DeployChoice { Engine = Engine.OlcRtc, Name = p.Name, Meeting = o, GuestWire = Data.Copy(peer) };
+                Keep(() => HostForm(server, choice));
+            }
+            else if (role.SelectedIndex == 0)
                 ChooseServer(new DeployChoice { Engine = Engine.OlcRtc, Name = p.Name, Meeting = o });
             else
             {
@@ -191,7 +233,7 @@ internal sealed partial class MainWindow
                 Toast("Профиль olcRTC сохранён.");
             }
         }
-        return Editor(old == null ? "Настроить olcRTC" : "Встреча и канал", V(modes, Gap(15), pane), next);
+        return Editor(old == null ? "Настроить WebRTC" : "Встреча и канал", V(modes, Gap(15), pane), next);
     }
 }
 internal static class FieldExtras

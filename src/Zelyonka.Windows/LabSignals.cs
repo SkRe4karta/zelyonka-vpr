@@ -12,6 +12,8 @@ namespace Zelyonka.Windows;
 internal sealed class LabSignals
 {
     private static readonly string[] Tokens = [
+        "guest joined", "guest media ready", "guest peer timeout", "guest connection error",
+        "guest certificate error", "guest admission refused", "guest disconnected", "guest local port busy",
         "handshake initiation", "handshake response", "handshake did not complete", "invalid handshake",
         "receiving keepalive", "sending keepalive", "bind send err", "bind recv err", "no route",
         "failed to create tcp", "failed to dial", "connection refused", "connection reset", "network is unreachable",

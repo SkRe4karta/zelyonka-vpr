@@ -126,6 +126,7 @@ static partial class Checks
             item.Managed = false;
             Reject(() => ManagedService.Command(item, HostAction.Stop));
         });
+        GuestChecks(host, args, output);
         Further(args);
         if (args.Length < 2 || args[0] != "--cores")
             return;

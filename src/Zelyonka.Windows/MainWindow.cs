@@ -32,7 +32,7 @@ internal sealed partial class MainWindow : Window
     private readonly SessionController session = new();
     private static readonly string[] TabNames = ["Xray", "WireGuard", "olcRTC / WebRTC", "Настройки"];
     private static readonly string[] TabIcons = ["xray", "wg", "rtc", "settings"];
-    private static readonly string[] AddNames = ["Добавить подписку", "Добавить туннель", "Настроить olcRTC"];
+    private static readonly string[] AddNames = ["Добавить подписку", "Добавить туннель", "Настроить WebRTC"];
     private readonly List<string> events = [];
     private CancellationTokenSource? backgroundSync;
     private bool layoutWide;

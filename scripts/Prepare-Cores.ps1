@@ -57,6 +57,7 @@ foreach ($id in $expected.Keys) {
     $hash = (Get-FileHash -LiteralPath (Join-Path $stage $name)).Hash
     if ($pins -notmatch ('\['+$id+'\]\s*=\s*"'+$hash+'"')) { throw "Unexpected SHA-256 for $name. Check compiler, source and line endings." }
 }
+& "$PSScriptRoot\Build-Telemost.ps1" -Output $stage
 & "$PSScriptRoot\Collect-GoNotices.ps1" -Cores $stage
 Copy-Item -Path "$stage\*" -Destination $Output -Force
 Copy-Item -LiteralPath "$path\zv-verify.exe" -Destination (Join-Path $Output '..\zv-verify.exe') -Force

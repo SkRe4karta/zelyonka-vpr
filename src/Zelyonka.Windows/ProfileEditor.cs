@@ -90,6 +90,7 @@ internal sealed partial class MainWindow
                 p.Engine switch
                 {
                     Engine.Xray => "Транспорт, TLS, Mux и Keepalive",
+                    Engine.OlcRtc when p.Rtc?.Guest == true => "Телемост, WireGuard и параметры видео",
                     Engine.OlcRtc => "Сервис, UDP, liveness и ICE",
                     _ => "Endpoint, AllowedIPs и ключи"
                 },
@@ -110,7 +111,8 @@ internal sealed partial class MainWindow
             }
         }
         var actions = V(Row("Проверить конфигурацию", "Локальная проверка ядром без подключения", () => CheckProfile(p), "check", "line"), Gap(7),
-            Row("Создать копию", "Отдельный профиль без привязки к службе на VPS и подписке", () => Clone(p), "copy", "line"));
+            Row("Создать копию", p.Rtc?.Guest == true ? "Та же встреча и профиль WireGuard без управления службой" :
+                "Отдельный профиль без привязки к службе на VPS и подписке", () => Clone(p), "copy", "line"));
         if (p.SubscriptionId is { } sub)
             actions.AddViews(Gap(7), Row("Открыть подписку", Data.Subscriptions.Single(s => s.Id == sub).Name,
             () => Push(() => EditSource(sub)), "link", "line"));
@@ -118,7 +120,8 @@ internal sealed partial class MainWindow
             actions.AddViews(Gap(7), Row("Экспорт .conf", "Файл содержит закрытые ключи", () => ExportWire(p), "file", "line"));
         if (p.Engine == Engine.OlcRtc)
             actions.AddViews(Gap(7), Row("Проверить канал HTTPS", "Проверка через встречу без смены маршрутов Windows", () => Safe(() => CheckMeeting(p)), "globe", "line"),
-                Gap(7), Row("Экспорт для сервера", "Конфигурация olcRTC с ключом встречи", () => ExportRtc(p), "file", "line"));
+                Gap(7), Row("Экспорт для сервера", p.Rtc?.Guest == true ? "Настройки гостя Телемоста с ключом встречи" :
+                    "Конфигурация olcRTC с ключом встречи", () => ExportRtc(p), "file", "line"));
         actions.AddViews(Gap(15), ActionButton(p.Archived ? "Восстановить" : "Переместить в архив", () =>
         {
             Commit(state =>
@@ -160,7 +163,8 @@ internal sealed partial class MainWindow
         var copy = Data.Copy(p);
         copy.Id = Guid.NewGuid();
         copy.Alias = Friendly(p) + " · копия";
-        copy.ServerId = copy.SubscriptionId = null;
+        copy.SubscriptionId = null;
+        if (copy.Rtc?.Guest != true) copy.ServerId = null;
         copy.Managed = copy.PendingInstall = copy.UseServerAddress = copy.ArchivedByUser = copy.Archived = copy.Favorite = false;
         copy.Created = DateTimeOffset.UtcNow;
         copy.SourceId = "";
@@ -172,7 +176,9 @@ internal sealed partial class MainWindow
         Go(copy.Tab);
         EditProfile(copy);
     }
-    private void DeleteProfile(Profile p) => Confirm("Удалить профиль?", p.Managed ?
+    private void DeleteProfile(Profile p) => Confirm("Удалить профиль?",
+        Data.Profiles.Any(x => x.Rtc?.WireProfileId == p.Id) ?
+        "Связанные профили Телемоста перестанут подключаться. Службы на VPS останутся. Сохраните резервную копию перед удалением ключа или переместите профиль в архив." : p.Managed ?
         "Будет удалена клиентская конфигурация с ключом. Служба на VPS останется. Перед удалением сохраните резервную копию." :
         "Конфигурация будет удалена с устройства. Узлы из подписки могут вернуться после обновления.", "Удалить", () =>
         {
@@ -183,7 +189,8 @@ internal sealed partial class MainWindow
     private void ExportWire(Profile p) => Confirm("Экспорт ключей", "Файл .conf будет содержать закрытый ключ и настройки пиров в открытом виде. Храните его в защищённом месте.", "Экспорт", () =>
         WriteConfig(p.TunnelName + ".conf", "WireGuard|*.conf", WireConfig.Parse(p.Payload).Write()), true);
     private void ExportRtc(Profile p) => Confirm("Экспорт ключа встречи", "Серверный файл содержит общий ключ и идентификатор встречи. Не отправляйте его посторонним.", "Экспорт", () =>
-        WriteConfig(p.TunnelName + ".yaml", "YAML|*.yaml", RtcConfig.Build(p.Rtc!)), true);
+        WriteConfig(p.TunnelName + (p.Rtc!.Guest ? "-telemost.json" : ".yaml"),
+            p.Rtc.Guest ? "JSON|*.json" : "YAML|*.yaml", RtcConfig.Build(p.Rtc)), true);
     private void WriteConfig(string name, string filter, string text)
     {
         if (Previewing)
@@ -203,16 +210,17 @@ internal sealed partial class MainWindow
             throw new ClientException("Сначала проверьте статус службы на VPS.");
         if (session.Busy)
             throw new ClientException("Перед проверкой встречи отключите текущий сеанс.");
-        var options = Data.Copy(p.Rtc!);
-        var target = p.Managed ? Data.Servers.Single(s => s.Id == p.ServerId).Address : "";
+        var meeting = Data.Copy(p);
+        var wire = GuestChannel.Resolve(Data, meeting);
+        var target = p.Managed || wire != null ? Data.Servers.Single(s => s.Id == p.ServerId).Address : "";
         Confirm("Проверить канал встречи?",
-            "Клиент войдёт во встречу, запросит внешний IP через olcRTC у Cloudflare (1.1.1.1) и выйдет. " +
+            "Клиент войдёт во встречу, запросит внешний IP через канал у Cloudflare (1.1.1.1) и выйдет. " +
             "Адаптер, DNS и прокси Windows останутся без изменений. Проверка не применяет правила маршрутизации.",
-            "Проверить", () => Work("Проверяю передачу HTTPS через olcRTC…", async ct =>
+            "Проверить", () => Work("Проверяю передачу HTTPS через встречу…", async ct =>
             {
                 var bridge = TransportHost.NewBridge(0);
                 await using var worker = new TransportHost(kit);
-                await worker.StartRtc(options, bridge, ct);
+                await worker.StartRtc(meeting, bridge, ct, wire);
                 try
                 {
                     var observed = await ExitCheck.ReadAsync(bridge, ct);
@@ -239,7 +247,7 @@ internal sealed partial class MainWindow
         Work("Проверяю локальную конфигурацию…", async ct =>
         {
             var bridge = p.Engine == Engine.OlcRtc ? LocalBridge.Ephemeral(settings.LocalPort == 18081 ? 18082 : 18081) : null;
-            string cfg = XrayConfig.Build(p, settings, policy, bridge, kit.Location(CoreKit.Rtc));
+            string cfg = XrayConfig.Build(p, settings, policy, bridge, kit.Location(CoreKit.MeetingFile(p)));
             if (p.Access == AccessMode.Adapter)
                 using (kit.OpenVerified(CoreKit.Wintun))
                 {
@@ -247,8 +255,13 @@ internal sealed partial class MainWindow
             if (bridge != null)
             {
                 _ = RtcConfig.Build(p.Rtc!, bridge);
-                using (kit.OpenVerified(CoreKit.Rtc))
+                using (kit.OpenVerified(CoreKit.MeetingFile(p)))
                 {
+                    if (GuestChannel.Resolve(Data, p) is { } wire)
+                    {
+                        var inner = GuestChannel.Build(p, wire, bridge, 18083);
+                        await kit.ValidateAsync(Engine.WireGuard, inner.Json, ct);
+                    }
                 }
             }
             await kit.ValidateAsync(p.Engine, cfg, ct);

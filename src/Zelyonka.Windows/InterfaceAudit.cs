@@ -123,11 +123,11 @@ internal sealed partial class MainWindow
         Expect("Telemost is first", provider.SelectedIndex == 0 && provider.Items[0]?.ToString() == "Яндекс Телемост");
         Click("Сеть");
         var channel = Find<ComboBox>(v => AutomationProperties.GetName(v) == "Канал WebRTC");
-        Expect("Telemost editor offers VP8 only", channel.SelectedIndex == 0 && !channel.IsEnabled);
+        Expect("The original Telemost transport stays on VP8", channel.SelectedIndex == 0 && !channel.IsEnabled);
         Click("Встреча");
         var room = Find<TextBox>(v => v.MaxLength == 1024);
         room.Text = "https://telemost.yandex.ru/j/12345678901234";
-        Find<ComboBox>(v => v.Items.Count == 2).SelectedIndex = 1;
+        Find<ComboBox>(v => AutomationProperties.GetName(v) == "Сервер olcRTC").SelectedIndex = 1;
         Find<PasswordBox>(_ => true).Password = RtcConfig.NewKey();
         Click("Сохранить профиль");
         Expect("existing meeting, no login", app.Data.Pick(2)?.Rtc?.Room == "12345678901234" && !app.session.Busy);
@@ -238,6 +238,23 @@ internal sealed partial class MainWindow
         Expect("demo is isolated from the real vault and defaults to Telemost", app.demo && app.vault == null && app.tab == 2 &&
             app.Data.Pick(2)?.Rtc?.Service == ServiceKind.Telemost &&
             Walk<Button>(app.body).Any(b => AutomationProperties.GetName(b) == "Проверить без подключения"));
+        app.NewRtc();
+        var guest = Find<CheckBox>(v => AutomationProperties.GetName(v).StartsWith("Телемост + WireGuard", StringComparison.Ordinal));
+        guest.IsChecked = true;
+        guest.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent, guest));
+        Arrange();
+        var link = Find<ComboBox>(v => AutomationProperties.GetName(v) == "WireGuard на VPS");
+        Expect("Telemost offers a managed WireGuard peer and skips choosing another host",
+            link.SelectedIndex == 0 && link.Items.Count == 1 && app.operation == null);
+        Click("Сеть");
+        Expect("Meeting guest uses its own media parameters", Find<TextBox>(v => v.Text == "8").IsEnabled);
+        Click("Встреча");
+        Find<TextBox>(v => v.MaxLength == 1024).Text = "12345678901234";
+        Click("Далее  ·  VPS профиля WireGuard");
+        Click("Посмотреть план");
+        Expect("Demo guest plan targets local WireGuard and does not connect",
+            app.operation == null && !app.session.Busy && Find<TextBlock>(v => v.Text.Contains("127.0.0.1:51820")).Visibility == Visibility.Visible);
+        Click("Закрыть");
         app.Go(0);
         app.Fetch(app.Data.Subscriptions.Single());
         Expect("demo subscription review without a network request", app.operation == null && app.pages.Count == 1 && app.Data.Subscriptions.Single().PendingPolicy != null);
@@ -316,7 +333,7 @@ internal sealed partial class MainWindow
         app.Pref.ProxyPassword = "SENSITIVE_EXAMPLE";
         string report = ComponentInfo.Describe(app.Data, lastStatus, true, coreStates);
         Expect("local report verifies all cores and excludes user data",
-            coreStates.Count == 6 && coreStates.Values.All(x => x == ComponentState.Verified) &&
+            coreStates.Count == 8 && CoreKit.Names.All(file => coreStates.TryGetValue(file, out var item) && item == ComponentState.Verified) &&
             !report.Contains("SENSITIVE_EXAMPLE") && !report.Contains("example.org") && !report.Contains("203.0.113"));
         var issue = new WfpProblem(0x80320002, WfpStep.Attach, 6);
         var reply = new SessionReply(ConnectionStage.Repair, "SENSITIVE_EXAMPLE", "SENSITIVE_EXAMPLE", issue);

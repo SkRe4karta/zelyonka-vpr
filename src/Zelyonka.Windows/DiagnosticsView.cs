@@ -15,8 +15,10 @@ internal sealed record ComponentInfo(string File, string Name, string Version)
         new(CoreKit.Xray,"Xray-core","26.11.9"),
         new(CoreKit.Awg,"AmneziaWG","3.1.20261116"),
         new(CoreKit.Rtc,"olcRTC","0.18.0"),
+        new(CoreKit.Guest,"Телемост + WireGuard","1 · Windows x64"),
         new(CoreKit.Wintun,"Wintun","Windows x64"),
         new(CoreKit.RtcServer,"olcRTC · VPS","0.18.0 · Linux x64"),
+        new(CoreKit.GuestServer,"Телемост + WireGuard · VPS","1 · Linux x64"),
         new(CoreKit.AwgServer,"amneziawg-go · VPS","3.1.20261116 · Linux x64")
     ];
 
@@ -100,7 +102,7 @@ internal sealed partial class MainWindow
         string report = ComponentInfo.Describe(Data, session.Status, demo, components);
         bool success = components.Count == ComponentInfo.All.Length && components.Values.All(c => c == ComponentState.Verified);
         string title = success ? "Контрольные суммы совпали" : "Проверьте папку cores";
-        string detail = success ? "Проверены шесть компонентов. Проверка не оценивает сеть и доступность серверов." :
+        string detail = success ? "Все компоненты проверены. Доступность серверов проверяется отдельно." :
             "Отсутствующие или изменённые компоненты восстановите из доверенной сборки.";
         Log(title + ".");
         Push(() =>

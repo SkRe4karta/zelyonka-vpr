@@ -10,7 +10,7 @@ using Microsoft.Win32.SafeHandles;
 
 namespace Zelyonka.Windows;
 
-internal sealed record SessionRequest(Profile Profile, Preferences Settings, RoutingPolicy Rules, bool Audit);
+internal sealed record SessionRequest(Profile Profile, Preferences Settings, RoutingPolicy Rules, bool Audit, Profile? GuestWire = null);
 internal sealed record SessionReply(ConnectionStage Stage, string Caption, string? Problem = null, WfpProblem? FilterError = null);
 internal enum ConnectionStage
 {
@@ -113,9 +113,11 @@ internal static class Broker
         var kit = new CoreKit(Path.Combine(AppContext.BaseDirectory, "cores"));
         using var core = kit.OpenVerified(CoreKit.EngineFile(p.Engine));
         using var dll = adapter ? kit.OpenVerified(CoreKit.Wintun) : null;
-        using var rtc = p.Engine == Engine.OlcRtc ? kit.OpenVerified(CoreKit.Rtc) : null;
+        using var rtc = p.Engine == Engine.OlcRtc ? kit.OpenVerified(CoreKit.MeetingFile(p)) : null;
+        if (p.Rtc?.Guest == true)
+            GuestChannel.RequirePair(p, request.GuestWire);
         var bridge = p.Engine == Engine.OlcRtc ? LocalBridge.Ephemeral(settings.LocalPort == 19117 ? 19118 : 19117) : null;
-        var json = XrayConfig.Build(p, settings, policy, bridge, kit.Location(CoreKit.Rtc));
+        var json = XrayConfig.Build(p, settings, policy, bridge, kit.Location(CoreKit.MeetingFile(p)));
         await report(ConnectionStage.Starting, "Проверка настроек", null);
         if (!request.Audit && p.Engine != Engine.OlcRtc)
         {
@@ -170,9 +172,9 @@ internal static class Broker
                     if (p.Engine == Engine.OlcRtc)
                     {
                         bridge = TransportHost.NewBridge(settings.LocalPort);
-                        json = XrayConfig.Build(p, settings, policy, bridge, kit.Location(CoreKit.Rtc));
+                        json = XrayConfig.Build(p, settings, policy, bridge, kit.Location(CoreKit.MeetingFile(p)));
                         await report(ConnectionStage.Starting, "Подключение к встрече", null);
-                        await host.StartRtc(p.Rtc!, bridge, cancel);
+                        await host.StartRtc(p, bridge, cancel, request.GuestWire, settings.LocalPort);
                         if (telemost)
                         {
                             await report(ConnectionStage.Starting, "Телемост · проверка HTTPS", null);

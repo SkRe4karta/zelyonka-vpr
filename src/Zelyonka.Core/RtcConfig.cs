@@ -52,6 +52,18 @@ public static class RtcConfig
         o.Key = o.Key.Trim().ToLowerInvariant();
         if (o.Key.Length != 64 || !o.Key.All(char.IsAsciiHexDigit) || o.Key.All(x => x == '0'))
             throw new ClientException("Нужен общий ключ olcRTC из 64 шестнадцатеричных символов.");
+        if (o.Guest)
+        {
+            if (o.Service != ServiceKind.Telemost || o.WireProfileId is not Guid id || id == Guid.Empty ||
+                o.WirePort is < 1024 or > 65535)
+                throw new ClientException("Выберите профиль WireGuard, установленный на этом VPS.");
+            if (!o.Udp || o.Frames is < 10 or > 60 || o.BatchSize is < 1 or > 16 ||
+                o.ServerIceAddress.Length != 0 || o.Stats || o.MaxPayload != 0 || o.SessionMinutes != 0)
+                throw new ClientException("Для Телемоста с WireGuard нужны UDP, 10–60 кадров/с и пакет от 1 до 16. Дополнительные параметры olcRTC отключены.");
+            return;
+        }
+        if (o.WireProfileId != null || o.WirePort != 0)
+            throw new ClientException("Привязка WireGuard доступна только в режиме Телемост + WireGuard.");
         if (o.Transport == RtcTransport.DataChannel && o.Service == ServiceKind.WbStream)
             throw new ClientException("Для этого сервиса выберите канал VP8 или SEI.");
         var ep = Validate.ParseEndpoint(o.Resolver);
@@ -88,6 +100,21 @@ public static class RtcConfig
     public static string Build(RtcOptions o, LocalBridge? client = null)
     {
         Check(o);
+        if (o.Guest)
+        {
+            if (client?.Port is < 1024)
+                throw new ClientException("Для локального канала нужен свободный порт от 1024.");
+            return JsonSerializer.Serialize(new
+            {
+                protocol = "zv-guest-wg-1",
+                mode = client == null ? "srv" : "cnc",
+                auth = new { provider = "telemost" },
+                room = new { id = o.Room },
+                crypto = new { key = o.Key },
+                wire = new { port = client?.Port ?? o.WirePort },
+                video = new { fps = o.Frames, batch = o.BatchSize }
+            });
+        }
         var net = new Dictionary<string, string>
         {
             ["transport"] = o.Transport switch

@@ -12,7 +12,8 @@ internal static class LabCheck
 {
     internal static async Task<int> Run(string[] args)
     {
-        LabSignals? signals = args is ["--lab-signals", _, "wg" or "awg" or "rtc"] or ["--lab-bridge" or "--lab-204", _, "rtc"] ? new() : null;
+        LabSignals? signals = args is ["--lab-signals", _, "wg" or "awg" or "rtc" or "guest"] or
+            ["--lab-bridge" or "--lab-204", _, "rtc" or "guest"] ? new() : null;
         int result = await Execute(args, signals);
         signals?.Summary(result);
         return result;
@@ -69,9 +70,11 @@ internal static class LabCheck
                 }
                 finally { CryptographicOperations.ZeroMemory(buffer); }
             }
-            bool adapter = args is ["--lab-adapter", _, "wg" or "awg" or "rtc" or "xray"];
+            bool transfer = args is ["--lab-transfer", _, "guest"];
+            bool adapter = transfer || args is ["--lab-adapter", _, "wg" or "awg" or "rtc" or "guest" or "xray"];
             if (args is not ["--lab-check", _, _] && signals == null && !adapter) return failure;
             Profile profile;
+            Profile? guestWire = null;
             Server? server = null;
             if (args[2] == "xray")
             {
@@ -91,16 +94,30 @@ internal static class LabCheck
                 failure = 15;
                 var kind = args[2] switch
                 {
-                    "wg" => Engine.WireGuard, "awg" => Engine.AmneziaWG, "rtc" => Engine.OlcRtc,
+                    "wg" => Engine.WireGuard, "awg" => Engine.AmneziaWG, "rtc" or "guest" => Engine.OlcRtc,
                     _ => throw new ArgumentException()
                 };
                 var state = vault.Load();
                 server = state.Servers.Single(s => s.Address == address);
-                profile = state.Profiles.Single(p => p.Engine == kind && p.Managed && !p.PendingInstall &&
-                    p.ServerId == server.Id);
+                var candidates = state.Profiles.Where(p => p.Engine == kind && p.Managed && !p.PendingInstall &&
+                    p.ServerId == server.Id && p.PendingMeeting == null && !p.Archived);
+                if (args[2] == "guest")
+                {
+                    // A short-lived stand may temporarily host the guest on the
+                    // original meeting. Never save its settings over olcRTC.
+                    profile = candidates.SingleOrDefault(p => p.Rtc?.Guest == true) ??
+                        state.Copy(candidates.Single(p => p.Rtc?.Service == ServiceKind.Telemost));
+                    if (profile.Rtc is not { Guest: true })
+                    {
+                        var peer = state.Profiles.Single(p => GuestChannel.Eligible(p) && p.ServerId == server.Id);
+                        profile = GuestChannel.Trial(profile, peer);
+                    }
+                    guestWire = GuestChannel.Resolve(state, profile);
+                }
+                else profile = candidates.Single(p => p.Rtc?.Guest != true);
             }
             failure = 16;
-            if (adapter) return await LabAdapter.Test(profile, address, ct);
+            if (adapter) return await LabAdapter.Test(profile, address, ct, guestWire, transfer);
             var kit = new CoreKit(Path.Combine(AppContext.BaseDirectory, "cores"));
             var local = TransportHost.NewBridge(0);
             var bridge = profile.Engine == Engine.OlcRtc ? TransportHost.NewBridge(local.Port) : null;
@@ -111,7 +128,7 @@ internal static class LabCheck
             };
             profile.Access = AccessMode.LocalProxy;
             var json = XrayConfig.Build(profile, settings, new RoutingPolicy { Mode = TrafficMode.All },
-                bridge, kit.Location(CoreKit.Rtc));
+                bridge, kit.Location(CoreKit.MeetingFile(profile)));
             json = await SessionBootstrap.PrepareAsync(json, profile.Engine, Dns.GetHostAddressesAsync, ct,
                 fromSubscription: profile.SubscriptionId.HasValue);
             // Reject any unprotected listener or direct egress in the test path.
@@ -128,7 +145,7 @@ internal static class LabCheck
             if (bridge != null)
             {
                 failure = 17;
-                await worker.StartRtc(profile.Rtc!, bridge, ct);
+                await worker.StartRtc(profile, bridge, ct, guestWire, local.Port);
             }
             bool isolated = args[0] is "--lab-bridge" or "--lab-204";
             if (isolated && bridge != null)

@@ -33,7 +33,7 @@ public enum ServiceKind
 }
 public enum RtcTransport
 {
-    Vp8, DataChannel, Sei, Video
+    Vp8, DataChannel, Sei, Video, TelemostWireGuard
 }
 public enum LoginKind
 {
@@ -363,6 +363,10 @@ public sealed class Server
 
 public sealed class RtcOptions
 {
+    // The relationship is local. No copy of the peer's private key is saved here.
+    public Guid? WireProfileId { get; set; }
+    public int WirePort { get; set; }
+    [JsonIgnore] public bool Guest => Transport == RtcTransport.TelemostWireGuard;
     public ServiceKind Service { get; set; } = ServiceKind.Telemost;
     public string Room { get; set; } = "";
     public string Key { get; set; } = "";
@@ -398,6 +402,7 @@ public sealed class RtcOptions
     [JsonIgnore]
     public string ProviderLabel => Service switch
     {
+        ServiceKind.Telemost when Guest => "Телемост + WireGuard",
         ServiceKind.Telemost => "Яндекс Телемост",
         ServiceKind.Jitsi => "Jitsi Meet",
         _ => "WB Stream"

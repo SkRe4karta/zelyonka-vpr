@@ -9,6 +9,8 @@
 | [amneziawg-go](https://github.com/amnezia-vpn/amneziawg-go/tree/08fe3d33bbb116be09a6183d02609311b8b0c9e8) | v3.1.20261116, MIT | Движок AmneziaWG для клиента и сервера |
 | [wireguard-go](https://git.zx2c4.com/wireguard-go/) | Ревизия f333402bd9cb, MIT | Входит в Xray. Проверка пар использует тестовые каналы обоих проектов |
 | [olcRTC](https://github.com/ghostlane-project/olcrtc/tree/8e99b6fc6fe2d7ac4a57c82471a0ff6eb0060ec9) | v0.18.0, Apache 2.0 | Самостоятельные процессы Windows и Linux. NOTICE приложен к сборке |
+| [kulikov0/whitelist-bypass](https://github.com/kulikov0/whitelist-bypass/tree/234f05059389e06395ca486f7183ec51b55520f5) | v0.5.3, MIT | Адаптированы код участника Телемоста, обработка RTP и транспорт VP8. Копия лицензии в src/Zelyonka.Telemost/LICENSE.upstream и cores/LICENSE-Telemost. |
+| [Pion WebRTC](https://github.com/pion/webrtc/tree/v4.2.15) | v4.2.15, MIT | Отдельный клиент и сервер Телемоста. Состав зависимостей приведён в go.mod и NOTICE-Go.txt. |
 | [SSH.NET](https://github.com/sshnet/SSH.NET/tree/eaa52dba9555ca1ce57972557277c46733987dc5) | 2026.0.1, MIT | SSH. Архив конфигурации передаётся по стандартному вводу команды |
 | [Bouncy Castle](https://github.com/bcgit/bc-csharp) | 2.7.0 | Стандартная генерация ключевых пар X25519 для WireGuard и AmneziaWG |
 | [YamlDotNet](https://github.com/aaubry/YamlDotNet/tree/2ed3325a9869c5b7109b7dda0cb17fe4294abbaa) | 18.1.1, MIT | Чтение событий YAML. Привязка произвольных типов отключена |

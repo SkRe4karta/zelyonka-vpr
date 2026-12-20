@@ -21,7 +21,8 @@ internal static class LabAdapter
         return index;
     }
 
-    internal static async Task<int> Test(Profile profile, string address, CancellationToken outer)
+    internal static async Task<int> Test(Profile profile, string address, CancellationToken outer,
+        Profile? guestWire = null, bool transfer = false)
     {
         using var log = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false)) { AutoFlush = true };
         if (!new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator))
@@ -59,7 +60,7 @@ internal static class LabAdapter
                 ready.TrySetResult(false);
             }
         }
-        var run = SessionController.Exchange(new(profile, settings, policy, false), Observe, end.Token);
+        var run = SessionController.Exchange(new(profile, settings, policy, false, guestWire), Observe, end.Token);
         int result = 43;
         try
         {
@@ -87,7 +88,12 @@ internal static class LabAdapter
                     bool resolved = answers.Length > 0 && answers.All(Networks.IsPublic);
                     bool stable = Route("1.1.1.1") == index && !run.IsCompleted && failure == null;
                     log.WriteLine($"dns={Convert.ToInt32(resolved)} stable={Convert.ToInt32(stable)}");
-                    if (exitOk && resolved && stable) result = 0;
+                    if (exitOk && resolved && stable)
+                    {
+                        result = transfer ? 50 : 0;
+                        if (transfer && await Transfer(log, () => Route("1.1.1.1") == index && Route("9.9.9.9") == index &&
+                            !run.IsCompleted && failure == null, ip, end.Token)) result = 0;
+                    }
                 }
             }
         }
@@ -131,5 +137,43 @@ internal static class LabAdapter
         }
         catch (Exception) { log.WriteLine("after_https=0"); return 49; }
         return restored ? result : 48;
+    }
+
+    // Explicit --lab-transfer only. No local files, cookies, proxies or redirects.
+    private static async Task<bool> Transfer(TextWriter log, Func<bool> routed, IPAddress exit, CancellationToken ct)
+    {
+        using var http = new HttpClient(new SocketsHttpHandler
+        {
+            UseCookies = false, UseProxy = false, AllowAutoRedirect = false,
+            ConnectTimeout = TimeSpan.FromSeconds(10), MaxResponseHeadersLength = 32
+        }) { Timeout = TimeSpan.FromSeconds(48), MaxResponseContentBufferSize = 65536 };
+        var buffer = new byte[8192];
+        foreach (int size in new[] { 65536, 262144, 1048576 })
+        {
+            if (!routed()) return false;
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            using var response = await http.GetAsync($"https://speed.cloudflare.com/__down?bytes={size}",
+                HttpCompletionOption.ResponseHeadersRead, ct);
+            response.EnsureSuccessStatusCode();
+            await using var stream = await response.Content.ReadAsStreamAsync(ct);
+            int total = 0;
+            while (total <= size)
+            {
+                int n = await stream.ReadAsync(buffer, ct);
+                if (n == 0) break;
+                total += n;
+            }
+            log.WriteLine($"download={total} duration_ms={clock.ElapsedMilliseconds}");
+            if (total != size || !routed()) return false;
+        }
+        using var content = new ByteArrayContent(new byte[32768]);
+        using var sent = await http.PostAsync("https://speed.cloudflare.com/__up", content, ct);
+        log.WriteLine($"upload_status={(int)sent.StatusCode}");
+        if (!sent.IsSuccessStatusCode || !routed()) return false;
+        using var second = await http.GetAsync("https://www.google.com/generate_204", ct);
+        log.WriteLine($"google_status={(int)second.StatusCode}");
+        bool same = (await ExitCheck.ReadAsync(null, ct)).Equals(exit) && routed();
+        log.WriteLine($"same_exit={Convert.ToInt32(same)}");
+        return same && second.StatusCode == HttpStatusCode.NoContent;
     }
 }

@@ -105,12 +105,14 @@ app.MapPost("/run/{task}", async Task<Outcome> (string task, HttpContext ctx) =>
         {
             "demo" or "xray" => new(await LabTests.SubscriptionCheck(kit, input.Secret, task == "demo", ct)),
             "laptop" when laptop != null => new("Ответ SSH · " + await LabTests.PublicKey(laptop, ct)),
-            "live-wg" or "live-awg" or "live-rtc" or "live-xray" when adapterTests && input.Confirm && second != null =>
+            "live-wg" or "live-awg" or "live-rtc" or "live-xray" or "live-guest" or "live-transfer"
+                when adapterTests && input.Confirm && second != null =>
                 await second.Test(task, input, ct),
-            "pc-login" or "pc-copy" or "pc-audit" or "pc-import" or "pc-sync" or "pc-wg" or "pc-awg" or "pc-rtc" or "pc-xray"
+            "pc-login" or "pc-copy" or "pc-audit" or "pc-import" or "pc-sync" or "pc-wg" or "pc-awg" or "pc-rtc" or "pc-xray" or "pc-guest"
                 when second != null => await second.Test(task[3..], input, ct),
             "vps" when vps != null => new("Ответ SSH · " + await LabTests.PublicKey(vps, ct)),
             "review" when deploy != null => await deploy.Review(input, ct),
+            "rtc-guest" or "rtc-restore" or "rtc-check" when deploy != null => await deploy.GuestTrial(input, task, ct),
             "install" when deploy != null => await deploy.Install(input, ct),
             "status" when deploy != null => await deploy.Status(input, ct),
             "counters" when deploy != null => await deploy.Counters(input, ct),

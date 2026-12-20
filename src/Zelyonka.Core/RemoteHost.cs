@@ -10,9 +10,63 @@ public enum HostAction
 {
     Status, Start, Stop, Restart, ReplaceMeeting
 }
+public enum GuestTrialAction { Start, Check, Restore }
 
 public static class RemoteHost
 {
+    // Used only by the explicit lab panel. The running image and configuration
+    // must match both pins before a transient override can be activated.
+    internal static string GuestTrialScript(Profile original, Profile wire, GuestTrialAction action, byte[] config)
+    {
+        GuestChannel.RequirePair(GuestChannel.Trial(original, wire), wire);
+        var template = ProvisionPlan.Resource("guest-trial.sh");
+        var rollback = template.Split("<<'ZV_REVERT'\n", StringSplitOptions.None)[1]
+            .Split("\nZV_REVERT", StringSplitOptions.None)[0] + "\n";
+        string verb = action switch
+        {
+            GuestTrialAction.Start => "trial", GuestTrialAction.Check => "check",
+            GuestTrialAction.Restore => "restore", _ => throw new ClientException("Неизвестная операция стенда.")
+        };
+        return Script("guest-trial.sh", original.TunnelName, original.Id.ToString("N"), verb,
+            CoreKit.Digest(CoreKit.RtcServer).ToLowerInvariant(), CoreKit.Digest(CoreKit.GuestServer).ToLowerInvariant(),
+            original.ServiceDigest, ManagedService.Digest(rollback), ManagedService.Hash(config),
+            config.Length.ToString(), wire.TunnelName, wire.Port.ToString());
+    }
+
+    public static Task<bool> GuestTrialAsync(Server server, string secret, Profile original, Profile wire,
+        GuestTrialAction action, CoreKit kit, CancellationToken ct) =>
+        WithSession(server, secret, 25, ct, async client =>
+        {
+            if (original.ServerId != server.Id || wire.ServerId != server.Id)
+                throw new ClientException("Профили должны принадлежать этому VPS.");
+            var guest = GuestChannel.Trial(original, wire);
+            byte[] config = Encoding.UTF8.GetBytes(RtcConfig.Build(guest.Rtc!));
+            byte[]? body = null;
+            try
+            {
+                string command = GuestTrialScript(original, wire, action, config);
+                if (action == GuestTrialAction.Start)
+                {
+                    using var file = kit.OpenVerified(CoreKit.GuestServer);
+                    file.Position = 0;
+                    body = new byte[checked(config.Length + (int)file.Length)];
+                    config.CopyTo(body, 0);
+                    await file.ReadExactlyAsync(body.AsMemory(config.Length), ct);
+                }
+                return (await Run(client, command, ct, body)) switch
+                {
+                    "rtc=temporary" => true,
+                    "rtc=original" => false,
+                    _ => throw new ClientException("Не удалось определить активное ядро.")
+                };
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(config);
+                if (body != null) CryptographicOperations.ZeroMemory(body);
+            }
+        });
+
     public static void ValidateServer(Server server)
     {
         server.Name = Validate.Text(server.Name, "Название VPS");
