@@ -10,6 +10,7 @@ public enum PathChoice { Tunnel, Direct, Block }
 public enum RuleKind { Application, Domain, DomainTree, Network }
 public enum AccessMode { Adapter, SystemProxy, LocalProxy }
 public enum ServiceKind { Telemost, Jitsi, WbStream }
+public enum RtcTransport { Vp8, DataChannel, Sei }
 public enum LoginKind { Key, Password }
 public enum Theme { System, Light, Dark }
 
@@ -85,6 +86,12 @@ public sealed class Profile
     public int? Mtu { get; set; }
     public AccessMode Access { get; set; } = AccessMode.Adapter;
     public bool Mux { get; set; }
+    public int MuxConcurrency { get; set; } = 8;
+    public int TcpKeepAlive { get; set; }
+    public bool BlockQuic { get; set; }
+    public bool RouteOnly { get; set; } = true;
+    public bool UseTcpDns { get; set; }
+    public string QueryStrategy { get; set; } = "UseIP";
     public bool SniffRoutes { get; set; }
     public string DomainStrategy { get; set; } = "AsIs";
     public RtcOptions? Rtc { get; set; }
@@ -140,6 +147,9 @@ public sealed class RtcOptions
     public ServiceKind Service { get; set; } = ServiceKind.Telemost;
     public string Room { get; set; } = "";
     public string Key { get; set; } = "";
+    public RtcTransport Transport { get; set; }
+    public int Frames { get; set; } = 30;
+    public int BatchSize { get; set; } = 64;
     public bool Udp { get; set; }
     public int UdpFlows { get; set; } = 1024;
     public int PingInterval { get; set; } = 10;
@@ -150,6 +160,7 @@ public sealed class RtcOptions
     public int MaxPayload { get; set; }
     public string ServerIceAddress { get; set; } = "";
     public bool Stats { get; set; }
+    public int StatsPort { get; set; } = 18808;
     [JsonIgnore] public string ProviderLabel => Service switch
     {
         ServiceKind.Telemost => "Яндекс Телемост",

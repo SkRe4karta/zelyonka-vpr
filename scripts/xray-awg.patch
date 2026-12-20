@@ -1,0 +1,313 @@
+diff --git a/go.mod b/go.mod
+index aa5694c..3822b9e 100644
+--- a/go.mod
++++ b/go.mod
+@@ -41,6 +41,7 @@ require (
+ )
+ 
+ require (
++	github.com/amnezia-vpn/amneziawg-go/v3 v3.1.20260814
+ 	github.com/google/gopacket v1.1.19 // indirect
+ 	github.com/huin/goupnp v1.2.0 // indirect
+ 	github.com/jackpal/go-nat-pmp v1.0.2 // indirect
+diff --git a/go.sum b/go.sum
+index a69efbe..caf5832 100644
+--- a/go.sum
++++ b/go.sum
+@@ -1,3 +1,5 @@
++github.com/amnezia-vpn/amneziawg-go/v3 v3.1.20260814 h1:l2AhBD+sFycU8Im81n/bZORMxW7fWtlZJEuJ4Hh0+z0=
++github.com/amnezia-vpn/amneziawg-go/v3 v3.1.20260814/go.mod h1:YoPc6qcOZqD7TXZ1xpedD8Sx3aSKsxN05ZqEFmXDNHk=
+ github.com/apernet/quic-go v0.61.1-0.20260806010916-184d081eef3e h1:5mgtR5gwIgBKMiGI1QdXldZZ+SNor06Nbu1wCBulQBg=
+ github.com/apernet/quic-go v0.61.1-0.20260806010916-184d081eef3e/go.mod h1:x7qxEvX6MCVtDuBKHj3E+88+BtrbEMuAL5qGUKItjW8=
+ github.com/bufbuild/protocompile v0.14.1 h1:iA73zAf/fyljNjQKwYzUHD6AD4R8KMasmwa/FBatYVw=
+diff --git a/infra/conf/wireguard.go b/infra/conf/wireguard.go
+index f489d38..7821e43 100644
+--- a/infra/conf/wireguard.go
++++ b/infra/conf/wireguard.go
+@@ -15,11 +15,12 @@ import (
+ )
+ 
+ type WireGuardPeerConfig struct {
+-	PublicKey    string   `json:"publicKey"`
+-	PreSharedKey string   `json:"preSharedKey"`
+-	Endpoint     string   `json:"endpoint"`
+-	KeepAlive    uint32   `json:"keepAlive"`
+-	AllowedIPs   []string `json:"allowedIPs,omitempty"`
++	KeepAliveRange string   `json:"keepAliveRange"`
++	PublicKey      string   `json:"publicKey"`
++	PreSharedKey   string   `json:"preSharedKey"`
++	Endpoint       string   `json:"endpoint"`
++	KeepAlive      uint32   `json:"keepAlive"`
++	AllowedIPs     []string `json:"allowedIPs,omitempty"`
+ 
+ 	Level uint32 `json:"level"`
+ 	Email string `json:"email"`
+@@ -47,6 +48,12 @@ func (c *WireGuardPeerConfig) Build() (*wireguard.PeerConfig, error) {
+ 	if c.KeepAlive != 0 {
+ 		config.KeepAlive = strconv.FormatUint(uint64(c.KeepAlive), 10)
+ 	}
++	if c.KeepAliveRange != "" {
++		if strings.Trim(c.KeepAliveRange, "0123456789-") != "" || len(c.KeepAliveRange) > 11 {
++			return nil, errors.New("invalid keepalive range")
++		}
++		config.KeepAlive = c.KeepAliveRange
++	}
+ 	if c.AllowedIPs == nil {
+ 		config.AllowedIps = []string{"0.0.0.0/0", "::0/0"}
+ 	} else {
+@@ -57,7 +64,8 @@ func (c *WireGuardPeerConfig) Build() (*wireguard.PeerConfig, error) {
+ }
+ 
+ type WireGuardConfig struct {
+-	IsClient bool `json:""`
++	Amnezia  []string `json:"amnezia"`
++	IsClient bool     `json:""`
+ 
+ 	NoKernelTun bool                   `json:"noKernelTun"`
+ 	SecretKey   string                 `json:"secretKey"`
+@@ -119,9 +127,24 @@ func (c *WireGuardConfig) Build() (proto.Message, error) {
+ 		config.Mtu = c.MTU
+ 	}
+ 
+-	if len(c.Reserved) != 0 && len(c.Reserved) != 3 {
+-		return nil, errors.New(`"reserved" should be empty or 3 bytes`)
++	if len(c.Reserved) != 0 {
++		return nil, errors.New("reserved bytes unavailable with AmneziaWG")
++	}
++	for _, field := range c.Amnezia {
++		k, v, ok := strings.Cut(field, "=")
++		if !ok || v == "" || strings.ContainsAny(v, "\x00\r\n") || len(v) > 4096 {
++			return nil, errors.New("invalid AmneziaWG option")
++		}
++		switch k {
++		case "jc", "jmin", "jmax", "s1", "s2", "s3", "s4", "h1", "h2", "h3", "h4", "i1", "i2", "i3", "i4", "i5",
++			"header_protection_key", "content_padding_addition", "rekey_after_time", "rekey_timeout",
++			"reject_after_time", "keepalive_timeout", "max_handshake_attempts", "random_trailers", "disable_cookies":
++			config.Amnezia = append(config.Amnezia, field)
++		default:
++			return nil, errors.New("unknown AmneziaWG option")
++		}
+ 	}
++
+ 	config.Reserved = c.Reserved
+ 
+ 	config.IsClient = c.IsClient
+diff --git a/proxy/masque/client.go b/proxy/masque/client.go
+index 4987948..89c2d16 100644
+--- a/proxy/masque/client.go
++++ b/proxy/masque/client.go
+@@ -9,7 +9,7 @@ import (
+ 	"sync"
+ 	"time"
+ 
+-	"golang.zx2c4.com/wireguard/tun"
++	"github.com/amnezia-vpn/amneziawg-go/v3/tun"
+ 
+ 	"github.com/xtls/xray-core/common"
+ 	"github.com/xtls/xray-core/common/buf"
+diff --git a/proxy/masque/server.go b/proxy/masque/server.go
+index db8660d..c4a8365 100644
+--- a/proxy/masque/server.go
++++ b/proxy/masque/server.go
+@@ -10,7 +10,7 @@ import (
+ 	"slices"
+ 	"sync"
+ 
+-	"golang.zx2c4.com/wireguard/tun"
++	"github.com/amnezia-vpn/amneziawg-go/v3/tun"
+ 
+ 	"github.com/xtls/xray-core/common"
+ 	"github.com/xtls/xray-core/common/buf"
+diff --git a/proxy/masque/server_test.go b/proxy/masque/server_test.go
+index e10b684..eaaf1f0 100644
+--- a/proxy/masque/server_test.go
++++ b/proxy/masque/server_test.go
+@@ -18,7 +18,7 @@ import (
+ 	"github.com/xtls/xray-core/common/protocol"
+ 	"github.com/xtls/xray-core/features/routing"
+ 	"github.com/xtls/xray-core/transport"
+-	"golang.zx2c4.com/wireguard/tun"
++	"github.com/amnezia-vpn/amneziawg-go/v3/tun"
+ )
+ 
+ type fakeTunnelConn struct {
+diff --git a/proxy/wireguard/bind.go b/proxy/wireguard/bind.go
+index b9415ab..3fd4c78 100644
+--- a/proxy/wireguard/bind.go
++++ b/proxy/wireguard/bind.go
+@@ -10,9 +10,9 @@ import (
+ 	"sync"
+ 	"syscall"
+ 
++	"github.com/amnezia-vpn/amneziawg-go/v3/conn"
+ 	"github.com/xtls/xray-core/common"
+ 	"github.com/xtls/xray-core/common/errors"
+-	"golang.zx2c4.com/wireguard/conn"
+ )
+ 
+ type bind struct {
+@@ -70,7 +70,7 @@ func (b *bind) Open(port uint16) (fns []conn.ReceiveFunc, actualPort uint16, err
+ 					errors.LogErrorInner(context.Background(), err, "bind recv err")
+ 					continue
+ 				}
+-				if n > 3 {
++				if n > 3 && len(b.reserved) == 3 {
+ 					bufs[0][1] = 0
+ 					bufs[0][2] = 0
+ 					bufs[0][3] = 0
+diff --git a/proxy/wireguard/client.go b/proxy/wireguard/client.go
+index a207c71..6186b1b 100644
+--- a/proxy/wireguard/client.go
++++ b/proxy/wireguard/client.go
+@@ -10,8 +10,9 @@ import (
+ 	"sync/atomic"
+ 	"time"
+ 
+-	"golang.zx2c4.com/wireguard/tun"
++	"github.com/amnezia-vpn/amneziawg-go/v3/tun"
+ 
++	"github.com/amnezia-vpn/amneziawg-go/v3/device"
+ 	"github.com/xtls/xray-core/common"
+ 	"github.com/xtls/xray-core/common/buf"
+ 	"github.com/xtls/xray-core/common/dice"
+@@ -28,7 +29,6 @@ import (
+ 	"github.com/xtls/xray-core/features/stats"
+ 	"github.com/xtls/xray-core/transport"
+ 	"github.com/xtls/xray-core/transport/internet"
+-	"golang.zx2c4.com/wireguard/device"
+ )
+ 
+ type Handler struct {
+@@ -179,6 +179,9 @@ func NewClient(ctx context.Context, conf *DeviceConfig) (*Handler, error) {
+ 	bind.reserved = conf.Reserved
+ 	var cfg strings.Builder
+ 	cfg.WriteString("private_key=" + conf.SecretKey + "\n")
++	for _, field := range conf.Amnezia {
++		cfg.WriteString(field + "\n")
++	}
+ 	for _, peer := range conf.Peers {
+ 		cfg.WriteString("public_key=" + peer.PublicKey + "\n")
+ 		if peer.PreSharedKey != "" {
+diff --git a/proxy/wireguard/config.pb.go b/proxy/wireguard/config.pb.go
+index 56efdf5..4fb6a98 100644
+--- a/proxy/wireguard/config.pb.go
++++ b/proxy/wireguard/config.pb.go
+@@ -109,6 +109,7 @@ type DeviceConfig struct {
+ 	IsClient      bool                   `protobuf:"varint,8,opt,name=is_client,json=isClient,proto3" json:"is_client,omitempty"`
+ 	NoKernelTun   bool                   `protobuf:"varint,9,opt,name=no_kernel_tun,json=noKernelTun,proto3" json:"no_kernel_tun,omitempty"`
+ 	DNS           []string               `protobuf:"bytes,10,rep,name=DNS,proto3" json:"DNS,omitempty"`
++	Amnezia       []string               `protobuf:"bytes,11,rep,name=amnezia,proto3" json:"amnezia,omitempty"`
+ 	unknownFields protoimpl.UnknownFields
+ 	sizeCache     protoimpl.SizeCache
+ }
+@@ -206,6 +207,13 @@ func (x *DeviceConfig) GetDNS() []string {
+ 	return nil
+ }
+ 
++func (x *DeviceConfig) GetAmnezia() []string {
++	if x != nil {
++		return x.Amnezia
++	}
++	return nil
++}
++
+ var File_proxy_wireguard_config_proto protoreflect.FileDescriptor
+ 
+ const file_proxy_wireguard_config_proto_rawDesc = "" +
+@@ -220,7 +228,7 @@ const file_proxy_wireguard_config_proto_rawDesc = "" +
+ 	"\n" +
+ 	"keep_alive\x18\x04 \x01(\tR\tkeepAlive\x12\x1f\n" +
+ 	"\vallowed_ips\x18\x05 \x03(\tR\n" +
+-	"allowedIps\"\xb4\x02\n" +
++	"allowedIps\"\xce\x02\n" +
+ 	"\fDeviceConfig\x12\x1d\n" +
+ 	"\n" +
+ 	"secret_key\x18\x01 \x01(\tR\tsecretKey\x12\x1a\n" +
+@@ -232,7 +240,8 @@ const file_proxy_wireguard_config_proto_rawDesc = "" +
+ 	"\tis_client\x18\b \x01(\bR\bisClient\x12\"\n" +
+ 	"\rno_kernel_tun\x18\t \x01(\bR\vnoKernelTun\x12\x10\n" +
+ 	"\x03DNS\x18\n" +
+-	" \x03(\tR\x03DNSB^\n" +
++	" \x03(\tR\x03DNS\x12\x18\n" +
++	"\aamnezia\x18\v \x03(\tR\aamneziaB^\n" +
+ 	"\x18com.xray.proxy.wireguardP\x01Z)github.com/xtls/xray-core/proxy/wireguard\xaa\x02\x14Xray.Proxy.WireGuardb\x06proto3"
+ 
+ var (
+diff --git a/proxy/wireguard/config.proto b/proxy/wireguard/config.proto
+index 7aec161..83e95eb 100644
+--- a/proxy/wireguard/config.proto
++++ b/proxy/wireguard/config.proto
+@@ -27,4 +27,5 @@ message DeviceConfig {
+   bool is_client = 8;
+   bool no_kernel_tun = 9;
+   repeated string DNS = 10;
++  repeated string amnezia = 11;
+ }
+\ No newline at end of file
+diff --git a/proxy/wireguard/netstack.go b/proxy/wireguard/netstack.go
+index b2b0f4e..a66295f 100644
+--- a/proxy/wireguard/netstack.go
++++ b/proxy/wireguard/netstack.go
+@@ -23,7 +23,7 @@ import (
+ 	"github.com/xtls/xray-core/common/buf"
+ 	xnet "github.com/xtls/xray-core/common/net"
+ 	xtun "github.com/xtls/xray-core/proxy/tun"
+-	"golang.zx2c4.com/wireguard/tun"
++	"github.com/amnezia-vpn/amneziawg-go/v3/tun"
+ 
+ 	"golang.org/x/net/dns/dnsmessage"
+ )
+diff --git a/proxy/wireguard/netstack_test.go b/proxy/wireguard/netstack_test.go
+index d64c38d..77fa2af 100644
+--- a/proxy/wireguard/netstack_test.go
++++ b/proxy/wireguard/netstack_test.go
+@@ -15,7 +15,7 @@ import (
+ 
+ 	"github.com/xtls/xray-core/common/net"
+ 	"golang.org/x/net/dns/dnsmessage"
+-	"golang.zx2c4.com/wireguard/tun"
++	"github.com/amnezia-vpn/amneziawg-go/v3/tun"
+ )
+ 
+ type closeHandler struct{}
+diff --git a/proxy/wireguard/server.go b/proxy/wireguard/server.go
+index 0e7ff86..87acac7 100644
+--- a/proxy/wireguard/server.go
++++ b/proxy/wireguard/server.go
+@@ -26,8 +26,8 @@ import (
+ 	"github.com/xtls/xray-core/transport/internet"
+ 	"github.com/xtls/xray-core/transport/internet/stat"
+ 	"golang.org/x/crypto/curve25519"
+-	"golang.zx2c4.com/wireguard/device"
+-	"golang.zx2c4.com/wireguard/tun"
++	"github.com/amnezia-vpn/amneziawg-go/v3/device"
++	"github.com/amnezia-vpn/amneziawg-go/v3/tun"
+ )
+ 
+ type Server struct {
+diff --git a/proxy/wireguard/tun_default.go b/proxy/wireguard/tun_default.go
+index edad554..7e8ed17 100644
+--- a/proxy/wireguard/tun_default.go
++++ b/proxy/wireguard/tun_default.go
+@@ -6,7 +6,7 @@ import (
+ 	"errors"
+ 	"net/netip"
+ 
+-	"golang.zx2c4.com/wireguard/tun"
++	"github.com/amnezia-vpn/amneziawg-go/v3/tun"
+ )
+ 
+ func createKernelTun([]netip.Addr, []netip.Addr, int) (tdev tun.Device, tnet *Net, err error) {
+diff --git a/proxy/wireguard/tun_linux.go b/proxy/wireguard/tun_linux.go
+index 4b95e79..439c7db 100644
+--- a/proxy/wireguard/tun_linux.go
++++ b/proxy/wireguard/tun_linux.go
+@@ -17,7 +17,7 @@ import (
+ 	"github.com/vishvananda/netlink"
+ 	"github.com/xtls/xray-core/common/errors"
+ 	xnet "github.com/xtls/xray-core/common/net"
+-	"golang.zx2c4.com/wireguard/tun"
++	"github.com/amnezia-vpn/amneziawg-go/v3/tun"
+ )
+ 
+ var tableIndex atomic.Uint32

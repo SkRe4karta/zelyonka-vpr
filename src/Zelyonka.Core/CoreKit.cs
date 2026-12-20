@@ -1,0 +1,82 @@
+using System.Diagnostics;
+using System.Security.Cryptography;
+using System.Text;
+
+namespace Zelyonka.Core;
+
+public sealed class CoreKit(string root)
+{
+    public const string Xray="xray.exe", Awg="zv-awg.exe", Wintun="wintun.dll", Rtc="olcrtc.exe",
+        RtcServer="olcrtc-linux-amd64", AwgServer="amneziawg-go";
+    public static string EngineFile(Engine engine) => engine==Engine.AmneziaWG?Awg:Xray;
+    private static readonly Dictionary<string,string> Pinned=new()
+    {
+        [Xray]="1CA7A2CF61BA2C5D20B21A80D405B57933939751081CB289F07BD8DDF7CC3185",
+        [Wintun]="E5DA8447DC2C320EDC0FC52FA01885C103DE8C118481F683643CACC3220DAFCE",
+        [Awg]="C8EB212A8B2291AA82A66028C120D288D721DE58917FB0704525F28C78819839",
+        [Rtc]="F136D4229611C691B0EB1A0349434C6E55B504B5A185E0978F29942C9748E05F",
+        [RtcServer]="C1DC873B137E9A510DD5FF89D5EA88A7A49784CCB6ACA102E5F1706740DA4848",
+        [AwgServer]="B8BBB09AF8A996714248CC671BAF102807BBFB649BA913880C84E096AC05AE22"
+    };
+    public static IEnumerable<string> Names=>Pinned.Keys;
+    public static string Digest(string file)=>Pinned[file];
+    public string Location(string file)=>Path.GetFullPath(Path.Combine(root,file));
+    public FileStream OpenVerified(string file)
+    {
+        if(!Pinned.TryGetValue(file,out var expected))throw new ClientException("Неизвестный компонент.");
+        var path=Location(file);
+        if(!File.Exists(path))throw new ClientException($"Компонент {file} не найден. Восстановите папку cores из сборки.");
+        var handle=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read);
+        try
+        {
+            if(handle.Length>128*1024*1024 || Convert.ToHexString(SHA256.HashData(handle))!=expected)
+                throw new ClientException($"Контрольная сумма {file} не совпадает. Запуск запрещён.");
+            handle.Position=0;
+            return handle;
+        }
+        catch { handle.Dispose();throw; }
+    }
+
+    public ProcessStartInfo StartInfo(string file,params string[] args)
+    {
+        if(file!=Xray && file!=Awg && file!=Rtc)throw new ClientException("Ядро не поддерживается в Windows.");
+        var info=new ProcessStartInfo(Location(file))
+        {
+            WorkingDirectory=Path.GetFullPath(root),UseShellExecute=false,CreateNoWindow=true,
+            RedirectStandardInput=true,StandardInputEncoding=new UTF8Encoding(false),
+            RedirectStandardError=true,RedirectStandardOutput=true
+        };
+        foreach(string arg in args)info.ArgumentList.Add(arg);
+        // Keep configuration and proxy variables inherited from the shell out of the transport.
+        foreach(string name in info.Environment.Keys.ToArray())
+            if(name.StartsWith("xray",StringComparison.OrdinalIgnoreCase) || name.StartsWith("v2ray",StringComparison.OrdinalIgnoreCase) ||
+                name.EndsWith("_proxy",StringComparison.OrdinalIgnoreCase) || name.StartsWith("olcrtc",StringComparison.OrdinalIgnoreCase) ||
+                name.Equals("GODEBUG",StringComparison.OrdinalIgnoreCase))
+                info.Environment.Remove(name);
+        return info;
+    }
+
+    public async Task ValidateAsync(Engine engine,string config,CancellationToken cancel)
+    {
+        var file=EngineFile(engine);
+        using var locked=OpenVerified(file);
+        using var timeout=CancellationTokenSource.CreateLinkedTokenSource(cancel);
+        timeout.CancelAfter(TimeSpan.FromSeconds(15));
+        using var process=new Process{StartInfo=StartInfo(file,"run","-test","-format","json","-config","stdin:")};
+        if(!process.Start())throw new ClientException("Не удалось запустить проверку ядра.");
+        try
+        {
+            var output=process.StandardOutput.BaseStream.CopyToAsync(Stream.Null,timeout.Token);
+            var errors=process.StandardError.BaseStream.CopyToAsync(Stream.Null,timeout.Token);
+            await process.StandardInput.WriteAsync(config.AsMemory(),timeout.Token);
+            process.StandardInput.Close();
+            await process.WaitForExitAsync(timeout.Token);
+            await Task.WhenAll(output,errors);
+            if(process.ExitCode!=0)throw new ClientException($"Ядро {file} отклонило настройки. Код {process.ExitCode}. Проверьте транспорт и маршруты.");
+        }
+        finally
+        {
+            if(!process.HasExited)process.Kill(entireProcessTree:true);
+        }
+    }
+}

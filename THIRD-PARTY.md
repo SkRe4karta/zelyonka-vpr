@@ -1,0 +1,20 @@
+# Сторонние компоненты
+
+Проект содержит интерфейс Windows и код управления подключениями на C#. Готовые программы, библиотеки, ключи и профили в Git не хранятся. Для сборки см. [сценарий](scripts/Prepare-Cores.ps1). Сборка для Windows x64 сверяет SHA-256 компонентов с [CoreKit](src/Zelyonka.Core/CoreKit.cs).
+
+| Компонент | Версия и источник | Использование |
+| --- | --- | --- |
+| [Xray-core](https://github.com/XTLS/Xray-core/tree/676eaf66f8f05d4d558ee7a74b4736623d3feeb9) | v26.11.9, MPL 2.0 | Официальная Windows-сборка для Xray, WireGuard и локального моста olcRTC |
+| [Wintun](https://www.wintun.net/) | Из того же архива Xray, условия в LICENSE-Wintun | Только режим адаптера |
+| [amneziawg-go](https://github.com/amnezia-vpn/amneziawg-go/tree/1b86b2ae0e493e7ea93f8c1a0f0cb6735b1551f1) | v3.1.20260814, MIT | Движок AmneziaWG для клиента и сервера |
+| [olcRTC](https://github.com/ghostlane-project/olcrtc/tree/8e99b6fc6fe2d7ac4a57c82471a0ff6eb0060ec9) | v0.18.0, Apache 2.0 | Самостоятельные процессы Windows и Linux. NOTICE приложен к сборке |
+| [SSH.NET](https://github.com/sshnet/SSH.NET) | 2026.0.1, MIT | SSH и SFTP |
+
+**Изменённая версия Xray** собирается только для AmneziaWG. Изменения опубликованы в [xray-awg.patch](scripts/xray-awg.patch) на условиях MPL 2.0. В этом варианте используется API amneziawg-go/v3. Добавлены параметры amnezia и keepAliveRange для передачи проверенных полей в UAPI, сохранение полного заголовка пакета и совместимые импорты интерфейса TUN. Обычная версия Xray из архива остаётся без изменений. Для воспроизведения исходного кода примените патч через git apply к указанному коммиту Xray-core. Лицензия исходных файлов и уведомления авторов сохраняются. У распространяемого изменённого бинарного файла должен быть доступный получателям соответствующий исходный код.
+
+**Источники по настройкам и совместимости**
+
+- [Xray TUN для Windows](https://github.com/XTLS/Xray-core/blob/v26.11.9/proxy/tun/README.md), [порядок правил Xray](https://xtls.github.io/en/config/routing.html), [v2rayN](https://github.com/2dust/v2rayN), [3x-ui](https://github.com/MHSanaei/3x-ui), [Remnawave](https://github.com/remnawave/panel).
+- [WireGuard для Windows](https://git.zx2c4.com/wireguard-windows/about/), [AmneziaWG Windows](https://github.com/amnezia-vpn/amneziawg-windows-client), [Amnezia VPN](https://github.com/amnezia-vpn/amnezia-client).
+- [olcRTC](https://github.com/ghostlane-project/olcrtc/blob/v0.18.0/docs/configuration.ru.md), [создание встречи Телемоста](https://yandex.ru/dev/yandex-360/telemost/ru/conferences/conference-create), [OAuth с PKCE](https://yandex.ru/dev/id/doc/ru/codes/code-url).
+- [Выборочная маршрутизация Proton VPN](https://github.com/ProtonVPN/win-app), [модель защиты Mullvad](https://github.com/mullvad/mullvadvpn-app/blob/main/docs/security.md).

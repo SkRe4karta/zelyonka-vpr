@@ -1,0 +1,118 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Net.Sockets;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+
+namespace Zelyonka.Core;
+
+public static class Telemost
+{
+    public const string Callback="http://127.0.0.1:39147/oauth/";
+    public const string Scope="telemost-api:conferences.create";
+    public const string Endpoint="https://cloud-api.yandex.net/v1/telemost-api/conferences";
+    public static string ReadMeeting(string body)
+    {
+        using var root=JsonDocument.Parse(body,new JsonDocumentOptions{MaxDepth=20,AllowDuplicateProperties=false});
+        if(root.RootElement.ValueKind!=JsonValueKind.Object || !root.RootElement.TryGetProperty("join_url",out var url) ||
+            url.ValueKind!=JsonValueKind.String || url.GetString() is not string link ||
+            !link.StartsWith("https://telemost.yandex.ru/j/",StringComparison.OrdinalIgnoreCase))
+            throw new ClientException("Сервис не вернул ссылку для участников.");
+        return RtcConfig.NormalizeRoom(ServiceKind.Telemost,link);
+    }
+
+    private static string Encode(byte[] data)=>Convert.ToBase64String(data).TrimEnd('=').Replace('+','-').Replace('/','_');
+    public static async Task<string> CreateAsync(string clientId,Action<Uri> launchBrowser,CancellationToken cancel)
+    {
+        var id=Validate.Text(clientId,"Client ID Яндекса",80);
+        if(id.Length<12 || !id.All(c=>char.IsAsciiLetterOrDigit(c) || c is '_' or '-'))
+            throw new ClientException("Проверьте Client ID приложения Яндекс OAuth.");
+        string state=Encode(RandomNumberGenerator.GetBytes(32));
+        string verifier=Encode(RandomNumberGenerator.GetBytes(48));
+        string challenge=Encode(SHA256.HashData(Encoding.ASCII.GetBytes(verifier)));
+        using var timeout=CancellationTokenSource.CreateLinkedTokenSource(cancel);
+        timeout.CancelAfter(TimeSpan.FromMinutes(4));
+        var token=timeout.Token;
+        string? code;
+        using(var listener=new TcpListener(IPAddress.Loopback,new Uri(Callback).Port))
+        {
+            listener.ExclusiveAddressUse=true;
+            try { listener.Start(4); }
+            catch(SocketException){throw new ClientException("Локальный порт 39147 занят. Вставьте готовую встречу или повторите позже.");}
+            var auth=new Uri("https://oauth.yandex.ru/authorize?response_type=code&client_id="+id+
+                "&scope="+Uri.EscapeDataString(Scope)+"&redirect_uri="+Uri.EscapeDataString(Callback)+
+                "&state="+state+"&code_challenge="+challenge+"&code_challenge_method=S256");
+            launchBrowser(auth);
+            while(true)
+            {
+                token.ThrowIfCancellationRequested();
+                using var socket=await listener.AcceptTcpClientAsync(token);
+                using var requestTimeout=CancellationTokenSource.CreateLinkedTokenSource(token);
+                requestTimeout.CancelAfter(TimeSpan.FromSeconds(4));
+                try
+                {
+                    using var stream=socket.GetStream();
+                    var bytes=new byte[8192];
+                    int n=0;
+                    while(n<bytes.Length && bytes.AsSpan(0,n).IndexOf("\r\n\r\n"u8)<0)
+                    {
+                        var got=await stream.ReadAsync(bytes.AsMemory(n),requestTimeout.Token);
+                        if(got==0) break;
+                        n+=got;
+                    }
+                    code=ReadCode(Encoding.ASCII.GetString(bytes,0,n),state);
+                    var reply=code==null?"400 Bad Request":"200 OK";
+                    var msg=code==null?"Invalid request.":"Return to zelyonka vpr. This window can be closed.";
+                    await stream.WriteAsync(Encoding.ASCII.GetBytes($"HTTP/1.1 {reply}\r\nConnection: close\r\nContent-Type: text/plain\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: default-src 'none'\r\nContent-Length: {msg.Length}\r\n\r\n{msg}"),requestTimeout.Token);
+                    if (code!=null) break;
+                }
+                catch(OperationCanceledException) when(!token.IsCancellationRequested){}
+                catch(IOException){}
+            }
+        }
+        if(code.Length==0)throw new ClientException("Авторизация отменена. Можно вставить встречу вручную.");
+        using var http=new HttpClient(new SocketsHttpHandler{UseCookies=false,AllowAutoRedirect=false,UseProxy=false})
+            {Timeout=TimeSpan.FromSeconds(25),MaxResponseContentBufferSize=65536};
+        using var form=new FormUrlEncodedContent(new Dictionary<string,string>{
+            ["grant_type"]="authorization_code",["code"]=code,["client_id"]=id,["code_verifier"]=verifier
+        });
+        using var response=await http.PostAsync("https://oauth.yandex.ru/token",form,token);
+        if (!response.IsSuccessStatusCode) throw new ClientException("Яндекс ID не принял код. Проверьте Client ID и адрес возврата.");
+        using var payload=JsonDocument.Parse(await response.Content.ReadAsByteArrayAsync(token));
+        if(!payload.RootElement.TryGetProperty("access_token",out var value) || value.GetString() is not {Length:>0} key)
+            throw new ClientException("Яндекс ID не выдал временный доступ.");
+        using var post=new HttpRequestMessage(HttpMethod.Post,Endpoint);
+        post.Headers.Authorization=new AuthenticationHeaderValue("OAuth",key);
+        post.Content=JsonContent.Create(new{waiting_room_level="PUBLIC",is_auto_cloud_recording_enabled=false,is_auto_summarization_enabled=false});
+        using var meeting=await http.SendAsync(post,token);
+        if(!meeting.IsSuccessStatusCode)
+            throw new ClientException(meeting.StatusCode switch{
+                HttpStatusCode.Forbidden or HttpStatusCode.Unauthorized=>"Нет доступа к созданию встреч. Проверьте тариф, аккаунт и права приложения.",
+                HttpStatusCode.TooManyRequests=>"Телемост временно ограничил запросы. Попробуйте позже.",
+                _=>$"Не удалось создать встречу. Телемост вернул HTTP {(int)meeting.StatusCode}."
+            });
+        return ReadMeeting(await meeting.Content.ReadAsStringAsync(token));
+    }
+
+    public static string? ReadCode(string request,string state)
+    {
+        if(request.Length>8192 || !request.Contains("\r\n\r\n"))return null;
+        var lines=request.Split("\r\n");
+        var first=lines[0].Split(' ');
+        if(first.Length!=3 || first[0]!="GET" || !first[1].StartsWith("/oauth/?") ||
+            !lines.Any(l=>l.Equals("Host: 127.0.0.1:39147",StringComparison.OrdinalIgnoreCase)))return null;
+        var parameters=new Dictionary<string,string>();
+        foreach(string part in first[1][8..].Split('&'))
+        {
+            var pair=part.Split('=',2);
+            if(pair.Length!=2 || !parameters.TryAdd(pair[0],pair[1]))return null;
+        }
+        if (!parameters.TryGetValue("state",out var supplied) ||
+            !CryptographicOperations.FixedTimeEquals(Encoding.ASCII.GetBytes(supplied),Encoding.ASCII.GetBytes(state)))return null;
+        if(parameters.ContainsKey("error"))return "";
+        return parameters.TryGetValue("code",out var code) && code.Length is >=4 and <=64 &&
+               code.All(char.IsAsciiLetterOrDigit)?code:null;
+    }
+}
