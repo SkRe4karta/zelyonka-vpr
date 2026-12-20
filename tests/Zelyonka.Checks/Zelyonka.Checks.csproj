@@ -8,6 +8,7 @@
     <Compile Include="../../src/Zelyonka.Windows/ExitCheck.cs" Link="Windows/ExitCheck.cs"/>
     <Compile Include="../../src/Zelyonka.Windows/LabSignals.cs" Link="Windows/LabSignals.cs"/>
     <Compile Include="../../src/Zelyonka.Windows/LabDns.cs" Link="Windows/LabDns.cs"/>
+    <Compile Include="../../src/Zelyonka.Windows/LabDrop.cs" Link="Windows/LabDrop.cs"/>
     <Compile Include="../../src/Zelyonka.Windows/WfpProblem.cs" Link="Windows/WfpProblem.cs"/>
     <Using Include="Zelyonka.Core"/>
   </ItemGroup>

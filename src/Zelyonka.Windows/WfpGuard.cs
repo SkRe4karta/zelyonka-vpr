@@ -22,6 +22,7 @@ internal sealed partial class WfpGuard : IDisposable
     private const uint Permit = 0x1002, Block = 0x1001, U8 = 1, U16 = 2, U64 = 4, BlobType = 12;
     private readonly Guid subLayer = Guid.NewGuid();
     private nint engine;
+    internal ulong DnsBlockV4 { get; private set; }
     private readonly List<ulong> adapterIds = [];
     private readonly nint label = Marshal.StringToHGlobalUni("zelyonka vpr");
     private bool disposed;
@@ -65,7 +66,10 @@ internal sealed partial class WfpGuard : IDisposable
                         AllowApp(family, kit.Location(CoreKit.MeetingFile(profile)), 14, WfpStep.Conference, []);
                     // No raw DNS fallback to the physical network through a direct exception.
                     foreach (int port in new[] { 53, 853 })
-                        Add(family, Block, 10, WfpStep.Dns, new Condition(RemotePort, U16, port));
+                    {
+                        var filterId = Add(family, Block, 10, WfpStep.Dns, new Condition(RemotePort, U16, port));
+                        if (!v6 && port == 53) DnsBlockV4 = filterId;
+                    }
                     if (profile.BlockQuic)
                         Add(family, Block, 10, WfpStep.Quic, new Condition(Protocol, U8, 17), new Condition(RemotePort, U16, 443));
                     if (!v6 || settings.UseIPv6)

@@ -48,7 +48,7 @@ internal static class LabAdapter
         using var end = CancellationTokenSource.CreateLinkedTokenSource(outer);
         end.CancelAfter(TimeSpan.FromSeconds(98));
         var ready = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var lost = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var lost = new TaskCompletionSource<ulong>(TaskCreationOptions.RunContinuationsAsynchronously);
         int awaitingLoss = 0;
         string? failure = null;
         void Observe(SessionReply update)
@@ -56,7 +56,7 @@ internal static class LabAdapter
             if (update.Stage == ConnectionStage.Running) ready.TrySetResult(true);
             if (update.Stage == ConnectionStage.Repair && update.FilterError == null && Volatile.Read(ref awaitingLoss) == 1)
             {
-                lost.TrySetResult(true);
+                lost.TrySetResult(update.DnsBlockV4);
                 return;
             }
             if (update.Stage is ConnectionStage.Repair or ConnectionStage.Failed)
@@ -84,7 +84,7 @@ internal static class LabAdapter
             if (!Guarded()) return 53;
             var tcp = await Denied(log, false, end.Token);
             if (!Guarded()) return 53;
-            var udp = await Denied(log, true, end.Token);
+            var udp = await Denied(log, true, end.Token, await lost.Task);
             if (!tcp || !udp || !Guarded()) return 53;
             log.WriteLine("guard_held=1");
             return 0;
@@ -189,26 +189,40 @@ internal static class LabAdapter
     }
 
     // Explicit --lab-loss only. A timeout, routing failure, or refused
-    // connection is inconclusive. Require an actual local WSAEACCES.
-    private static async Task<bool> Denied(TextWriter log, bool udp, CancellationToken ct)
+    // connection is inconclusive. Require WSAEACCES or the exact WFP drop.
+    private static async Task<bool> Denied(TextWriter log, bool udp, CancellationToken ct, ulong dnsFilter = 0)
     {
         string kind = udp ? "udp53" : "tcp443";
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        limit.CancelAfter(TimeSpan.FromSeconds(4));
+        limit.CancelAfter(TimeSpan.FromSeconds(udp ? 10 : 4));
         using var socket = new Socket(AddressFamily.InterNetwork, udp ? SocketType.Dgram : SocketType.Stream,
             udp ? ProtocolType.Udp : ProtocolType.Tcp);
+        var start = DateTimeOffset.UtcNow;
         try
         {
             await socket.ConnectAsync(IPAddress.Parse("1.1.1.1"), udp ? 53 : 443, limit.Token);
             if (udp) await socket.SendAsync(LabDns.Question(), SocketFlags.None, limit.Token);
-            log.WriteLine($"{kind}_allowed=1");
-            return false;
         }
         catch (SocketException e)
         {
             log.WriteLine($"{kind}_socket={e.SocketErrorCode}");
             return e.SocketErrorCode == SocketError.AccessDenied;
         }
+        if (!udp)
+        {
+            log.WriteLine("tcp443_allowed=1");
+            return false;
+        }
+        // A successful UDP send can coexist with a local classify-drop.
+        // Keep the socket and broker alive until the exact event is read.
+        if (socket.LocalEndPoint is IPEndPoint source &&
+            await LabDrop.WasBlocked(source.Port, dnsFilter, start, limit.Token))
+        {
+            log.WriteLine("udp53_wfp_drop=1");
+            return true;
+        }
+        log.WriteLine("udp53_unconfirmed=1");
+        return false;
     }
 
     // Explicit --lab-transfer only. No local files, cookies, proxies or redirects.

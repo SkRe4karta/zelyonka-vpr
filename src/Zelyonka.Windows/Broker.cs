@@ -11,7 +11,8 @@ using Microsoft.Win32.SafeHandles;
 namespace Zelyonka.Windows;
 
 internal sealed record SessionRequest(Profile Profile, Preferences Settings, RoutingPolicy Rules, bool Audit, Profile? GuestWire = null);
-internal sealed record SessionReply(ConnectionStage Stage, string Caption, string? Problem = null, WfpProblem? FilterError = null);
+internal sealed record SessionReply(ConnectionStage Stage, string Caption, string? Problem = null, WfpProblem? FilterError = null,
+    ulong DnsBlockV4 = 0);
 internal enum ConnectionStage
 {
     Idle, Starting, Running, Repair, Stopping, Checked, Failed
@@ -37,7 +38,8 @@ internal static class ChannelIdentity
 
 internal static class Broker
 {
-    private delegate Task ReportStatus(ConnectionStage stage, string caption, string? problem, WfpProblem? filterError = null);
+    private delegate Task ReportStatus(ConnectionStage stage, string caption, string? problem, WfpProblem? filterError = null,
+        ulong dnsBlockV4 = 0);
     private static readonly UTF8Encoding Utf8 = new(false, true);
     internal static int Run(string name)
     {
@@ -69,8 +71,9 @@ internal static class Broker
         using var shutdown = new CancellationTokenSource();
         var cancel = shutdown.Token;
         using var output = new StreamWriter(channel, Utf8, 4096, true) { AutoFlush = true };
-        async Task Report(ConnectionStage stage, string caption, string? problem = null, WfpProblem? filterError = null) =>
-            await output.WriteLineAsync(JsonSerializer.Serialize(new SessionReply(stage, caption, problem, filterError)));
+        async Task Report(ConnectionStage stage, string caption, string? problem = null, WfpProblem? filterError = null,
+            ulong dnsBlockV4 = 0) =>
+            await output.WriteLineAsync(JsonSerializer.Serialize(new SessionReply(stage, caption, problem, filterError, dnsBlockV4)));
         async Task Watch()
         {
             try
@@ -216,7 +219,8 @@ internal static class Broker
                     {
                         if (guard == null)
                             throw;
-                        await report(ConnectionStage.Repair, "Защита активна · сеть ограничена", Feedback.Explain(ex) + " Отключите сеанс, чтобы снять защиту.", (ex as WfpException)?.Problem);
+                        await report(ConnectionStage.Repair, "Защита активна · сеть ограничена", Feedback.Explain(ex) +
+                            " Отключите сеанс, чтобы снять защиту.", (ex as WfpException)?.Problem, guard.DnsBlockV4);
                         await Task.Delay(Timeout.Infinite, cancel);
                     }
                     await report(ConnectionStage.Repair, $"Повтор {attempt} из {tries}", Feedback.Explain(ex), (ex as WfpException)?.Problem);

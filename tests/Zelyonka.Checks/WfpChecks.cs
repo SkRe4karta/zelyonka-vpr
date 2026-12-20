@@ -7,6 +7,29 @@ static partial class Checks
 {
     static void WfpChecks()
     {
+        Check("A UDP drop must match the test socket, time, direction and the broker DNS filter", () =>
+        {
+            var start = DateTimeOffset.Parse("2026-03-20T13:00:00Z");
+            const string sample = """
+                <netEvents><item>
+                  <header><timeStamp>2026-03-20T13:00:00.025Z</timeStamp><ipProtocol>17</ipProtocol>
+                    <remoteAddrV4>1.1.1.1</remoteAddrV4><localPort>52212</localPort><remotePort>53</remotePort>
+                  </header><type>FWPM_NET_EVENT_TYPE_PUBLIC_CLASSIFY_DROP</type>
+                  <classifyDrop><filterId>45000</filterId><msFwpDirection>MS_FWP_DIRECTION_OUT</msFwpDirection>
+                    <terminatingFiltersInfo><filterId>44444</filterId></terminatingFiltersInfo>
+                  </classifyDrop>
+                </item></netEvents>
+                """;
+            bool Match(string s, int port = 52212, ulong id = 45000) =>
+                LabDrop.Matches(s, port, id, start, start.AddSeconds(1));
+            Expect(Match(sample) && Match(sample.Replace("PUBLIC_", "")));
+            Expect(!Match(sample, 52213) && !Match(sample, id: 44444) && !Match(sample, id: 0));
+            foreach (string other in new[] { sample.Replace("1.1.1.1", "1.1.1.2"), sample.Replace(">17<", ">6<"),
+                sample.Replace(">53<", ">853<"), sample.Replace("DROP", "ALLOW"), sample.Replace("_OUT", "_IN"),
+                sample.Replace("00.025", "05.025"), sample.Replace("13:00", "12:59"),
+                sample[..^5], "<!DOCTYPE netEvents>" + sample, sample + new string(' ', 33000) })
+                Expect(!Match(other));
+        });
         Check("Telemost requires working HTTPS before applying Windows networking", () =>
         {
             var profile = new Profile { Engine = Engine.OlcRtc, Rtc = new RtcOptions() };
@@ -85,6 +108,8 @@ static partial class Checks
                 using (var guard = WfpGuard.Create(state, new Profile { Engine = engine }, new(), new()))
                 {
                     int baseline = state.Active.Count;
+                    ulong dns = guard.DnsBlockV4;
+                    Expect(state.Active[dns] is { Family: 4, Weight: 10, Action: 0x1001 });
                     guard.Attach("test");
                     foreach (int family in new[] { 4, 6 })
                     {
@@ -97,6 +122,7 @@ static partial class Checks
                     guard.Detach();
                     guard.Detach();
                     Expect(state.Active.Count == baseline && state.Deletes == 2);
+                    Expect(state.Active.ContainsKey(dns) && guard.DnsBlockV4 == dns);
                     guard.Attach("test");
                     Expect(state.Active.Count == baseline + 2);
                 }
