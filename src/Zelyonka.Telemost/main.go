@@ -104,6 +104,7 @@ type manager struct {
 	port    int
 	started sync.Once
 	denied  atomic.Bool
+	proved  atomic.Bool
 }
 
 func (m *manager) EmitStatus(stage string) {
@@ -155,7 +156,7 @@ func observe(f string, _ ...any) {
 	switch f {
 	case "guest state confirmed", "guest state failed", "guest state dns failed",
 		"guest control remote closed", "guest control unexpected eof", "guest control remote error",
-		"guest control reset", "guest control timeout", "guest control read failed", "guest control write failed":
+		"guest control reset", "guest control aborted", "guest control timeout", "guest control read failed", "guest control write failed":
 		if runtime.GOOS == "windows" {
 			fmt.Fprintln(os.Stderr, f)
 		}
@@ -168,6 +169,7 @@ func observe(f string, _ ...any) {
 
 // Set by the Windows build. The service uses its native network settings.
 var configureGuest = func(*joiner.TelemostHeadlessJoiner) {}
+var retryInPlace func(config, []byte, string, *manager) bool
 
 func main() {
 	log.SetOutput(io.Discard)
@@ -194,6 +196,9 @@ func main() {
 	if srv {
 		name = "zelyonka vpr - VPS"
 	}
+	if !srv && retryInPlace != nil && retryInPlace(cfg, key, name, m) {
+		return
+	}
 	j := joiner.NewTelemostHeadlessJoiner(observe, resolve, m, m, pion.AddTunnelTracks, pion.ReadTrack)
 	configureGuest(j)
 	j.Secret = key
@@ -202,7 +207,7 @@ func main() {
 	if m.denied.Load() {
 		return
 	}
-	// The broker or systemd owns retries. Each process joins exactly once.
+	// No retry loop on the service, in diagnostics, or with auto-retry off.
 	os.Exit(1)
 }
 
@@ -293,7 +298,12 @@ func openReady(port int) {
 	}()
 }
 
-func (m *manager) start(t tunnel.DataTunnel) {
+type datagrams interface {
+	SendData([]byte)
+	SetOnData(func([]byte))
+}
+
+func (m *manager) start(t datagrams) {
 	var sock *net.UDPConn
 	var err error
 	peer := &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: m.port}
@@ -331,6 +341,7 @@ func (m *manager) start(t tunnel.DataTunnel) {
 		switch b[0] {
 		case msgPong:
 			if check.accept(b, time.Now()) && ready.CompareAndSwap(false, true) {
+				m.proved.Store(true)
 				openReady(m.port)
 			}
 		case msgToClient:

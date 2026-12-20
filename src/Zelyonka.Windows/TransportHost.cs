@@ -127,7 +127,7 @@ internal sealed class TransportHost : IAsyncDisposable
         using var pipe = new NamedPipeServerStream(name, PipeDirection.Out, 1, PipeTransmissionMode.Byte,
             PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly, 0, 8192);
         var process = StartCore(CoreKit.MeetingFile(profile), recoveryDns, uplink, @"\\.\pipe\" + name);
-        process.StandardInput.Close();
+        if (uplink == 0) process.StandardInput.Close();
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancel);
         timeout.CancelAfter(TimeSpan.FromSeconds(15));
         try
@@ -157,6 +157,20 @@ internal sealed class TransportHost : IAsyncDisposable
         if (inner is { } wg)
             await StartXray(wg.Profile, metrics == null ? wg.Json : LabSignals.DebugJson(wg.Json), socks.Port, cancel);
     }
+    // The guest cannot attempt in-place re-entry before both the preflight
+    // and the WFP transaction complete. No command listener is opened.
+    internal void AuthorizeRejoin(int retries)
+    {
+        if (meeting == null || meeting.HasExited)
+            throw new ClientException("Соединение с Телемостом закрылось при запуске.");
+        using var input = meeting.StandardInput;
+        if (retries is >= 1 and <= 10)
+        {
+            input.BaseStream.Write([(byte)'R', (byte)retries]);
+            input.BaseStream.Flush();
+        }
+    }
+
     internal async Task StartXray(Profile profile, string json, int port, CancellationToken cancel)
     {
         bool adapter = profile.Access == AccessMode.Adapter;

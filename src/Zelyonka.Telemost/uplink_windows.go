@@ -28,8 +28,28 @@ func init() {
 		if err != nil || index == 0 {
 			fail("guest invalid config")
 		}
-		dialer := &net.Dialer{Timeout: 9 * time.Second, KeepAlive: 15 * time.Second, Control: bindControl(uint32(index))}
-		j.ControlDial = (&conferenceTCP{dial: dialer.DialContext}).open
+		configureConference(j, uint32(index), nil)
+	}
+}
+
+func configureConference(j *joiner.TelemostHeadlessJoiner, index uint32, resolver *net.Resolver) {
+	dialer := &net.Dialer{Timeout: 9 * time.Second, KeepAlive: 15 * time.Second, Control: bindControl(index), Resolver: resolver}
+	j.ControlDial = (&conferenceTCP{dial: dialer.DialContext}).open
+	if resolver != nil {
+		j.ResolveFn = func(host string) (string, error) {
+			ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+			defer cancel()
+			ips, err := resolver.LookupIP(ctx, "ip4", host)
+			if err != nil {
+				return "", err
+			}
+			for _, ip := range ips {
+				if ip.To4() != nil && ip.IsGlobalUnicast() && !ip.IsPrivate() {
+					return ip.String(), nil
+				}
+			}
+			return "", errControlAddress
+		}
 	}
 }
 

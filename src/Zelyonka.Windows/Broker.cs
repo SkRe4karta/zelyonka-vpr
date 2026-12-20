@@ -39,6 +39,7 @@ internal static class ChannelIdentity
 internal static class Broker
 {
     internal const string Rejoining = "Телемост · восстановление через DNS over HTTPS";
+    internal const string MediaRepair = "Телемост · повторный вход с сохранением адаптера";
     private delegate Task ReportStatus(ConnectionStage stage, string caption, string? problem, WfpProblem? filterError = null,
         ulong dnsBlockV4 = 0);
     private static readonly UTF8Encoding Utf8 = new(false, true);
@@ -194,6 +195,8 @@ internal static class Broker
                     await report(ConnectionStage.Starting, adapter ? "Настройка адаптера" : "Запуск прокси", null);
                     await host.StartXray(p, json, settings.LocalPort, cancel);
                     guard?.Attach(p.TunnelName);
+                    if (adapter && p.Rtc?.Guest == true)
+                        host.AuthorizeRejoin(guard != null && GuestChannel.UseRecoveryDns(p, settings) ? tries : 0);
                     if (p.Access == AccessMode.SystemProxy)
                         lease ??= new SystemProxy(settings.LocalPort);
                     uptime.Start();
@@ -207,7 +210,8 @@ internal static class Broker
                     await host.Supervise(p, cancel, async recovering =>
                     {
                         if (recovering)
-                            await report(ConnectionStage.Repair, "olcRTC · восстановление канала", null);
+                            await report(ConnectionStage.Repair, p.Rtc?.Guest == true ? MediaRepair : "olcRTC · восстановление канала",
+                                null, null, guard?.DnsBlockV4 ?? 0);
                         else
                         {
                             await CheckMeeting();

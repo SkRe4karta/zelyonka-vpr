@@ -42,11 +42,11 @@ case "$action" in
         test "$(cat "/sys/class/net/$wire/ifalias")" = "zelyonka-$wire" || exit 37
         test "$(wg show "$wire" listen-port)" = "$port" || exit 37
         pid=$(systemctl show -p MainPID --value "$unit.service")
-        # Read-only evidence from both pinned server releases. An upgrade
+        # Read-only evidence from pinned server releases. An upgrade
         # of the Windows guest does not require replacing the Linux service.
         test "$pid" -gt 1 || exit 22
         live=$(sha256sum "/proc/$pid/exe" | cut -d' ' -f1)
-        test -n "$live" && { test "$live" = "$8" || test "$live" = "$9"; } || exit 22
+        test -n "$live" && { test "$live" = "$8" || test "$live" = "$9" || test "$live" = "${10}"; } || exit 22
         if systemctl is-enabled --quiet "$unit.service"; then echo enabled=1; else echo enabled=0; fi
         if systemctl is-enabled --quiet "$wire.service"; then echo wire_enabled=1; else echo wire_enabled=0; fi
         endpoint=$(wg show "$wire" endpoints | awk '

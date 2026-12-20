@@ -3,12 +3,14 @@ package joiner
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
 	"net/http"
 	"net/url"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -791,6 +793,19 @@ func (j *TelemostHeadlessJoiner) parseICEServersFromHello(sh map[string]interfac
 func controlEnd(err error) string {
 	var closeErr *websocket.CloseError
 	var op net.Error
+	var errno syscall.Errno
+	if runtime.GOOS == "windows" && errors.As(err, &errno) {
+		// Native Winsock / overlapped I/O error values differ from the
+		// platform-independent ECONNRESET and ECONNABORTED constants.
+		switch errno {
+		case 64, 10054:
+			return "guest control reset"
+		case 1236, 10053:
+			return "guest control aborted"
+		case 121, 10060:
+			return "guest control timeout"
+		}
+	}
 	switch {
 	case errors.As(err, &closeErr):
 		switch closeErr.Code {
@@ -812,6 +827,20 @@ func controlEnd(err error) string {
 	}
 }
 
+func handshakeFailure(response *http.Response, err error) string {
+	var certificate *tls.CertificateVerificationError
+	if errors.As(err, &certificate) {
+		return "certificate error"
+	}
+	if response != nil {
+		switch response.StatusCode {
+		case http.StatusUnauthorized, http.StatusForbidden, http.StatusNotFound:
+			return "status 403"
+		}
+	}
+	return "ws connect failed"
+}
+
 func (j *TelemostHeadlessJoiner) connectAndRun() {
 	parsed, err := url.Parse(j.mediaURL)
 	if err != nil {
@@ -829,10 +858,16 @@ func (j *TelemostHeadlessJoiner) connectAndRun() {
 	wsHeader.Set("Origin", TmOrigin)
 	wsHeader.Set("User-Agent", "zelyonka-vpr/0.1")
 	dialer := websocket.Dialer{HandshakeTimeout: 12 * time.Second, ReadBufferSize: 65536, WriteBufferSize: 65536, NetDialContext: j.ControlDial}
-	ws, _, err := dialer.Dial(j.mediaURL, wsHeader)
+	ws, response, err := dialer.Dial(j.mediaURL, wsHeader)
 	if err != nil {
-		j.logFn("socket_error")
-		j.Status.EmitStatusError("ws connect failed")
+		problem := handshakeFailure(response, err)
+		if response != nil && response.Body != nil {
+			response.Body.Close()
+		}
+		if problem == "ws connect failed" {
+			j.logFn("socket_error")
+		}
+		j.Status.EmitStatusError(problem)
 		return
 	}
 	j.wsMu.Lock()

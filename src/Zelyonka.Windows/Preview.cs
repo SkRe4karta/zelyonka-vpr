@@ -182,13 +182,20 @@ internal static class Preview
             catch (ClientException ex) when (!ex.CanRetry) { }
         }
         foreach (var marker in new[] { "remote closed", "remote error", "unexpected eof", "write failed",
-            "read failed", "timeout", "reset" })
+            "read failed", "timeout", "reset", "aborted" })
         {
             var guest = new MeetingSignals();
             Send(guest, "guest state confirmed\nguest control " + marker + "\nguest disconnected");
             try { guest.RequireLive(); throw new InvalidOperationException("Missing signal from guest control"); }
             catch (ClientException ex) when (ex.CanRetry && MeetingSignals.ControlCounter(ex.Message) != null) { }
         }
+        var reconnect = new MeetingSignals();
+        Send(reconnect, "guest authenticated peer\nguest rejoining reset\nguest media ready");
+        if (reconnect.Phase != MeetingPhase.Recovering) throw new InvalidOperationException("Guest resumed before peer proof");
+        Send(reconnect, "guest resumed");
+        if (reconnect.Phase != MeetingPhase.Open) throw new InvalidOperationException("Missing authenticated rejoin");
+        Send(reconnect, "guest admission refused\nguest resumed");
+        if (reconnect.Phase != MeetingPhase.Refused) throw new InvalidOperationException("Guest ignored admission refusal");
         var work = Path.Combine(folder, Guid.NewGuid().ToString("N"));
         var store = new ProfileVault(work);
         var sample = Sample(true);

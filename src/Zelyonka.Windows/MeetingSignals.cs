@@ -5,7 +5,7 @@ namespace Zelyonka.Windows;
 internal enum MeetingPhase
 {
     Joining, Open, Recovering, Ended, Refused, PeerTimeout, Certificate, Socket, Transport, Disconnected,
-    RemoteClose, RemoteError, UnexpectedEnd, WriteFailed, ReadFailed, SocketTimeout, Reset
+    RemoteClose, RemoteError, UnexpectedEnd, WriteFailed, ReadFailed, SocketTimeout, Reset, Aborted
 }
 
 // Consume the pinned olcRTC CLI stream continuously. Only a bounded match
@@ -26,7 +26,8 @@ internal sealed class MeetingSignals
         (MeetingPhase.WriteFailed, "Телемост не принял служебное сообщение.", "guest_write_failed"),
         (MeetingPhase.ReadFailed, "Не удалось получить служебное сообщение Телемоста.", "guest_read_failed"),
         (MeetingPhase.SocketTimeout, "Истекло время ожидания служебного сообщения Телемоста.", "guest_control_timeout"),
-        (MeetingPhase.Reset, "Сброшено подключение TCP к Телемосту.", "guest_control_reset")
+        (MeetingPhase.Reset, "Сброшено подключение TCP к Телемосту.", "guest_control_reset"),
+        (MeetingPhase.Aborted, "Локальный сетевой стек прервал соединение с Телемостом.", "guest_control_aborted")
     ];
 
     internal static string? ControlCounter(string problem)
@@ -52,6 +53,9 @@ internal sealed class MeetingSignals
         ("guest control read failed"u8.ToArray(), MeetingPhase.ReadFailed),
         ("guest control timeout"u8.ToArray(), MeetingPhase.SocketTimeout),
         ("guest control reset"u8.ToArray(), MeetingPhase.Reset),
+        ("guest control aborted"u8.ToArray(), MeetingPhase.Aborted),
+        ("guest rejoining "u8.ToArray(), MeetingPhase.Recovering),
+        ("guest resumed"u8.ToArray(), MeetingPhase.Open),
         ("Client link reported conference end:"u8.ToArray(), MeetingPhase.Ended),
         (" - tearing down smux session"u8.ToArray(), MeetingPhase.Recovering),
         ("client reconnect attempt="u8.ToArray(), MeetingPhase.Recovering),

@@ -15,7 +15,7 @@ internal static class LabAdapter
 
     internal static async Task<int> Test(Profile profile, string address, CancellationToken outer,
         Profile? guestWire = null, bool transfer = false, bool loss = false,
-        bool endurance = false, bool recovery = false)
+        bool endurance = false, bool recovery = false, bool continuity = false)
     {
         using var log = TextWriter.Synchronized(new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false)) { AutoFlush = true });
         if (!new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator))
@@ -36,15 +36,17 @@ internal static class LabAdapter
         { log.WriteLine("baseline_https=0"); }
         if (before == null) return 42;
         profile.Access = AccessMode.Adapter;
-        var settings = new Preferences { AllowLan = true, AutoReconnect = recovery, UseIPv6 = false };
+        var settings = new Preferences { AllowLan = true, AutoReconnect = recovery || continuity, UseIPv6 = false };
         var policy = new RoutingPolicy { Mode = TrafficMode.All, OnFailure = FailPolicy.Selective };
         using var end = CancellationTokenSource.CreateLinkedTokenSource(outer);
-        end.CancelAfter(TimeSpan.FromSeconds(endurance ? 395 : recovery ? 240 : 98));
+        end.CancelAfter(TimeSpan.FromSeconds(continuity ? 575 : endurance ? 395 : recovery ? 240 : 98));
         var ready = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         var lost = new TaskCompletionSource<ulong>(TaskCreationOptions.RunContinuationsAsynchronously);
         var onlineAgain = new TaskCompletionSource<ulong>(TaskCreationOptions.RunContinuationsAsynchronously);
         ulong initialFilter = 0;
         int awaitingLoss = 0;
+        long repairTime = 0;
+        int interruptions = 0, restoredMedia = 0;
         string? failure = null;
         string Reason(SessionReply update)
         {
@@ -69,8 +71,29 @@ internal static class LabAdapter
             if (update.Stage == ConnectionStage.Running)
             {
                 if (!ready.Task.IsCompleted) initialFilter = update.DnsBlockV4;
+                else if (continuity)
+                {
+                    if (initialFilter == 0 || update.DnsBlockV4 != initialFilter || repairTime == 0)
+                        failure = "guard_or_session_changed=1";
+                    else
+                    {
+                        long elapsed = Environment.TickCount64 - repairTime;
+                        Interlocked.Increment(ref restoredMedia);
+                        log.WriteLine($"media_resumed={restoredMedia} same_filter=1 gap_ms={elapsed}");
+                        Interlocked.Exchange(ref repairTime, 0);
+                    }
+                }
                 if (recovery && lost.Task.IsCompleted) onlineAgain.TrySetResult(update.DnsBlockV4);
                 ready.TrySetResult(true);
+            }
+            if (continuity && update.Stage == ConnectionStage.Repair && update.Caption == Broker.MediaRepair &&
+                update.DnsBlockV4 != 0 && update.DnsBlockV4 == initialFilter && update.FilterError == null)
+            {
+                if (Interlocked.CompareExchange(ref repairTime, Environment.TickCount64, 0) != 0)
+                    failure = "overlapping_repair=1";
+                Interlocked.Increment(ref interruptions);
+                log.WriteLine($"media_repair={interruptions}");
+                return;
             }
             if (update.Stage == ConnectionStage.Repair && update.FilterError == null && Volatile.Read(ref awaitingLoss) == 1)
             {
@@ -164,7 +187,7 @@ internal static class LabAdapter
                     log.WriteLine($"dns={Convert.ToInt32(resolved)} stable={Convert.ToInt32(stable)}");
                     if (exitOk && resolved && stable)
                     {
-                        if (!transfer && !loss && !endurance && !recovery) result = 0;
+                        if (!transfer && !loss && !endurance && !recovery && !continuity) result = 0;
                         else
                         {
                             bool Routed() => Route("1.1.1.1") == index && Route("9.9.9.9") == index &&
@@ -173,7 +196,22 @@ internal static class LabAdapter
                             var source = adapter.GetIPProperties().UnicastAddresses.Single(a =>
                                 a.Address.AddressFamily == AddressFamily.InterNetwork &&
                                 a.DuplicateAddressDetectionState == DuplicateAddressDetectionState.Preferred);
-                            if (endurance)
+                            if (continuity)
+                            {
+                                result = 62;
+                                bool Rejoining() => Interlocked.Read(ref repairTime) != 0;
+                                int Changes() => Volatile.Read(ref interruptions);
+                                bool SameTunnel() => Routed() && initialFilter != 0 &&
+                                    TransportHost.FindAdapter(profile.TunnelName) is { OperationalStatus: OperationalStatus.Up } live &&
+                                    live.Id == adapter.Id && live.GetIPProperties().GetIPv4Properties().Index == index;
+                                if (await Endurance(log, SameTunnel, source.Address, ip, end.Token, Rejoining, Changes) &&
+                                    SameTunnel() && !Rejoining() && Changes() == Volatile.Read(ref restoredMedia))
+                                {
+                                    log.WriteLine($"same_tunnel=1 repairs={Changes()}");
+                                    result = 0;
+                                }
+                            }
+                            else if (endurance)
                             {
                                 result = 58;
                                 if (await Endurance(log, Routed, source.Address, ip, end.Token)) result = 0;
@@ -282,20 +320,38 @@ internal static class LabAdapter
 
     // Measure both the first DNS datagram and any retry. Recheck the HTTPS
     // exit across several minutes of idle intervals and then transfer data.
-    private static async Task<bool> Endurance(TextWriter log, Func<bool> routed, IPAddress source, IPAddress exit, CancellationToken ct)
+    private static async Task<bool> Endurance(TextWriter log, Func<bool> routed, IPAddress source, IPAddress exit,
+        CancellationToken ct, Func<bool>? repairing = null, Func<int>? changes = null)
     {
         var time = System.Diagnostics.Stopwatch.StartNew();
         int dnsOk = 0, httpsOk = 0;
-        const int rounds = 17;
+        int rounds = repairing == null ? 17 : 25;
+        async Task<bool> Online()
+        {
+            long start = Environment.TickCount64;
+            while (repairing?.Invoke() == true)
+            {
+                if (!routed() || Environment.TickCount64 - start > 45000) return false;
+                await Task.Delay(250, ct);
+            }
+            return routed();
+        }
         for (int i = 0; i < rounds; i++)
         {
             var delay = TimeSpan.FromSeconds(i * 15) - time.Elapsed;
             if (delay > TimeSpan.Zero) await Task.Delay(delay, ct);
-            if (!routed()) return false;
+            if (!await Online()) return false;
             long start = time.ElapsedMilliseconds;
-            if (await LabDns.Probe(source, routed, log, ct)) dnsOk++;
+            int before = changes?.Invoke() ?? 0;
+            bool answered = await LabDns.Probe(source, routed, log, ct);
+            if (!answered && changes != null && before != changes() && await Online())
+            {
+                log.WriteLine("repeat_dns_after_repair=1");
+                answered = await LabDns.Probe(source, routed, log, ct);
+            }
+            if (answered) dnsOk++;
             log.WriteLine($"sample={i + 1} dns_elapsed_ms={time.ElapsedMilliseconds - start}");
-            if (!routed()) return false;
+            if (!await Online()) return false;
             if (i % 4 == 0)
             {
                 if (!(await ExitCheck.ReadAsync(null, ct)).Equals(exit) || !routed()) return false;
@@ -304,7 +360,7 @@ internal static class LabAdapter
             }
         }
         log.WriteLine($"dns_replies={dnsOk} samples={rounds} https_replies={httpsOk}");
-        return await Transfer(log, routed, exit, ct) && dnsOk == rounds && httpsOk == 5 && routed();
+        return await Transfer(log, routed, exit, ct) && dnsOk == rounds && httpsOk == 1 + (rounds - 1) / 4 && routed();
     }
 
     // Explicit --lab-transfer or --lab-endurance only. No local files, cookies, proxies or redirects.

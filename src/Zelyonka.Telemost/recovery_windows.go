@@ -27,9 +27,19 @@ func init() {
 	if os.Getenv("ZV_TELEMOST_RECOVERY_DOH") != "1" || len(os.Args) != 2 || !pipePattern.MatchString(os.Args[1]) {
 		return
 	}
+	net.DefaultResolver = protectedResolver(0)
+}
+
+// For in-place recovery the TUN still exists. Bind even the resolver's
+// own HTTPS socket to the selected uplink in this case.
+func protectedResolver(index uint32) *net.Resolver {
+	dialer := &net.Dialer{Timeout: 4 * time.Second}
+	if index != 0 {
+		dialer.Control = bindControl(index)
+	}
 	client := &http.Client{
 		Transport: &http.Transport{
-			DialContext:            (&net.Dialer{Timeout: 4 * time.Second}).DialContext,
+			DialContext:            dialer.DialContext,
 			TLSHandshakeTimeout:    4 * time.Second,
 			MaxResponseHeaderBytes: 16 << 10,
 			DisableCompression:     true,
@@ -39,7 +49,7 @@ func init() {
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		Timeout:       5 * time.Second,
 	}
-	net.DefaultResolver = recoveryResolver(client)
+	return recoveryResolver(client)
 }
 
 func recoveryResolver(client *http.Client) *net.Resolver {

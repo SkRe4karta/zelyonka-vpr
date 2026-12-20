@@ -1,14 +1,30 @@
 package joiner
 
 import (
+	"crypto/tls"
 	"errors"
 	"net"
+	"net/http"
 	"os"
 	"syscall"
 	"testing"
 
 	"github.com/gorilla/websocket"
 )
+
+func TestHandshakeFailureStopsOnRefusalOrCertificateError(t *testing.T) {
+	if handshakeFailure(nil, &tls.CertificateVerificationError{Err: errors.New("private")}) != "certificate error" {
+		t.Fatal("certificate failure")
+	}
+	for _, code := range []int{401, 403, 404} {
+		if handshakeFailure(&http.Response{StatusCode: code}, errors.New("private")) != "status 403" {
+			t.Fatal("access failure")
+		}
+	}
+	if handshakeFailure(nil, errors.New("private")) != "ws connect failed" {
+		t.Fatal("transport failure")
+	}
+}
 
 func TestCloseMessagesNeverIncludeCloseReasonOrAddresses(t *testing.T) {
 	for _, tc := range []struct {
