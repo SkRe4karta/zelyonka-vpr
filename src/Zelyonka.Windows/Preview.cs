@@ -1,0 +1,121 @@
+using System.Windows.Media.Imaging;
+using System.Security.Cryptography;
+
+namespace Zelyonka.Windows;
+
+internal static class Preview
+{
+    internal static void Run(string folder,bool audit)
+    {
+        Directory.CreateDirectory(folder);
+        if(audit){Audit(folder);return;}
+        WriteIcon(folder);
+        void Capture(string name,bool wide,Theme theme,int tab,bool sample=true,Action<MainWindow>? navigate=null,int? width=null,int? height=null)
+        {
+            var state=Sample(sample);
+            state.Settings=new Preferences{Expanded=wide,Theme=theme,LastTab=tab,Advanced=true};
+            var win=new MainWindow(state,null){previewLabel=sample};
+            if(width.HasValue)win.Width=width.Value;
+            if(height.HasValue)win.Height=height.Value;
+            navigate?.Invoke(win);
+            var view=(FrameworkElement)win.Content;
+            var size=new Size(win.Width,win.Height);
+            view.Measure(size);view.Arrange(new Rect(size));view.UpdateLayout();
+            var surface=new DrawingVisual();
+            using(var g=surface.RenderOpen())g.DrawRectangle(Ink("Surface"),null,new Rect(size));
+            var image=new RenderTargetBitmap((int)size.Width,(int)size.Height,96,96,PixelFormats.Pbgra32);
+            image.Render(surface);image.Render(view);
+            var file=new PngBitmapEncoder();file.Frames.Add(BitmapFrame.Create(image));
+            using var stream=File.Create(Path.Combine(folder,name+".png"));file.Save(stream);
+        }
+        Capture("start",false,Theme.Light,0,false);
+        Capture("empty",true,Theme.Dark,0,false);
+        Capture("rtc",true,Theme.Dark,2);
+        Capture("small",false,Theme.Light,2);
+        Capture("wg",true,Theme.Light,1);
+        Capture("xray",true,Theme.Light,0);
+        Capture("settings",true,Theme.Dark,3);
+        Capture("options",false,Theme.Light,3);
+        foreach(var scene in MainWindow.Scenes())
+            Capture(scene.Name,scene.Wide,scene.Dark?Theme.Dark:Theme.Light,scene.Tab,true,scene.Show);
+    }
+    private static ClientState Sample(bool fill)
+    {
+        var s=new ClientState();
+        if(!fill)return s;
+        var server=new Server{Name="VPS",Address="203.0.113.1",Username="root"};
+        s.Servers.Add(server);
+        foreach(var (country,city,service) in new[]{("FI","Хельсинки",ServiceKind.Telemost),("DE","Франкфурт",ServiceKind.Jitsi),("NL","Амстердам",ServiceKind.WbStream)})
+        {
+            var rtc=new RtcOptions{Service=service,Room=service==ServiceKind.Jitsi?"https://jitsi.example.org/training":"12345678901234",Key=RtcConfig.NewKey()};
+            var profile=RtcConfig.Create(rtc.ProviderLabel,rtc);
+            profile.City=city;profile.Region=country;profile.ServerId=server.Id;
+            s.Profiles.Add(profile);
+            var x=XrayImport.Parse("vless://12345678-9abc-4def-b123-123456789abc@node.example.org:443?security=tls&type=ws#demo").Profiles[0];
+            x.Name=city;x.Region=country;x.Favorite=country=="FI";s.Profiles.Add(x);
+            string key()=>Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
+            var wg=WireConfig.Parse($"[Interface]\nAddress = 10.77.0.2/32\nPrivateKey = {key()}\n[Peer]\nPublicKey = {key()}\nEndpoint = 203.0.113.1:51820\nAllowedIPs = 0.0.0.0/0")
+                .CreateProfile(city,country!="DE");
+            wg.Region=country;wg.ServerId=server.Id;wg.UseServerAddress=true;s.Profiles.Add(wg);
+        }
+        s.Rules.Mode=TrafficMode.Except;
+        s.Rules.Items.AddRange([
+            new(){Kind=RuleKind.DomainTree,Value="example.org",Action=PathChoice.Direct},
+            new(){Kind=RuleKind.Network,Value="192.0.2.0/24",Action=PathChoice.Block},
+            new(){Kind=RuleKind.Application,Value=@"C:\Program Files\Example\Browser.exe",Action=PathChoice.Tunnel}
+        ]);
+        return s;
+    }
+
+    private static void Audit(string folder)
+    {
+        if(!WfpGuard.LayoutValid)throw new InvalidOperationException("WFP structure sizes");
+        var work=Path.Combine(folder,Guid.NewGuid().ToString("N"));
+        var store=new ProfileVault(work);
+        var sample=Sample(true);
+        var sub=new Subscription{Name="test",Url="https://invalid.example/docs/REDACT_ME"};
+        sample.Subscriptions.Add(sub);
+        store.Save(sample);
+        if(System.Text.Encoding.UTF8.GetString(File.ReadAllBytes(store.Location)).Contains("REDACT_ME"))throw new InvalidOperationException();
+        sample.Settings.LocalPort=18290;store.Save(sample);
+        if(store.Load().Settings.LocalPort!=18290||ProfileVault.Read(store.Backup).Settings.LocalPort==18290)throw new InvalidOperationException();
+        var tampered=File.ReadAllBytes(store.Location);tampered[^1]^=1;
+        try{ProfileVault.Decrypt<ClientState>(tampered);throw new InvalidOperationException();}
+        catch(CryptographicException){}
+        File.Delete(store.Location);File.Delete(store.Backup);Directory.Delete(work,false);
+        var target=sample.Pick(1)!;
+        var result=Task.Run(()=>SessionController.Exchange(new SessionRequest(target,sample.Settings,sample.Rules,true),
+            _=>{},CancellationToken.None)).GetAwaiter().GetResult();
+        if(result.Stage!=ConnectionStage.Checked)throw new InvalidOperationException("Audit helper failed: "+result.Problem);
+        File.WriteAllText(Path.Combine(folder,"audit.log"),"PASS CurrentUser DPAPI, backup rotation, integrity, WFP native layouts, named pipe IPC, broker validation-only mode");
+    }
+    private static void WriteIcon(string folder)
+    {
+        var all=new List<(int Size,byte[] Bytes)>();
+        foreach(int size in new[]{16,24,32,48,64,128,256})
+        {
+            var drawing=new DrawingVisual();
+            using(var dc=drawing.RenderOpen())
+            {
+                double d=size;
+                dc.DrawRoundedRectangle(Paint("#10251F"),null,new Rect(0,0,d,d),d*.235,d*.235);
+                dc.PushTransform(new TranslateTransform(d*.13,d*.13));
+                dc.PushTransform(new ScaleTransform(d*.74/24,d*.74/24));
+                dc.DrawGeometry(Paint("#64F1B5"),null,Geometry.Parse("M3,2 H23 L18.8,7.4 H1 Z M9.3,9 H16 L6,22 H0 Z M13,16.7 H24 L22,22 H8.7 Z"));
+                dc.Pop();dc.Pop();
+            }
+            var image=new RenderTargetBitmap(size,size,96,96,PixelFormats.Pbgra32);image.Render(drawing);
+            var file=new PngBitmapEncoder();file.Frames.Add(BitmapFrame.Create(image));
+            using var ms=new MemoryStream();file.Save(ms);all.Add((size,ms.ToArray()));
+        }
+        using var ico=new BinaryWriter(File.Create(Path.Combine(folder,"zelyonka.ico")));
+        ico.Write((short)0);ico.Write((short)1);ico.Write((short)all.Count);
+        int start=6+16*all.Count;
+        foreach(var (dim,bytes) in all)
+        {
+            ico.Write((byte)dim);ico.Write((byte)dim);ico.Write((short)0);ico.Write((short)1);
+            ico.Write((short)32);ico.Write(bytes.Length);ico.Write(start);start+=bytes.Length;
+        }
+        foreach(var pair in all)ico.Write(pair.Bytes);
+    }
+}

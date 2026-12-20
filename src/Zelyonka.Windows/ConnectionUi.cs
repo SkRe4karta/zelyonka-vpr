@@ -1,0 +1,87 @@
+using System.Net.NetworkInformation;
+using Forms=System.Windows.Forms;
+
+namespace Zelyonka.Windows;
+
+internal sealed partial class MainWindow
+{
+    private TextBlock? counters;
+    private void Power(int index,Profile? p)
+    {
+        if(p==null){AddProfile(index);return;}
+        if(session.Busy)
+        {
+            if(p.Id!=session.ProfileId){JumpToActive();Toast("Остановите текущее подключение перед сменой профиля.");}
+            else Disconnect();
+            return;
+        }
+        if(p.PendingInstall){Toast("Откройте настройки профиля и проверьте статус установки на VPS.",true);return;}
+        var copy=Data.Copy(p);
+        var settings=Data.Copy(Pref);
+        var policy=Data.Copy(Data.Policy(p));
+        string coverage=p.Access switch
+        {
+            AccessMode.Adapter=>"Windows запросит права для адаптера, маршрутов и DNS. Изменения действуют на весь компьютер, включая другие сеансы. Возможны перерывы в работе сети и удалённого доступа.",
+            AccessMode.SystemProxy=>$"Windows будет использовать прокси 127.0.0.1:{settings.LocalPort}. Только для приложений с поддержкой системного прокси.",
+            _=>$"Для доступа через прокси настройте приложение на 127.0.0.1:{settings.LocalPort}. Остальная система выходит напрямую."
+        };
+        bool protectedAdapter=p.Access==AccessMode.Adapter&&policy.OnFailure!=FailPolicy.Off;
+        var directCount=policy.Effective().Count(r=>r.Action==PathChoice.Direct);
+        string fail=protectedAdapter?Protection[(int)policy.OnFailure]+". При остановке ядра блокировка сохраняется, пока работает помощник. Для снятия нажмите «Отключить».":
+            "Общесистемная защита при обрыве выключена.";
+        if(settings.AllowLan)fail+=" Разрешён доступ к локальной сети.";
+        string rules=Modes[(int)policy.Mode]+". Прямых правил — "+directCount+".";
+        var text=Friendly(p)+" · "+p.TypeLabel+"\n\n"+coverage+"\n\n"+rules+"\n"+fail+
+            "\n\nСтатус показывает работу ядра. Доступ в интернет и внешний IP автоматически не проверяются.";
+        Confirm("Запустить подключение?",text,"Запустить",()=>
+        {
+            if(Previewing)throw new ClientException("Сетевые функции в просмотре отключены.");
+            var bridge=p.Engine==Engine.OlcRtc?LocalBridge.Ephemeral(settings.LocalPort==19117?19118:19117):null;
+            _=XrayConfig.Build(copy,settings,policy,bridge,kit.Location(CoreKit.Rtc));
+            session.Start(copy,settings,policy);
+        });
+    }
+    private void Disconnect()
+    {
+        if(session.Busy&&session.Stage!=ConnectionStage.Stopping)session.Stop();
+    }
+    private void SessionChanged()
+    {
+        if(lifetime.IsCancellationRequested)return;
+        var status=session.Caption;
+        Log(status+(session.Error!=null?" · "+session.Error:""));
+        if(pages.Count==0 && tab<3)RenderBody();
+        if(tray!=null)tray.Text="zelyonka vpr · "+status;
+        if(session.Stage==ConnectionStage.Running && Pref.MinimizeOnConnect)WindowState=WindowState.Minimized;
+        if(session.Error is {} problem)
+        {
+            Toast(problem,true);
+            if(Pref.ShowNotifications&&tray!=null)tray.ShowBalloonTip(4000,"zelyonka vpr",problem,Forms.ToolTipIcon.Warning);
+        }
+        if(session.Stage==ConnectionStage.Failed&&!IsVisible)Reveal();
+    }
+    private void Tick()
+    {
+        MaybeUpdate();
+        if(session.Stage!=ConnectionStage.Running||session.Since==null||counters==null||!counters.IsVisible)return;
+        var elapsed=DateTimeOffset.UtcNow-session.Since.Value;
+        string time=$"{(int)elapsed.TotalHours:00}:{elapsed.Minutes:00}:{elapsed.Seconds:00}";
+        string text=time;
+        try
+        {
+            if(session.Access==AccessMode.Adapter&&Data.Profiles.FirstOrDefault(x=>x.Id==session.ProfileId) is {} p)
+            {
+                if(TransportHost.FindAdapter(p.TunnelName)?.GetIPStatistics() is {} stats)
+                    text+="   ↓ "+SizeText(stats.BytesSent)+"   ↑ "+SizeText(stats.BytesReceived);
+            }
+            else text+="  ·  127.0.0.1:"+Pref.LocalPort;
+        }
+        catch(NetworkInformationException){}
+        counters.Text=text;
+    }
+    private static string SizeText(long n)=>n switch
+    {
+        <1024=>n+" Б",<1048576=>(n/1024d).ToString("F1")+" КБ",
+        <1073741824=>(n/1048576d).ToString("F1")+" МБ",_=>(n/1073741824d).ToString("F2")+" ГБ"
+    };
+}

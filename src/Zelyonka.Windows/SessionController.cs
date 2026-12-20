@@ -1,0 +1,132 @@
+using System.Buffers.Binary;
+using System.Diagnostics;
+using System.IO.Pipes;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+
+namespace Zelyonka.Windows;
+
+internal sealed class SessionController:IDisposable
+{
+    internal event Action? Changed;
+    private readonly object gate=new();
+    private CancellationTokenSource? active;
+    private Task? pending;
+    internal bool Busy=>active!=null;
+    internal ConnectionStage Stage {get;private set;}
+    internal string Caption {get;private set;}="Отключено";
+    internal Guid? ProfileId {get;private set;}
+    internal string? Error {get;private set;}
+    internal DateTimeOffset? Since {get;private set;}
+    internal AccessMode Access {get;private set;}
+    internal bool RecoverProxy()=>SystemProxy.Recover();
+
+    internal void Start(Profile profile,Preferences settings,RoutingPolicy policy)
+    {
+        if(Busy)throw new ClientException("Уже есть активное подключение.");
+        active=new CancellationTokenSource();
+        var token=active.Token;
+        var request=new SessionRequest(profile,settings,policy,false);
+        Access=profile.Access;ProfileId=profile.Id;
+        Update(new(ConnectionStage.Starting,"Подготовка"));
+        pending=Task.Run(async ()=>
+        {
+            string? problem=null;
+            try
+            {
+                var final=await Exchange(request,Update,token);
+                problem=final.Problem;
+            }
+            catch(OperationCanceledException)when(token.IsCancellationRequested){}
+            catch(Exception ex){problem=Feedback.Explain(ex);}
+            finally
+            {
+                lock(gate)
+                {
+                    active?.Dispose();active=null;
+                    ProfileId=null;Since=null;
+                }
+                Update(new(problem==null?ConnectionStage.Idle:ConnectionStage.Failed,"Отключено",problem));
+            }
+        });
+    }
+    private void Update(SessionReply message)
+    {
+        Stage=message.Stage;Caption=message.Caption;Error=message.Problem;
+        Since=Stage==ConnectionStage.Running?Since??DateTimeOffset.UtcNow:null;
+        Changed?.Invoke();
+    }
+    internal void Stop()
+    {
+        lock(gate)
+        {
+            if(active==null)return;
+            Update(new(ConnectionStage.Stopping,"Отключение"));
+            active.Cancel();
+        }
+    }
+
+    internal static async Task<SessionReply> Exchange(SessionRequest data,Action<SessionReply> report,CancellationToken cancel)
+    {
+        var name=Guid.NewGuid().ToString("N");
+        using var pipe=new NamedPipeServerStream("zv-session-"+name,PipeDirection.InOut,1,PipeTransmissionMode.Byte,
+            PipeOptions.Asynchronous|PipeOptions.CurrentUserOnly,8192,8192);
+        var start=new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory,"Zelyonka.exe")){
+            WorkingDirectory=AppContext.BaseDirectory,UseShellExecute=true,WindowStyle=ProcessWindowStyle.Hidden,
+            ArgumentList={"--broker",name}
+        };
+        if(data.Profile.Access==AccessMode.Adapter&&!data.Audit)start.Verb="runas";
+        using var broker=Process.Start(start)??throw new ClientException("Помощник подключения недоступен.");
+        using var handshake=CancellationTokenSource.CreateLinkedTokenSource(cancel);
+        handshake.CancelAfter(TimeSpan.FromSeconds(20));
+        try
+        {
+            var wait=pipe.WaitForConnectionAsync(handshake.Token);
+            if(await Task.WhenAny(wait,broker.WaitForExitAsync(handshake.Token))!=wait)
+                throw new ClientException("Помощник не смог открыть защищённый канал. Запустите Zelyonka.exe от своей учётной записи.");
+            await wait;
+            if(!ChannelIdentity.ClientIs(pipe,broker.Id))throw new ClientException("Идентификатор помощника не совпал.");
+            var packet=ProfileVault.Protect(data);
+            try
+            {
+                if(packet.Length>4_194_304)throw new ClientException("Набор параметров превышает лимит сеанса.");
+                var prefix=new byte[4];BinaryPrimitives.WriteInt32LittleEndian(prefix,packet.Length);
+                await pipe.WriteAsync(prefix,handshake.Token);
+                await pipe.WriteAsync(packet,handshake.Token);
+                await pipe.FlushAsync(handshake.Token);
+            }
+            finally{CryptographicOperations.ZeroMemory(packet);}
+            using var reader=new StreamReader(pipe,new UTF8Encoding(false,true),false,4096,true);
+            using var stop=cancel.Register(()=>{
+                try{if(pipe.IsConnected){pipe.WriteByte(0);pipe.Flush();}}catch(IOException){}catch(ObjectDisposedException){}
+            });
+            using var exitTimeout=new CancellationTokenSource();
+            using var timeout=cancel.Register(()=>exitTimeout.CancelAfter(TimeSpan.FromSeconds(15)));
+            while(await reader.ReadLineAsync(exitTimeout.Token) is {} line)
+            {
+                if(line.Length>4096)throw new ClientException("Неизвестный ответ помощника.");
+                var update=JsonSerializer.Deserialize<SessionReply>(line)??throw new ClientException("Пустой ответ помощника.");
+                if(update.Stage is ConnectionStage.Idle or ConnectionStage.Checked or ConnectionStage.Failed)return update;
+                if(!cancel.IsCancellationRequested)report(update);
+            }
+            if(cancel.IsCancellationRequested)return new(ConnectionStage.Idle,"Отключено");
+            throw new ClientException("Помощник подключения завершил работу. Проверьте параметры сети.");
+        }
+        finally
+        {
+            pipe.Close();
+            if(!broker.HasExited)
+            {
+                using var finish=new CancellationTokenSource(TimeSpan.FromSeconds(12));
+                try{await broker.WaitForExitAsync(finish.Token);}catch(OperationCanceledException){}
+            }
+            if(!data.Audit&&data.Profile.Access==AccessMode.SystemProxy&&broker.HasExited)SystemProxy.Recover();
+        }
+    }
+    public void Dispose()
+    {
+        Stop();
+        try{pending?.Wait(TimeSpan.FromSeconds(12));}catch(AggregateException){}
+    }
+}

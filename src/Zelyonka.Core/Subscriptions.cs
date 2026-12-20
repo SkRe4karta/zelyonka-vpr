@@ -121,6 +121,7 @@ public static class Subscriptions
             else
             {
                 incoming.SubscriptionId=sub.Id;
+                model.Settings.InitializeNew(incoming);
                 model.Profiles.Add(incoming);added++;
             }
         }

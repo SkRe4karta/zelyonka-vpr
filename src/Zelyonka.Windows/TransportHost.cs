@@ -1,0 +1,193 @@
+using System.Diagnostics;
+using System.IO.Pipes;
+using System.Net;
+using System.Net.NetworkInformation;
+using System.Net.Sockets;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
+using Microsoft.Win32.SafeHandles;
+
+namespace Zelyonka.Windows;
+
+// Xray receives JSON on stdin. The olcRTC CLI accepts a path, so pass a private,
+// one-shot named pipe and verify the actual reader before writing the room key.
+internal sealed class TransportHost : IAsyncDisposable
+{
+    private readonly SafeFileHandle job;
+    private readonly List<Process> children=[];
+    private readonly List<FileStream> locks=[];
+    private readonly CoreKit kit;
+    internal bool Exited=>children.Any(p=>p.HasExited);
+    internal TransportHost(CoreKit cores)
+    {
+        kit=cores;
+        job=CreateJobObjectW(0,null);
+        var limits=new ExtendedLimits{Basic=new BasicLimits{Flags=0x2000}};
+        if(job.IsInvalid||!SetInformationJobObject(job,9,ref limits,(uint)Marshal.SizeOf<ExtendedLimits>()))
+        {job.Dispose();throw new ClientException("Windows не создала изолированную группу процессов.");}
+    }
+    private Process Start(string name,params string[] args)
+    {
+        locks.Add(kit.OpenVerified(name));
+        var info=kit.StartInfo(name,args);
+        info.CreateNoWindow=false;info.WindowStyle=ProcessWindowStyle.Hidden;
+        var child=Process.Start(info)??throw new ClientException("Ядро не запустилось.");
+        if(!AssignProcessToJobObject(job,child.SafeHandle))
+        {
+            if(!child.HasExited)child.Kill();
+            child.Dispose();
+            throw new ClientException("Ядро не удалось привязать к сеансу. Запуск остановлен.");
+        }
+        children.Add(child);
+        _=Drain(child.StandardOutput.BaseStream);
+        _=Drain(child.StandardError.BaseStream);
+        return child;
+    }
+    private static async Task Drain(Stream source)
+    {
+        try{await source.CopyToAsync(Stream.Null);}
+        catch(Exception e) when(e is IOException or ObjectDisposedException){}
+    }
+    internal static LocalBridge NewBridge(int except)
+    {
+        for(int i=0;i<8;i++)
+        {
+            using var reservation=new TcpListener(IPAddress.Loopback,0);
+            reservation.ExclusiveAddressUse=true;
+            reservation.Start(1);
+            int port=((IPEndPoint)reservation.LocalEndpoint).Port;
+            if(port!=except)return LocalBridge.Ephemeral(port);
+        }
+        throw new ClientException("Нет доступного локального порта для olcRTC.");
+    }
+    internal static void RequirePort(int port)
+    {
+        try
+        {
+            using var tcp=new TcpListener(IPAddress.Loopback,Validate.Port(port.ToString()));
+            tcp.ExclusiveAddressUse=true;tcp.Start(1);
+            using var udp=new Socket(AddressFamily.InterNetwork,SocketType.Dgram,ProtocolType.Udp){ExclusiveAddressUse=true};
+            udp.Bind(new IPEndPoint(IPAddress.Loopback,port));
+        }
+        catch(SocketException){throw new ClientException($"Порт {port} занят. Измените его в разделе «DNS и сеть».");}
+    }
+    internal async Task StartRtc(RtcOptions options,LocalBridge bridge,CancellationToken cancel)
+    {
+        string name="zv-room-"+Guid.NewGuid().ToString("N");
+        using var pipe=new NamedPipeServerStream(name,PipeDirection.Out,1,PipeTransmissionMode.Byte,
+            PipeOptions.Asynchronous|PipeOptions.CurrentUserOnly,0,8192);
+        var process=Start(CoreKit.Rtc,@"\\.\pipe\"+name);process.StandardInput.Close();
+        using var timeout=CancellationTokenSource.CreateLinkedTokenSource(cancel);
+        timeout.CancelAfter(TimeSpan.FromSeconds(15));
+        try
+        {
+            await pipe.WaitForConnectionAsync(timeout.Token);
+            if(!ChannelIdentity.ClientIs(pipe,process.Id))throw new ClientException("Конфигурацию запросил посторонний процесс.");
+            var config=Encoding.UTF8.GetBytes(RtcConfig.Build(options,bridge));
+            try{await pipe.WriteAsync(config,timeout.Token);await pipe.FlushAsync(timeout.Token);}
+            finally{CryptographicOperations.ZeroMemory(config);}
+            pipe.Close();
+        }
+        catch(OperationCanceledException) when(!cancel.IsCancellationRequested)
+        {throw new ClientException("olcRTC не прочитал параметры встречи.");}
+        await RequireReady(()=>TcpReady(bridge.Port),TimeSpan.FromSeconds(70),"Не удалось открыть канал olcRTC. Проверьте встречу и сервер.",cancel);
+    }
+    internal async Task StartXray(Profile profile,string json,int port,CancellationToken cancel)
+    {
+        bool adapter=profile.Access==AccessMode.Adapter;
+        if(adapter)
+        {
+            locks.Add(kit.OpenVerified(CoreKit.Wintun));
+            if(FindAdapter(profile.TunnelName)!=null)
+                throw new ClientException("Адаптер с таким именем уже существует. Подключение остановлено.");
+        }
+        else RequirePort(port);
+        var child=Start(CoreKit.EngineFile(profile.Engine),"run","-format","json","-config","stdin:");
+        await child.StandardInput.WriteAsync(json.AsMemory(),cancel);
+        child.StandardInput.Close();
+        await RequireReady(()=>adapter?FindAdapter(profile.TunnelName)?.OperationalStatus==OperationalStatus.Up:TcpReady(port),
+            TimeSpan.FromSeconds(30),adapter?"Не удалось запустить TUN. Проверьте права и Wintun.":"Не удалось создать локальный прокси.",cancel);
+    }
+    internal static NetworkInterface? FindAdapter(string alias)=>NetworkInterface.GetAllNetworkInterfaces()
+        .FirstOrDefault(n=>n.Name.Equals(alias,StringComparison.OrdinalIgnoreCase));
+    private static bool TcpReady(int port)=>IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners()
+        .Any(ep=>ep.Address.Equals(IPAddress.Loopback)&&ep.Port==port);
+    private async Task RequireReady(Func<bool> ready,TimeSpan timeout,string error,CancellationToken cancel)
+    {
+        var clock=Stopwatch.StartNew();
+        while(!Exited && clock.Elapsed<timeout)
+        {
+            cancel.ThrowIfCancellationRequested();
+            if(ready())
+            {
+                await Task.Delay(320,cancel);
+                if(!Exited&&ready())return;
+            }
+            await Task.Delay(170,cancel);
+        }
+        throw new ClientException(error);
+    }
+    internal async Task Supervise(Profile profile,CancellationToken cancel)
+    {
+        int lost=0;
+        while(!Exited)
+        {
+            await Task.Delay(1100,cancel);
+            if(profile.Access==AccessMode.Adapter)
+            {
+                lost=FindAdapter(profile.TunnelName)?.OperationalStatus==OperationalStatus.Up?0:lost+1;
+                if(lost>=3)throw new ClientException("Адаптер остановлен.");
+            }
+        }
+        throw new ClientException("Сетевое ядро завершило работу.");
+    }
+    public async ValueTask DisposeAsync()
+    {
+        try
+        {
+            foreach(var child in children.AsEnumerable().Reverse())
+            {
+                try
+                {
+                    if(child.HasExited)continue;
+                    InterruptOnlyThisConsole(child);
+                    using var timeout=new CancellationTokenSource(3500);
+                    await child.WaitForExitAsync(timeout.Token);
+                }
+                catch(Exception e) when(e is OperationCanceledException or InvalidOperationException or System.ComponentModel.Win32Exception){}
+            }
+        }
+        finally
+        {
+            job.Dispose();
+            foreach(var child in children)child.Dispose();
+            foreach(var file in locks)file.Dispose();
+        }
+    }
+    private static void InterruptOnlyThisConsole(Process child)
+    {
+        // Only a private console consisting of the helper and its single child is eligible.
+        if(!AttachConsole((uint)child.Id))return;
+        try
+        {
+            var processes=new uint[4];
+            if(GetConsoleProcessList(processes,4)==2 && processes.Contains((uint)Environment.ProcessId) &&
+                processes.Contains((uint)child.Id) && SetConsoleCtrlHandler(0,true))
+                GenerateConsoleCtrlEvent(0,0);
+        }
+        finally{FreeConsole();}
+    }
+    [StructLayout(LayoutKind.Sequential)]private struct BasicLimits
+    {public long ProcessTime,JobTime;public uint Flags;public nuint MinWorkingSet,MaxWorkingSet;public uint Active;public nuint Affinity;public uint Priority,Schedule;}
+    [StructLayout(LayoutKind.Sequential)]private struct ExtendedLimits
+    {public BasicLimits Basic;public ulong Read,Write,Other,BytesRead,BytesWritten,BytesOther;public nuint Process,Job,PeakProcess,PeakJob;}
+    [DllImport("kernel32.dll",CharSet=CharSet.Unicode,ExactSpelling=true)]private static extern SafeFileHandle CreateJobObjectW(nint attrs,string? name);
+    [DllImport("kernel32.dll")]private static extern bool SetInformationJobObject(SafeFileHandle h,int category,ref ExtendedLimits data,uint size);
+    [DllImport("kernel32.dll")]private static extern bool AssignProcessToJobObject(SafeFileHandle h,SafeProcessHandle process);
+    [DllImport("kernel32.dll")]private static extern bool GenerateConsoleCtrlEvent(uint type,uint group);
+    [DllImport("kernel32.dll")]private static extern bool AttachConsole(uint id);
+    [DllImport("kernel32.dll")]private static extern bool FreeConsole();
+    [DllImport("kernel32.dll")]private static extern bool SetConsoleCtrlHandler(nint handler,bool add);
+    [DllImport("kernel32.dll")]private static extern uint GetConsoleProcessList([Out]uint[] ids,uint count);
+}

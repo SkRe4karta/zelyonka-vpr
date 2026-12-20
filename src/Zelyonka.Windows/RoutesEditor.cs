@@ -1,0 +1,238 @@
+using System.Diagnostics;
+using System.Net;
+using System.Windows.Input;
+using Microsoft.Win32;
+
+namespace Zelyonka.Windows;
+
+internal sealed partial class MainWindow
+{
+    private static readonly string[] Kinds=["Приложение .exe","Только домен","Домен и поддомены","IP или сеть CIDR"];
+    private static readonly string[] Destinations=["Через VPN","Напрямую","Блокировать"];
+    private static readonly string[] Protocols=["","tcp","udp"];
+    private static string RouteTone(PathChoice choice)=>choice switch{PathChoice.Direct=>"Muted",PathChoice.Block=>"Danger",_=>"Accent"};
+    private void OpenRules(Guid? id=null)=>Keep(()=>RoutesPage(id));
+
+    private FrameworkElement RoutesPage(Guid? id)
+    {
+        Profile? profile=id.HasValue?Data.Profiles.Single(p=>p.Id==id.Value):null;
+        var policy=Data.Copy(profile?.CustomRules??Data.Rules);
+        bool individual=profile!=null;
+        var active=individual?Switch("Собственные правила профиля",profile!.CustomRules!=null):null;
+        var mode=Select((int)policy.Mode,Modes);
+        var guard=Select((int)policy.OnFailure,Protection);
+        var explanation=Detail("");
+        var fallback=Detail("");
+        var rules=V();
+        var count=Badge("0");
+        var group=V();
+        var inherit=Note("Действует общий набор правил. Включите собственные правила, чтобы начать с его копии.","routes");
+        var add=ActionButton("Добавить правило",()=>RuleForm(null),"plus","soft");
+        var preview=ActionButton("Проверить маршрут",()=>TestRoute(policy,profile),"routes","soft");
+        void Enable()
+        {
+            bool yes=active?.IsChecked!=false;group.ShowIf(yes);inherit.ShowIf(!yes);
+        }
+        if(active!=null)active.Click+=(_,_)=>Enable();
+        void Move(int from,int to)
+        {
+            if(from==to || from<0 || to<0 || to>=policy.Items.Count)return;
+            var moved=policy.Items[from];policy.Items.RemoveAt(from);policy.Items.Insert(to,moved);
+            Draw();
+        }
+        void Draw()
+        {
+            policy.Mode=(TrafficMode)mode.SelectedIndex;
+            policy.OnFailure=(FailPolicy)guard.SelectedIndex;
+            explanation.Text=policy.Mode switch
+            {
+                TrafficMode.All=>"По умолчанию через VPN. Прямые исключения приостановлены, блокировки действуют.",
+                TrafficMode.Except=>"Несовпавший трафик идёт через VPN. Для исключений выберите «Напрямую».",
+                _=>"Несовпавший трафик идёт напрямую. Добавьте приложения и адреса, которые нужно защитить."
+            };
+            fallback.Text=policy.OnFailure switch
+            {
+                FailPolicy.Selective=>"При потере туннеля сохраняются только прямые исключения, которые можно подтвердить по приложению или IP. Неопределённый трафик блокируется.",
+                FailPolicy.Strict=>"Во время восстановления блокируется весь внешний трафик приложений. После ручного отключения блокировка снимается.",
+                _=>"При обрыве соединение может пойти через обычную сеть."
+            };
+            rules.Children.Clear();
+            count.Child=Txt(policy.Effective().Count()+" / "+policy.Items.Count,11.5,"Accent",true);
+            if(policy.Items.Count==0)
+                rules.AddViews(Note("Пока нет правил. Приоритет задаётся порядком сверху вниз. Первое совпадение определяет маршрут.","routes"));
+            for(int index=0;index<policy.Items.Count;index++)
+            {
+                int pos=index;
+                var r=policy.Items[pos];
+                var shadow=policy.Items.Take(pos).FirstOrDefault(q=>policy.Active(q)&&q.Covers(r));
+                var grip=Icon("drag",18,"Hint");
+                var start=Card(grip,"Clear",6,4).MarginOf(0,0,3,0);
+                start.Cursor=Cursors.SizeAll;start.ToolTip="Перетащите для изменения приоритета";
+                Point? from=null;
+                start.PreviewMouseLeftButtonDown+=(_,e)=>from=e.GetPosition(start);
+                start.PreviewMouseMove+=(_,e)=>{
+                    if(e.LeftButton!=MouseButtonState.Pressed||from==null || (e.GetPosition(start)-from.Value).Length<5)return;
+                    from=null;
+                    DragDrop.DoDragDrop(start,new DataObject("Zelyonka.RouteId",r.Id.ToString()),DragDropEffects.Move);
+                };
+                var enabled=Switch("",r.Enabled,on=>{r.Enabled=on;Draw();}).Tip("Включить правило");
+                var expand=Btn(V(Txt((pos+1)+".  "+(r.Kind==RuleKind.Application?System.IO.Path.GetFileName(r.Value):r.Value),
+                    13.5,policy.Active(r)?"Ink":"Hint",true),
+                    Txt(Destinations[(int)r.Action]+(r.Transport==""?"":"  ·  "+r.Transport.ToUpperInvariant())+
+                        (r.PortRange==""?"":"  ·  "+r.PortRange),12,RouteTone(r.Action))),
+                    ()=>RuleForm(r),"bare",r.Value);
+                expand.Padding=new Thickness(3,3,3,3);expand.HorizontalContentAlignment=HorizontalAlignment.Stretch;
+                var up=IconButton("up","Повысить приоритет",()=>Move(pos,pos-1),"Muted",14);
+                var down=IconButton("down","Понизить приоритет",()=>Move(pos,pos+1),"Muted",14);
+                up.IsEnabled=pos!=0;down.IsEnabled=pos<policy.Items.Count-1;
+                var right=H(up,down,enabled.MarginOf(1,0,5,0));
+                var block=V(Between(expand,right,start));
+                if(r.Enabled&&!policy.Active(r))block.AddViews(Detail("Прямое правило приостановлено выбранным режимом.").MarginOf(30,2,5,6));
+                else if(r.Enabled&&shadow!=null)block.AddViews(Detail("Перекрыто правилом "+(policy.Items.IndexOf(shadow)+1)+".","Warn").MarginOf(30,2,5,6));
+                var row=Card(block,"Raised",10,5,"Line").MarginOf(0,0,0,6);row.AllowDrop=true;
+                row.DragOver+=(_,e)=>{
+                    e.Effects=e.Data.GetDataPresent("Zelyonka.RouteId",false)?DragDropEffects.Move:DragDropEffects.None;
+                    if(e.Effects==DragDropEffects.Move)row.BorderBrush=Ink("Accent");e.Handled=true;
+                };
+                row.DragLeave+=(_,_)=>row.BorderBrush=Ink("Line");
+                row.Drop+=(_,e)=>{
+                    if(e.Data.GetData("Zelyonka.RouteId",false) is string s && Guid.TryParse(s,out var rid))
+                        Move(policy.Items.FindIndex(x=>x.Id==rid),pos);
+                    e.Handled=true;
+                };
+                rules.AddViews(row);
+            }
+        }
+        mode.SelectionChanged+=(_,_)=>Draw();guard.SelectionChanged+=(_,_)=>Draw();
+        group.AddViews(Field("Режим",mode).MarginOf(0,0,0,5),explanation,Gap(14),Field("Защита при обрыве",guard).MarginOf(0,0,0,5),
+            fallback,Gap(14),Between(Caption("Приоритет правил"),count),rules,Gap(7),add);
+        var form=V(active,active==null?null:Gap(9),inherit,group,Gap(8),preview,Gap(12),
+            Note("Защита соединения доступна в режиме адаптера. В прокси-режимах правила применяются только к запросам внутри прокси.","lock"));
+        Enable();Draw();
+        void RuleForm(RouteRule? old)=>EditRule(old,policy.Mode,added=>
+        {
+            int at=old==null?policy.Items.Count:policy.Items.IndexOf(old);
+            if(old!=null)policy.Items.RemoveAt(at);
+            policy.Items.InsertRange(at,added);
+            if(policy.Mode==TrafficMode.All && added.Any(r=>r.Action==PathChoice.Direct))mode.SelectedIndex=(int)TrafficMode.Except;
+            Draw();
+        });
+        void SavePolicy()
+        {
+            if(session.Busy)throw new ClientException("Сначала отключите соединение.");
+            if(policy.Items.Count>1024)throw new ClientException("Предел — 1024 правила.");
+            foreach(var r in policy.Items)r.Normalize();
+            bool inherited=individual&&active!.IsChecked==false;
+            int direct=policy.Effective().Count(r=>r.Action==PathChoice.Direct);
+            void Yes()
+            {
+                Commit(state=>{
+                    if(!individual)state.Rules=policy;
+                    else state.Profiles.Single(p=>p.Id==id).CustomRules=inherited?null:policy;
+                });
+                Back();Toast("Маршрутизация сохранена.");
+            }
+            if(!inherited&&(direct>0 || policy.Mode==TrafficMode.Only || policy.OnFailure==FailPolicy.Off))
+            {
+                Confirm("Проверить прямой выход",explanation.Text+"\nПрямых правил — "+direct+".\n"+fallback.Text+
+                    (individual?"":"\nПрофилей с общим набором — "+Data.Profiles.Count(p=>p.CustomRules==null)+"."),"Применить",Yes);
+            }
+            else Yes();
+        }
+        return Editor("Маршрутизация",form,ActionButton("Сохранить правила",()=>Safe(SavePolicy),"check"),
+            profile==null?"Общий набор · первое совпадение сверху вниз":profile.Title);
+    }
+    private void EditRule(RouteRule? item,TrafficMode mode,Action<List<RouteRule>> save)
+    {
+        var type=Select((int)(item?.Kind??RuleKind.DomainTree),Kinds);
+        var raw=Box(item?.Value??"",65535,true);raw.Height=70;
+        var example=Detail("");
+        var path=ActionButton("Выбрать .exe",()=>PickExe(raw),"folder","soft");
+        var active=ActionButton("Из процессов",()=>Processes(raw),"monitor","soft");
+        var chooser=Pair(path,active);
+        var action=Select((int)(item?.Action??(mode==TrafficMode.Only?PathChoice.Tunnel:PathChoice.Direct)),Destinations);
+        var transport=Select(Array.IndexOf(Protocols,item?.Transport??""),"TCP и UDP","TCP","UDP");
+        var range=Box(item?.PortRange??"",11);
+        void Change()
+        {
+            chooser.ShowIf(type.SelectedIndex==0);
+            example.Text=type.SelectedIndex switch
+            {
+                0=>"Полный путь к локальному .exe. Дочерние процессы добавляйте отдельно.",
+                1=>"Например, mail.example.org. Можно несколько строк.",
+                2=>"Например, example.org — сам домен и все его поддомены.",
+                _=>"IP, подсети IPv4 и IPv6 через запятую или по строкам."
+            };
+        }
+        type.SelectionChanged+=(_,_)=>Change();Change();
+        var group=V(Caption(item==null?"Новое правило":"Правило"),Field("Условие",type),
+            raw,Gap(4),example,Gap(7),chooser,Gap(9),Field("Действие",action),
+            Pair(Field("Протокол",transport),Field("Порт или диапазон",range)));
+        void Apply()
+        {
+            var values=type.SelectedIndex==0?raw.Text.Split('\n',StringSplitOptions.RemoveEmptyEntries):Validate.List(raw.Text);
+            if(values.Length is 0 or >256)throw new ClientException("Укажите от 1 до 256 значений.");
+            var list=new List<RouteRule>();
+            foreach(string value in values.Distinct(StringComparer.OrdinalIgnoreCase))
+            {
+                var rule=new RouteRule{Id=list.Count==0&&item!=null?item.Id:Guid.NewGuid(),Enabled=item?.Enabled??true,
+                    Kind=(RuleKind)type.SelectedIndex,Value=value,Action=(PathChoice)action.SelectedIndex,
+                    Transport=Protocols[transport.SelectedIndex],PortRange=range.Text};
+                rule.Normalize();list.Add(rule);
+            }
+            Dismiss();save(list);
+        }
+        if(item!=null)group.AddViews(ActionButton("Удалить правило",()=>{Dismiss();save([]);},"remove","danger").MarginOf(0,0,0,9));
+        group.AddViews(Pair(ActionButton("Отмена",Dismiss,style:"soft"),ActionButton("Готово",()=>Safe(Apply),"check")));
+        PopUp(group,520);
+    }
+    private void Processes(TextBox target)
+    {
+        var previous=modal.Child;
+        var paths=new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach(var process in Process.GetProcesses())
+        {
+            using(process)
+            {
+                try{if(process.MainModule?.FileName is {} path && path.EndsWith(".exe",StringComparison.OrdinalIgnoreCase))paths.Add(path);}
+                catch(Exception e) when(e is System.ComponentModel.Win32Exception or InvalidOperationException or NotSupportedException){}
+            }
+        }
+        var values=paths.OrderBy(System.IO.Path.GetFileName).ToArray();
+        void Return(){modal.Child=previous;}
+        var rows=V();
+        void Draw(string filter)
+        {
+            rows.Children.Clear();
+            foreach(var value in values.Where(x=>x.Contains(filter,StringComparison.OrdinalIgnoreCase)))
+                rows.AddViews(Row(System.IO.Path.GetFileName(value),value,()=>{target.Text=value;Return();},"monitor"));
+        }
+        Draw("");PopUp(V(Caption("Запущенные программы"),Search("Имя или путь",Draw),
+            Scroll(rows).Size(double.NaN,275),ActionButton("Назад",Return,style:"soft")),580);
+    }
+    private void PickExe(TextBox target)
+    {
+        var file=new OpenFileDialog{Title="Выбрать программу",Filter="Приложения Windows|*.exe",CheckFileExists=true};
+        if(file.ShowDialog(this)==true)target.Text=file.FileName;
+    }
+    private void TestRoute(RoutingPolicy policy,Profile? p)
+    {
+        var app=Box("",1024);var domain=Box();var address=Box();var protocol=Select(0,"TCP","UDP");var port=Box("443",5);
+        var lost=Switch("Связь с VPN потеряна",false);
+        var result=new Border();
+        void Test()
+        {
+            IPAddress? ip=null;
+            if(address.Text.Trim()!=""&&!IPAddress.TryParse(Validate.Host(address.Text),out ip))throw new ClientException("Проверьте IP.");
+            string? host=domain.Text.Trim()!=""?Validate.Host(domain.Text):null;
+            var traffic=new Traffic(app.Text.Trim(),host,ip,Protocols[protocol.SelectedIndex+1],Validate.Port(port.Text));
+            var answer=policy.Decide(traffic,lost.IsChecked==true,p?.Tab==1?WireConfig.Parse(p.Payload).Allowed:null);
+            result.Child=Card(V(Txt(Destinations[(int)answer.Route],15,RouteTone(answer.Route),true),Gap(4),Detail(answer.Reason)),
+                answer.Route==PathChoice.Block?"DangerTint":"Tint").MarginOf(0,8);
+        }
+        PopUp(V(Caption("Проверить маршрут"),Detail("Локальная модель правил. Запросы в сеть не отправляются."),Gap(12),
+            Field("Программа",Between(app,IconButton("folder","Выбрать файл",()=>PickExe(app),"Accent"))),
+            Field("Домен",domain),Field("IP-адрес",address),Pair(Field("Протокол",protocol),Field("Порт",port)),lost,result,Gap(10),
+            Pair(ActionButton("Закрыть",Dismiss,style:"soft"),ActionButton("Проверить",()=>Safe(Test),"routes"))),520);
+    }
+}

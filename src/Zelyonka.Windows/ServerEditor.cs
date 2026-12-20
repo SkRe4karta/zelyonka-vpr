@@ -1,0 +1,204 @@
+using Microsoft.Win32;
+
+namespace Zelyonka.Windows;
+
+internal sealed partial class MainWindow
+{
+    private void NewWire(Engine engine)=>Keep(()=>WireDeployForm(engine));
+    private FrameworkElement WireDeployForm(Engine engine)
+    {
+        bool awg=engine==Engine.AmneziaWG;
+        var name=Box(awg?"AmneziaWG 3.1":"WireGuard");
+        int free=Enumerable.Range(77,160).FirstOrDefault(n=>!Data.Profiles.Any(x=>x.Network==$"10.{n}.0.0/24"),77);
+        int nextPort=Enumerable.Range(51820,999).FirstOrDefault(n=>!Data.Profiles.Any(x=>x.Managed&&x.Port==n),51820);
+        var port=Box(nextPort.ToString(),5);var subnet=Box($"10.{free}.0.0/24");
+        var mtu=Box((awg?Pref.DefaultAwgMtu:Pref.DefaultMtu).ToString(),4);var dns=Box(Pref.DefaultDns);var keep=Box(Pref.DefaultKeepalive.ToString(),5);
+        var psk=Switch("Использовать отдельный PSK",Pref.DefaultPsk);
+        var extra=Box("",16384,true);extra.Height=147;
+        var form=V(Field("Название профиля",name),Pair(Field("UDP-порт",port),Field("MTU",mtu)),
+            Field("Приватная подсеть IPv4",subnet,"Новая сеть /24. Перед установкой проверим пересечения на VPS."),
+            Field("DNS для клиента",dns),Advanced(V(Field("PersistentKeepalive, с",keep,"0 — отключить."),psk,Gap(8),
+                awg?Field("Дополнительные поля AmneziaWG",extra,
+                    "Пустое поле создаст согласованный набор настроек 3.1 на клиенте и сервере. Для ручного задания укажите расширенные параметры в формате .conf."):null)),
+            Gap(12),Note("На сервер передаётся только открытый ключ устройства. Профиль сохраняется на этом компьютере с защитой Windows.","lock","Accent","Tint"));
+        void Continue()
+        {
+            var choice=new DeployChoice{Engine=engine,Name=Validate.Text(name.Text,"Название"),Port=Validate.Port(port.Text),
+                Mtu=Validate.Number(mtu.Text,"MTU",1280,1500),Subnet=subnet.Text.Trim(),Dns=dns.Text,
+                Keepalive=Validate.Number(keep.Text,"Keepalive",0,65535),UsePsk=psk.IsChecked==true,AwgExtras=extra.Text};
+            _=ProvisionPlan.Prepare(new Server{Address="192.0.2.1"},choice);
+            ChooseServer(choice);
+        }
+        return Editor(awg?"Установить AmneziaWG":"Установить WireGuard",form,ActionButton("Выбрать VPS",()=>Safe(Continue),"next"),
+            "Установка на Linux x86-64 с systemd. Для каждого профиля создаётся отдельная служба.");
+    }
+    private void ChooseServer(DeployChoice choice)
+    {
+        if(Data.Servers.Count==0){Keep(()=>HostForm(null,choice));return;}
+        Push(()=>
+        {
+            var list=V();
+            foreach(var s in Data.Servers)list.AddViews(Row(s.Name,HostSummary(s),()=>Keep(()=>HostForm(s,choice)),"node","line"),Gap(8));
+            list.AddViews(ActionButton("Другой сервер",()=>Keep(()=>HostForm(null,choice)),"plus","soft"),Gap(14),
+                Note("Пароль или парольная фраза не сохраняются. Перед записью будут показаны результаты проверки."));
+            return Editor("Выбрать VPS",list);
+        });
+    }
+    private string HostSummary(Server item)
+    {
+        int n=Data.Profiles.Count(p=>p.ServerId==item.Id);
+        return (Pref.MaskHosts?"SSH":Validate.Endpoint(item.Address,item.Port))+"  ·  "+(item.Login==LoginKind.Key?"Ключ":"Пароль")+"  ·  Профилей "+n;
+    }
+    private void Manage(Profile p,HostAction action)
+    {
+        if(!p.Managed || p.ServerId==null)throw new ClientException("Служба не привязана к этому профилю.");
+        var host=Data.Servers.SingleOrDefault(x=>x.Id==p.ServerId)??throw new ClientException("Не найден выбранный VPS.");
+        Keep(()=>HostForm(host,null,p,action));
+    }
+    private FrameworkElement HostForm(Server? current,DeployChoice? deploy=null,Profile? target=null,HostAction action=HostAction.Status)
+    {
+        bool manage=target!=null;
+        var original=current==null?new Server():Data.Copy(current);
+        var label=Box(original.Name);
+        var address=Box(original.Address);
+        var port=Box(original.Port.ToString(),5);
+        var login=Box(original.Username,64);
+        var method=Select((int)original.Login,"Закрытый ключ SSH","Пароль");
+        var path=Box(original.KeyPath,1024).ReadOnlyField();
+        var secret=Secret();
+        var publicAddr=Box(original.EndpointOverride);
+        var prompt=Txt("",13.5,"Ink",true,true);
+        var choose=IconButton("folder","Открыть файл",()=>
+        {
+            var file=new OpenFileDialog{Title="Закрытый ключ SSH",CheckFileExists=true,Filter="Закрытый ключ|*.*"};
+            if(file.ShowDialog(this)==true)path.Text=file.FileName;
+        },"Accent");
+        var key=Field("Ключ SSH",Between(path,choose.MarginOf(5,0,0,0)),"Путь хранится с профилем. Содержимое ключа на VPS не отправляется.");
+        bool auth=deploy!=null||manage;
+        var fields=V(manage?Card(V(Txt(original.Name,15,"Ink",true),Gap(5),Detail(target!.Title+"  ·  "+target.TunnelName+".service"))).MarginOf(0,0,0,14):null,
+            manage?null:Field("Название VPS",label,"Можно оставить пустым. Тогда будет использовано «Мой VPS»."),
+            manage?null:Columns(Field("IP или домен VPS",address).MarginOf(0,0,10,0),Field("SSH-порт",port),0,103),
+            Field("Пользователь",login,manage?null:"Root или пользователь с sudo без запроса дополнительного пароля."),
+            Field("Способ входа",method),key,
+            auth?V(prompt,Gap(6),secret,Gap(8),Detail("Используется для этой операции и не сохраняется."),Gap(12)):null);
+        void DrawMethod()
+        {
+            key.ShowIf(method.SelectedIndex==0);
+            prompt.Text=method.SelectedIndex==0?"Парольная фраза, если есть":"Пароль SSH";
+            secret.Password="";
+        }
+        DrawMethod();method.SelectionChanged+=(_,_)=>DrawMethod();
+        if(!manage)fields.AddViews(Advanced(V(Field("Отдельный адрес VPN",publicAddr,"Пустое поле — использовать адрес VPS. Порт туннеля сохранится при смене IP.")),"Публичный адрес для клиентов"));
+        if(current?.Fingerprint.Length>0)fields.AddViews(Gap(10),Field("Сохранённый ключ хоста",Box(current.Fingerprint).ReadOnlyField(),
+            "Если ключ изменится, клиент остановит подключение до отправки пароля."));
+        if(current!=null&&!auth)
+        {
+            var linked=Data.Profiles.Where(p=>p.ServerId==current.Id).ToArray();
+            if(linked.Length>0)
+            {
+                fields.AddViews(Caption("Связанные профили"));
+                foreach(var p in linked)fields.AddViews(Row(Friendly(p),p.Managed?p.TunnelName+".service":Summary(p),()=>EditProfile(p),TabIcons[p.Tab],"line"),Gap(6));
+            }
+            else fields.AddViews(Gap(10),ActionButton("Удалить запись о VPS",()=>Confirm("Удалить запись?","На сервере ничего не изменится.","Удалить",()=>{
+                Commit(s=>s.Servers.RemoveAll(x=>x.Id==original.Id));Back();
+            },true),"remove","danger"));
+        }
+        fields.AddViews(Gap(12),Note(auth?"До подтверждения установки выполняется проверка без записи файлов. Для входа потребуется доступ к указанному серверу.":
+            "При сохранении клиент запросит только открытый ключ SSH. Данные входа для этой проверки не нужны.","lock"));
+        string caption=manage?action switch{HostAction.Status=>"Проверить службу",HostAction.Restart=>"Перезапустить",_=>"Изменить встречу"}:
+            deploy==null?current==null?"Добавить VPS":"Изменить VPS":"Доступ к VPS";
+        var proceed=ActionButton(auth?manage?"Продолжить":"Проверить VPS":"Сверить отпечаток",()=>Safe(Verify),"lock");
+        void Verify()
+        {
+            var host=Data.Copy(original);
+            host.Name=string.IsNullOrWhiteSpace(label.Text)?"Мой VPS":label.Text;
+            host.Address=address.Text;host.EndpointOverride=publicAddr.Text;host.Port=Validate.Port(port.Text);
+            host.Username=login.Text;host.Login=(LoginKind)method.SelectedIndex;host.KeyPath=host.Login==LoginKind.Key?path.Text:"";
+            RemoteHost.ValidateServer(host);
+            if(auth&&host.Login==LoginKind.Key&&host.KeyPath=="")throw new ClientException("Сначала выберите ключ SSH.");
+            if(auth&&host.Login==LoginKind.Password&&secret.Password.Length==0)throw new ClientException("Укажите пароль SSH.");
+            if(Data.Profiles.Any(p=>p.Id==session.ProfileId && p.ServerId==host.Id))throw new ClientException("Отключитесь от этого VPS перед изменениями.");
+            string password=secret.Password;
+            int seconds=Pref.SshTimeout;
+            Work("Проверяю ключ хоста SSH…",ct=>RemoteHost.ProbeAsync(host,seconds,ct),fingerprint=>
+            {
+                if(current!=null && current.Fingerprint!=fingerprint)
+                    throw new ClientException("Отпечаток SSH не совпал. Адрес не изменён и пароль не передан.");
+                host.Fingerprint=fingerprint;host.VerifiedAt=DateTimeOffset.UtcNow;
+                string effect=current!=null&&current.Endpoint!=host.Endpoint?
+                    "\n\nБудет обновлён адрес в связанных профилях WireGuard и AmneziaWG. Ключи и порты сохранятся.":"";
+                string identity=$"{Validate.Endpoint(host.Address,host.Port)}\n{fingerprint}";
+                void Next()
+                {
+                    if(!manage)
+                    {
+                        Commit(s=>{
+                            var existing=s.Servers.FirstOrDefault(x=>x.Id==host.Id);
+                            if(existing==null)s.Servers.Add(host);
+                            else WireConfig.Rebind(s,existing,host);
+                        });
+                    }
+                    secret.Clear();
+                    if(deploy!=null)
+                    {
+                        var plan=ProvisionPlan.Prepare(host,deploy);
+                        Work("Проверяю систему, сеть и свободные порты…",
+                            ct=>RemoteHost.PreflightAsync(host,password,seconds,plan,ct),
+                            result=>ApproveInstall(host,password,seconds,plan,result));
+                    }
+                    else if(target!=null)
+                    {
+                        void RunManage()
+                        {
+                            Work("Обращаюсь к службе на VPS…",ct=>RemoteHost.ManageAsync(host,password,seconds,target,action,ct),ok=>
+                            {
+                                if(ok)Commit(s=>{
+                                    var p=s.Profiles.Single(p=>p.Id==target.Id);
+                                    p.PendingInstall=false;
+                                    if(action==HostAction.ReplaceMeeting){p.Rtc=target.Rtc;p.Alias=target.Alias;}
+                                });
+                                if(action==HostAction.ReplaceMeeting)Go(2);else Back();
+                                string result=ok?action==HostAction.ReplaceMeeting?"Клиент и служба получили новые параметры.":"Служба запущена на VPS.":"Служба остановлена.";
+                                Log(result);Toast(result,!ok);
+                            });
+                        }
+                        if(action==HostAction.Status)RunManage();
+                        else Confirm(caption+"?",action==HostAction.ReplaceMeeting?
+                            "Перед заменой параметров будет сохранена предыдущая конфигурация сервера. Текущий сеанс прервётся. Другие клиенты нужно обновить отдельно.":
+                            "Текущие соединения этой службы прервутся.",caption,RunManage);
+                    }
+                    else {OpenSettings(7);Toast(current==null?"Отпечаток VPS сохранён.":"Проверено. Связанные адреса обновлены.");}
+                }
+                if(current==null)Confirm("Сверьте отпечаток SSH","Сравните с ключом в панели хостинга или консоли VPS.\n\n"+identity+"\n\nДоверяйте только при полном совпадении.","Доверять",Next);
+                else if(current.Address!=host.Address||current.Endpoint!=host.Endpoint||current.Port!=host.Port)
+                    Confirm("Обновить адрес?","Прежний ключ SSH совпал.\n\n"+identity+effect,"Обновить",Next);
+                else Next();
+            });
+        }
+        return Editor(caption,fields,proceed);
+    }
+    private void ApproveInstall(Server host,string password,int seconds,ProvisionPlan plan,HostReport report)
+    {
+        string summary=report.Summary(plan);
+        Confirm("Установить "+plan.Profile.TypeLabel+"?",summary,"Установить",()=>
+        {
+            Commit(state=>{
+                var server=state.Servers.Single(x=>x.Id==host.Id);
+                server.LastPlatform=report.Platform;
+                var reserved=state.Copy(plan.Profile);
+                state.Settings.InitializeNew(reserved);
+                state.Add(reserved);
+            });
+            Log("Начата установка. Локальный профиль зарезервирован.");
+            Go(plan.Profile.Tab);
+            Work("Устанавливаю службу. Не закрывайте клиент…",
+                ct=>RemoteHost.InstallAsync(host,password,seconds,plan,report,kit,ct),ok=>
+                {
+                    if(!ok)throw new ClientException("Сервер не подтвердил установку. Проверьте статус службы в профиле.");
+                    Commit(s=>s.Profiles.Single(x=>x.Id==plan.Profile.Id).PendingInstall=false);
+                    Log("Служба активна на VPS. VPN не запускался.");
+                    RenderBody();Toast("Служба установлена. Профиль готов к подключению.");
+                });
+        });
+    }
+}

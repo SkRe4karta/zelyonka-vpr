@@ -54,10 +54,27 @@ public sealed class Preferences
     public int LocalPort { get; set; } = 10808;
     public string DefaultDns { get; set; } = "1.1.1.1, 1.0.0.1";
     public string YandexClientId { get; set; } = "";
-    public string XrayPath { get; set; } = "";
-    public string OlcPath { get; set; } = "";
-    public string WgPath { get; set; } = "";
-    public string AwgPath { get; set; } = "";
+    public AccessMode DefaultAccess { get; set; }
+    public ServiceKind DefaultService { get; set; }
+    public bool DefaultRtcUdp { get; set; }
+    public string RtcDns { get; set; } = "1.1.1.1:53";
+    public int DefaultMtu { get; set; } = 1420;
+    public int DefaultAwgMtu { get; set; } = 1380;
+    public bool DefaultSniff { get; set; }
+    public bool DefaultBlockQuic { get; set; }
+    public string DefaultStrategy { get; set; } = "AsIs";
+    public int DefaultKeepalive { get; set; } = 25;
+    public bool DefaultPsk { get; set; } = true;
+    public int SubscriptionHours { get; set; } = 24;
+    public bool AutoRefreshNew { get; set; }
+    public void InitializeNew(Profile p)
+    {
+        p.Access=DefaultAccess;
+        if(p.Engine!=Engine.Xray)return;
+        p.SniffRoutes=DefaultSniff;
+        p.BlockQuic=DefaultBlockQuic;
+        p.DomainStrategy=DefaultStrategy;
+    }
     public bool MaskHosts { get; set; } = true;
     public bool ShowFavoritesFirst { get; set; } = true;
     public bool MinimizeOnConnect { get; set; }

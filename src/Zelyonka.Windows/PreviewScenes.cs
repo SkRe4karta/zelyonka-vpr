@@ -1,0 +1,28 @@
+namespace Zelyonka.Windows;
+
+internal sealed partial class MainWindow
+{
+    internal static IEnumerable<(string Name,bool Wide,bool Dark,int Tab,Action<MainWindow> Show)> Scenes()
+    {
+        yield return ("import",false,false,0,w=>w.AddProfile(0));
+        yield return ("new-wire",false,true,1,w=>w.AddProfile(1));
+        yield return ("meeting",true,false,2,w=>w.NewRtc());
+        yield return ("telemost",false,true,2,w=>w.NewRtc(true));
+        yield return ("server",true,true,1,w=>w.Keep(()=>w.HostForm(null,new DeployChoice{Engine=Engine.AmneziaWG})));
+        yield return ("tunnel",false,false,1,w=>w.NewWire(Engine.AmneziaWG));
+        yield return ("profile",false,false,0,w=>w.EditProfile(w.Data.Pick(0)!));
+        yield return ("transport",true,false,0,w=>w.Push(()=>w.XrayPage(w.Data.Pick(0)!.Id)));
+        yield return ("peers",false,true,1,w=>w.Push(()=>w.WirePage(w.Data.Pick(1)!.Id)));
+        yield return ("dns",true,false,0,w=>w.Push(()=>w.NetworkPage(w.Data.Pick(0)!.Id)));
+        yield return ("routes",true,false,3,w=>w.OpenRules());
+        yield return ("rule",false,true,3,w=>w.EditRule(null,TrafficMode.Except,_=>{}));
+        yield return ("tester",true,true,3,w=>w.TestRoute(w.Data.Rules,null));
+        yield return ("review",false,true,0,w=>w.Push(()=>w.ReviewProfiles(w.Data.Profiles.Where(p=>p.Tab==0).ToList())));
+        for(int i=0;i<Sections.Length;i++)
+        {
+            int k=i;
+            yield return ("section-"+k,true,i%2==1,3,w=>w.OpenSettings(k));
+            yield return ("compact-"+k,false,i%2==0,3,w=>w.OpenSettings(k));
+        }
+    }
+}

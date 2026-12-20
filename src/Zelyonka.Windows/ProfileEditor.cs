@@ -1,0 +1,288 @@
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Microsoft.Win32;
+
+namespace Zelyonka.Windows;
+
+internal sealed partial class MainWindow
+{
+    private static readonly string[] AccessNames=["Адаптер Windows · TUN","Системный прокси Windows","Локальный SOCKS5 + HTTP"];
+    private static readonly string[] Modes=["Весь трафик через VPN","Всё, кроме выбранного","Только выбранное"];
+    private static readonly string[] Protection=["Выборочная защита","Строгая защита","Отключена"];
+    private static readonly string[] Strategies=["AsIs","IPIfNonMatch","IPOnDemand"];
+    private static readonly string[] DnsKinds=["UseIP","UseIPv4","UseIPv6"];
+
+    private void EditProfile(Profile item)
+    {
+        if(item.Id==session.ProfileId){Toast("Остановите подключение перед изменением активного профиля.",true);return;}
+        Push(()=>ProfilePage(item.Id));
+    }
+    private void Replace(Profile draft,string message="Настройки сохранены.")
+    {
+        Commit(state=>{
+            int idx=state.Profiles.FindIndex(p=>p.Id==draft.Id);
+            if(idx<0)throw new ClientException("Этот профиль больше не существует.");
+            state.Profiles[idx]=draft;
+        });
+        Back();Toast(message);
+    }
+
+    private FrameworkElement ProfilePage(Guid id)
+    {
+        var p=Data.Profiles.Single(x=>x.Id==id);
+        var draft=Data.Copy(p);
+        var name=Box(p.Title,128);
+        var fav=Switch("Избранное",p.Favorite);
+        var region=Select(Regions.Keys.ToList().IndexOf(p.Region),Regions.Values.ToArray());
+        var city=Box(p.City,70);
+        var notes=Box(p.Notes,1500,true);notes.Height=70;
+        var access=Select((int)p.Access,AccessNames);
+        var description=Detail("");
+        void Coverage()=>description.Text=access.SelectedIndex switch
+        {
+            0=>"Трафик Windows через виртуальный адаптер. При запуске Windows запросит повышение прав.",
+            1=>"Системный прокси применяется только в программах, которые его поддерживают. Защита при обрыве недоступна.",
+            _=>$"Для программ с ручной настройкой прокси. Адрес 127.0.0.1:{Pref.LocalPort}. Остальная система выходит напрямую."
+        };
+        access.SelectionChanged+=(_,_)=>Coverage();Coverage();
+        var summary=Between(V(Txt(Friendly(p),16,"Ink",true),Gap(2),Txt(Summary(p),12,"Muted")),Badge(p.TypeLabel),Mark(p).MarginOf(0,0,10,0));
+        var metadata=V(Field("Название профиля",name),fav,Gap(12),Pair(Field("Страна",region),Field("Город",city)),
+            Field("Заметка",notes));
+        var policy=Data.Policy(p);
+        var routes=Row("Маршрутизация",(p.CustomRules==null?"Общие правила":"Свои правила")+" · "+Modes[(int)policy.Mode],
+            ()=>OpenRules(id),"routes","line");
+        var network=V(Field("Режим подключения",access).MarginOf(0,0,0,5),description,Gap(13),
+            Row("DNS и параметры сети",p.Dns.Length==0?"По умолчанию":p.Dns,()=>Push(()=>NetworkPage(id)),"globe","line"),Gap(7),routes,
+            Gap(7),Row(p.Engine switch{Engine.Xray=>"Параметры Xray",Engine.OlcRtc=>"Встреча и канал",_=>"Интерфейс и пиры"},
+                p.Engine switch{Engine.Xray=>"Транспорт, TLS, Mux и Keepalive",Engine.OlcRtc=>"Сервис, UDP, liveness и ICE",_=>"Endpoint, AllowedIPs и ключи"},
+                ()=>{if(p.Engine==Engine.OlcRtc)EditRtc(p);else Push(()=>p.Engine==Engine.Xray?XrayPage(id):WirePage(id));},TabIcons[p.Tab],"line"));
+        if(p.ServerId is {} serverId && Data.Servers.FirstOrDefault(x=>x.Id==serverId) is {} host)
+        {
+            network.AddViews(Gap(7),Row("VPS · "+host.Name,"Отпечаток SSH, смена адреса",()=>OpenSettings(7),"node","line"));
+            if(p.Managed)network.AddViews(Gap(8),Pair(ActionButton("Статус",()=>Manage(p,HostAction.Status),"info","soft"),
+                ActionButton("Перезапуск",()=>Manage(p,HostAction.Restart),"refresh","soft")));
+        }
+        var actions=V(Row("Проверить конфигурацию","Локальная проверка ядром без подключения",()=>CheckProfile(p),"check","line"),Gap(7),
+            Row("Создать копию","Отдельный профиль без привязки к службе на VPS и подписке",()=>Clone(p),"copy","line"));
+        if(p.SubscriptionId is {} sub)actions.AddViews(Gap(7),Row("Открыть подписку",Data.Subscriptions.Single(s=>s.Id==sub).Name,
+            ()=>Push(()=>EditSource(sub)),"link","line"));
+        if(p.Tab==1)actions.AddViews(Gap(7),Row("Экспорт .conf","Файл содержит закрытые ключи",()=>ExportWire(p),"file","line"));
+        if(p.Engine==Engine.OlcRtc)actions.AddViews(Gap(7),Row("Экспорт для сервера","Конфигурация olcRTC с ключом встречи",()=>ExportRtc(p),"file","line"));
+        actions.AddViews(Gap(15),ActionButton(p.Archived?"Восстановить":"Переместить в архив",()=>
+        {
+            Commit(state=>state.Profiles.Single(x=>x.Id==id).Archived=!p.Archived);
+            Go(p.Tab);Toast(p.Archived?"Профиль восстановлен.":"Профиль в архиве.");
+        },"folder","soft"),Gap(8),ActionButton("Удалить профиль",()=>DeleteProfile(p),"remove","danger"));
+        var content=new Border();var segment=new Border();
+        var panes=new[]{network,metadata,actions};
+        void Show(int i)
+        {
+            content.Child=panes[i];
+            segment.Child=Segments(["Подключение","Профиль","Действия"],i,Show);
+        }
+        Show(0);
+        void SaveForm()
+        {
+            string newName=Validate.Text(name.Text,"Название");
+            draft.Alias=newName==p.Name?"":newName;draft.Favorite=fav.IsChecked==true;
+            draft.City=string.IsNullOrWhiteSpace(city.Text)?"":Validate.Text(city.Text,"Город",70);
+            draft.Region=Regions.Keys.ElementAt(region.SelectedIndex);draft.Notes=notes.Text.Trim();
+            draft.Access=(AccessMode)access.SelectedIndex;Replace(draft);
+        }
+        var fields=V(p.PendingInstall?Note("Статус установки не подтверждён. Проверьте службу на VPS.","info","Warn","WarnTint").MarginOf(0,0,0,10):null,
+            Card(summary),Gap(14),segment,Gap(14),content);
+        return Editor("Профиль",fields,ActionButton("Сохранить",()=>Safe(SaveForm),"check"));
+    }
+    private void Clone(Profile p)
+    {
+        var copy=Data.Copy(p);copy.Id=Guid.NewGuid();copy.Alias=Friendly(p)+" · копия";
+        copy.ServerId=copy.SubscriptionId=null;copy.Managed=copy.PendingInstall=copy.UseServerAddress=copy.Archived=copy.Favorite=false;
+        copy.Created=DateTimeOffset.UtcNow;copy.SourceId="";
+        Commit(s=>s.Add(copy));Go(copy.Tab);EditProfile(copy);
+    }
+    private void DeleteProfile(Profile p)=>Confirm("Удалить профиль?",p.Managed?
+        "Будет удалена клиентская конфигурация с ключом. Служба на VPS останется. Перед удалением сохраните резервную копию.":
+        "Конфигурация будет удалена с устройства. Узлы из подписки могут вернуться после обновления.","Удалить",()=>{
+            Commit(s=>s.Profiles.RemoveAll(x=>x.Id==p.Id));Go(p.Tab);
+        },true);
+
+    private void ExportWire(Profile p)=>Confirm("Экспорт ключей","Файл .conf будет содержать закрытый ключ и настройки пиров в открытом виде. Храните его в защищённом месте.","Экспорт",()=>
+        WriteConfig(p.TunnelName+".conf","WireGuard|*.conf",WireConfig.Parse(p.Payload).Write()),true);
+    private void ExportRtc(Profile p)=>Confirm("Экспорт ключа встречи","Серверный файл содержит общий ключ и идентификатор встречи. Не отправляйте его посторонним.","Экспорт",()=>
+        WriteConfig(p.TunnelName+".yaml","YAML|*.yaml",RtcConfig.Build(p.Rtc!)),true);
+    private void WriteConfig(string name,string filter,string text)
+    {
+        var dialog=new SaveFileDialog{FileName=name,Filter=filter,OverwritePrompt=true,AddExtension=true};
+        if(dialog.ShowDialog(this)!=true)return;
+        File.WriteAllText(dialog.FileName,text.Replace("\r\n","\n"),new UTF8Encoding(false));Toast("Файл сохранён.");
+    }
+    private void CheckProfile(Profile p)
+    {
+        var policy=Data.Copy(Data.Policy(p));var settings=Data.Copy(Pref);
+        Work("Проверяю локальную конфигурацию…",async ct=>{
+            var bridge=p.Engine==Engine.OlcRtc?LocalBridge.Ephemeral(settings.LocalPort==18081?18082:18081):null;
+            string cfg=XrayConfig.Build(p,settings,policy,bridge,kit.Location(CoreKit.Rtc));
+            if(p.Access==AccessMode.Adapter)using(kit.OpenVerified(CoreKit.Wintun)){}
+            if(bridge!=null)
+            {
+                _=RtcConfig.Build(p.Rtc!,bridge);
+                using(kit.OpenVerified(CoreKit.Rtc)){}
+            }
+            await kit.ValidateAsync(p.Engine,cfg,ct);return true;
+        },_=>{Log("Локальная проверка конфигурации пройдена.");Toast("Ядро приняло конфигурацию. Сеть не использовалась.");},true);
+    }
+    private FrameworkElement NetworkPage(Guid id)
+    {
+        var draft=Data.Copy(Data.Profiles.Single(x=>x.Id==id));
+        var dns=Box(draft.Dns,440);var mtu=Box(draft.Mtu?.ToString()??"",5);
+        var rule=Select(Array.IndexOf(Strategies,draft.DomainStrategy),"Без разрешения IP · AsIs","Если не совпало · IPIfNonMatch","По запросу · IPOnDemand");
+        var query=Select(Array.IndexOf(DnsKinds,draft.QueryStrategy),"IPv4 и IPv6","Только IPv4","Только IPv6");
+        var tcp=Switch("Запросы DNS по TCP",draft.UseTcpDns);
+        var sniff=Switch("Распознавать HTTP, TLS и QUIC",draft.SniffRoutes);
+        var routeOnly=Switch("Использовать имя только для правил",draft.RouteOnly);
+        var quic=Switch("Блокировать UDP на порту 443",draft.BlockQuic);
+        var form=V(Field("DNS профиля",dns,"Адреса через запятую. Если пусто, используется "+Pref.DefaultDns+"."),
+            Field("MTU",mtu,"Пустое поле оставляет стандартное значение."),Field("Семейство адресов DNS",query),tcp,
+            Gap(14),Caption("Распознавание трафика"),Field("Поиск домена для IP-правил",rule),
+            sniff,Gap(6),routeOnly,Gap(6),quic,Gap(10),Note("При наличии доменных правил будет включено распознавание имён. Зашифрованные имена и программы с собственным DNS могут ограничивать точность."));
+        void Apply()
+        {
+            draft.Dns=string.IsNullOrWhiteSpace(dns.Text)?"":string.Join(", ",Validate.Dns(dns.Text));
+            draft.Mtu=string.IsNullOrWhiteSpace(mtu.Text)?null:Validate.Number(mtu.Text,"MTU",Pref.UseIPv6?1280:576,9000);
+            draft.DomainStrategy=Strategies[rule.SelectedIndex];draft.QueryStrategy=DnsKinds[query.SelectedIndex];
+            draft.UseTcpDns=tcp.IsChecked==true;draft.SniffRoutes=sniff.IsChecked==true;draft.RouteOnly=routeOnly.IsChecked==true;draft.BlockQuic=quic.IsChecked==true;
+            if(draft.Tab==1)
+            {
+                var cfg=WireConfig.Parse(draft.Payload);
+                if(draft.Mtu!=null)cfg.Interface["MTU"]=draft.Mtu.Value.ToString();else cfg.Interface.Remove("MTU");
+                if(draft.Dns!="")cfg.Interface["DNS"]=draft.Dns;else cfg.Interface.Remove("DNS");
+                draft.Payload=WireConfig.Parse(cfg.Write()).Write();
+            }
+            Replace(draft);
+        }
+        return Editor("DNS и сеть",form,ActionButton("Сохранить",()=>Safe(Apply),"check"),draft.Title);
+    }
+    private FrameworkElement XrayPage(Guid id)
+    {
+        var p=Data.Copy(Data.Profiles.Single(x=>x.Id==id));
+        var root=JsonNode.Parse(p.Payload)!.AsObject();
+        var stream=root["streamSettings"]!.AsObject();
+        var network=stream["network"]!.ToString();var secure=stream["security"]!.ToString();
+        bool editable=p.SubscriptionId==null;
+        var fields=V(Card(Between(Txt($"{p.TypeLabel}  ·  {network.ToUpperInvariant()}",14,"Ink",true),Badge(secure.ToUpperInvariant()))),Gap(12));
+        if(!editable)fields.AddViews(Note("Параметры узла обновляет подписка. Для изменения адреса и транспорта создайте независимую копию профиля."),Gap(12));
+        var host=Box(p.Host);var port=Box(p.Port.ToString(),5);
+        var settings=root["settings"]!.AsObject();
+        var main=V(Columns(Field("Адрес сервера",host).MarginOf(0,0,10,0),Field("Порт",port),0,100));
+        var edits=new List<Action>();
+        void Property(JsonObject obj,string key,string title,bool hidden=false)
+        {
+            string value=obj[key]?.ToString()??"";
+            if(hidden)
+            {
+                var password=Secret(value);main.Children.Add(Field(title,password));
+                edits.Add(()=>obj[key]=password.Password);
+            }
+            else
+            {
+                var box=Box(value,4096);main.Children.Add(Field(title,box));
+                edits.Add(()=>{if(box.Text.Length>0)obj[key]=box.Text.Trim();else obj.Remove(key);});
+            }
+        }
+        if(settings.ContainsKey("id"))Property(settings,"id","UUID или ID",true);
+        if(settings.ContainsKey("password"))Property(settings,"password","Пароль узла",true);
+        if(settings.ContainsKey("method"))Property(settings,"method","Алгоритм Shadowsocks");
+        if(p.Protocol=="vless")Property(settings,"flow","Flow");
+        if(stream[secure+"Settings"] is JsonObject sec)
+        {
+            Property(sec,"serverName","Имя сервера · SNI");Property(sec,"fingerprint","Отпечаток TLS");
+            if(secure=="reality")
+            {
+                Property(sec,"password","Публичный ключ REALITY",true);
+                Property(sec,"shortId","Short ID",true);Property(sec,"spiderX","SpiderX");
+            }
+            if(secure=="tls")
+            {
+                var alpn=Box(sec["alpn"] is JsonArray a?string.Join(", ",a.Select(x=>x?.ToString())):"");
+                main.AddViews(Field("ALPN",alpn,"Через запятую, например h2, http/1.1."));
+                edits.Add(()=>{if(alpn.Text.Trim()=="")sec.Remove("alpn");else sec["alpn"]=JsonSerializer.SerializeToNode(Validate.List(alpn.Text));});
+            }
+        }
+        if(stream[network+"Settings"] is JsonObject transport)
+        {
+            if(network is "ws" or "xhttp" or "httpupgrade"){Property(transport,"path","Путь");Property(transport,"host","Host");}
+            if(network=="grpc"){Property(transport,"serviceName","Сервис gRPC");Property(transport,"authority","Authority");}
+            if(network=="xhttp")Property(transport,"mode","Режим XHTTP");
+        }
+        main.IsEnabled=editable;
+        var concurrency=Box(p.MuxConcurrency.ToString(),3);var keep=Box(p.TcpKeepAlive.ToString(),4);
+        var mux=Switch("Объединять потоки · Mux",p.Mux);
+        fields.AddViews(main,Caption("Транспорт"),mux,Gap(10),Field("Одновременные потоки",concurrency,"1–128. Для Vision Mux следует отключить."),
+            Field("TCP Keepalive, с",keep,"0 — использовать настройки ядра."));
+        void SaveXray()
+        {
+            if(editable)
+            {
+                settings["address"]=Validate.Host(host.Text);settings["port"]=Validate.Port(port.Text);
+                foreach(var edit in edits)edit();
+                var parsed=XrayImport.Parse(root.ToJsonString()).Profiles.Single();
+                p.Payload=parsed.Payload;p.Host=parsed.Host;p.Port=parsed.Port;
+            }
+            p.Mux=mux.IsChecked==true;p.MuxConcurrency=Validate.Number(concurrency.Text,"Mux",1,128);
+            p.TcpKeepAlive=Validate.Number(keep.Text,"Keepalive",0,3600);
+            _=XrayConfig.Build(p,Pref,Data.Policy(p));Replace(p);
+        }
+        return Editor("Параметры Xray",fields,ActionButton("Применить",()=>Safe(SaveXray),"check"),p.Title);
+    }
+    private FrameworkElement WirePage(Guid id)
+    {
+        var p=Data.Copy(Data.Profiles.Single(x=>x.Id==id));
+        var cfg=WireConfig.Parse(p.Payload);
+        var fields=V();
+        var apply=new List<Action>();
+        void FieldFor(StackPanel panel,Dictionary<string,string> data,string key,string label,bool hidden=false,bool readOnly=false)
+        {
+            string val=data.GetValueOrDefault(key,"");
+            FrameworkElement input;
+            Func<string> value;
+            if(hidden){var pw=Secret(val);value=()=>pw.Password;input=pw;}
+            else {var box=Box(val,8192);value=()=>box.Text;input=box;}
+            input.IsEnabled=!readOnly;panel.AddViews(Field(label,input));
+            apply.Add(()=>{if(readOnly)return;string v=value().Trim();if(v=="")data.Remove(key);else data[key]=v;});
+        }
+        if(p.Managed)fields.AddViews(Note("Адрес и ключи связаны с сервером. Для смены IP откройте VPS и SSH. Изменения клиентских полей не меняют VPS.","lock"),Gap(10));
+        FieldFor(fields,cfg.Interface,"Address","Адреса интерфейса",false,p.Managed);
+        FieldFor(fields,cfg.Interface,"PrivateKey","Закрытый ключ устройства",true,p.Managed);
+        FieldFor(fields,cfg.Interface,"DNS","DNS и поисковые домены");
+        FieldFor(fields,cfg.Interface,"MTU","MTU");
+        if(cfg.Interface.ContainsKey("ListenPort"))FieldFor(fields,cfg.Interface,"ListenPort","Порт прослушивания · 0 для автоматического");
+        if(cfg.Interface.ContainsKey("Table"))FieldFor(fields,cfg.Interface,"Table","Таблица маршрутов · auto / off");
+        for(int i=0;i<cfg.Peers.Count;i++)
+        {
+            var peer=cfg.Peers[i];fields.AddViews(Line(),Caption("Пир "+(i+1)));
+            FieldFor(fields,peer,"Endpoint","Endpoint · адрес и порт",false,p.UseServerAddress);
+            FieldFor(fields,peer,"PublicKey","Публичный ключ сервера",true,p.Managed);
+            FieldFor(fields,peer,"PresharedKey","Общий ключ PSK",true,p.Managed);
+            FieldFor(fields,peer,"AllowedIPs","Разрешённые сети · AllowedIPs");
+            FieldFor(fields,peer,"PersistentKeepalive","PersistentKeepalive, с");
+        }
+        if(p.Engine==Engine.AmneziaWG)
+        {
+            var extra=V(Detail("Значения должны совпадать с серверной стороной.").MarginOf(0,4,0,12));
+            foreach(string k in new[]{"Jc","Jmin","Jmax","S1","S2","S3","S4","H1","H2","H3","H4","I1","I2","I3","I4","I5",
+                "HeaderProtectionKey","ContentPaddingAddition","RandomTrailers","DisableCookies","RekeyAfterTime","RekeyTimeout",
+                "RejectAfterTime","KeepaliveTimeout","MaxHandshakeAttempts"})
+                FieldFor(extra,cfg.Interface,k,k,k=="HeaderProtectionKey",p.Managed);
+            fields.AddViews(Advanced(extra,"AmneziaWG 3.1 · параметры протокола"));
+        }
+        void Apply()
+        {
+            foreach(var update in apply)update();
+            var parsed=WireConfig.Parse(cfg.Write()).CreateProfile(p.Name,p.Engine==Engine.AmneziaWG);
+            p.Payload=parsed.Payload;p.Dns=parsed.Dns;p.Mtu=parsed.Mtu;p.Host=parsed.Host;p.Port=parsed.Port;
+            _=XrayConfig.Build(p,Pref,Data.Policy(p));Replace(p);
+        }
+        return Editor(p.TypeLabel,fields,ActionButton("Проверить и сохранить",()=>Safe(Apply),"check"),p.Title);
+    }
+}
