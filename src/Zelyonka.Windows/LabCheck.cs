@@ -29,6 +29,37 @@ internal static class LabCheck
             if (args is not [_, _, _] && args is not [_, _]) return failure;
             string address = args[1];
             var vault = ProfileVault.Lab(address);
+            if (args is ["--lab-guest-import", _])
+            {
+                failure = 70;
+                byte[] buffer = await ReadInput(4096, ct);
+                try
+                {
+                    var guest = JsonSerializer.Deserialize<LabGuestProfile>(buffer, new JsonSerializerOptions
+                    {
+                        AllowDuplicateProperties = false, RespectNullableAnnotations = true,
+                        RespectRequiredConstructorParameters = true,
+                        UnmappedMemberHandling = System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow
+                    })!;
+                    // The running GUI saves its own in-memory snapshot on exit.
+                    // Hold its single-instance mutex only across the synchronous update.
+                    using var identity = System.Security.Principal.WindowsIdentity.GetCurrent();
+                    string sid = identity.User!.Value;
+                    using var guard = new Mutex(true, @"Local\zelyonka-vpr-" + sid, out bool owner);
+                    if (!owner) return 41;
+                    try
+                    {
+                        var state = vault.Load();
+                        if (!guest.AddTo(state, address)) return 0;
+                        StateValidation.Check(state);
+                        vault.Save(state);
+                        failure = 71;
+                        return LabGuestProfile.From(vault.Load(), address) == guest ? 0 : failure;
+                    }
+                    finally { guard.ReleaseMutex(); }
+                }
+                finally { CryptographicOperations.ZeroMemory(buffer); }
+            }
             if (args is ["--lab-rtc-sync", _])
             {
                 failure = 39;
@@ -51,8 +82,8 @@ internal static class LabCheck
                     StateValidation.Check(copy);
                     if (copy.Servers.Count != 1 || copy.Servers[0].Address != address ||
                         copy.Servers[0].Login != LoginKind.Password || copy.Servers[0].KeyPath != "" ||
-                        copy.Subscriptions.Count != 0 || copy.Profiles.Count is < 1 or > 3 ||
-                        copy.Profiles.Select(p => p.Engine).Distinct().Count() != copy.Profiles.Count ||
+                        copy.Subscriptions.Count != 0 || copy.Profiles.Count is < 1 or > 4 ||
+                        copy.Profiles.Select(p => (p.Engine, p.Rtc?.Guest == true)).Distinct().Count() != copy.Profiles.Count ||
                         copy.Profiles.Any(p => !p.Managed || p.ServerId != copy.Servers[0].Id ||
                             p.PendingInstall || p.PendingMeeting != null || p.Engine == Engine.Xray ||
                             p.Engine != Engine.OlcRtc && p.Host != address)) return failure;
@@ -64,6 +95,7 @@ internal static class LabCheck
                         clean.Settings.InitializeNew(p);
                         clean.Add(p);
                     }
+                    if (clean.Profiles.Any(p => p.Rtc?.Guest == true)) _ = LabGuestProfile.From(clean, address);
                     failure = 12;
                     vault.CreateLab(clean);
                     return vault.Load().Profiles.Count == clean.Profiles.Count ? 0 : 13;
@@ -95,14 +127,20 @@ internal static class LabCheck
                 failure = 15;
                 var kind = args[2] switch
                 {
-                    "wg" => Engine.WireGuard, "awg" => Engine.AmneziaWG, "rtc" or "guest" => Engine.OlcRtc,
+                    "wg" => Engine.WireGuard, "awg" => Engine.AmneziaWG, "rtc" or "guest" or "direct-guest" => Engine.OlcRtc,
                     _ => throw new ArgumentException()
                 };
                 var state = vault.Load();
                 server = state.Servers.Single(s => s.Address == address);
                 var candidates = state.Profiles.Where(p => p.Engine == kind && p.Managed && !p.PendingInstall &&
                     p.ServerId == server.Id && p.PendingMeeting == null && !p.Archived);
-                if (args[2] == "guest")
+                if (args[2] == "direct-guest")
+                {
+                    if (args[0] != "--lab-check") return failure;
+                    profile = candidates.Single(p => p.Rtc?.Guest == true);
+                    guestWire = GuestChannel.Resolve(state, profile);
+                }
+                else if (args[2] == "guest")
                 {
                     // A short-lived stand may temporarily host the guest on the
                     // original meeting. Never save its settings over olcRTC.

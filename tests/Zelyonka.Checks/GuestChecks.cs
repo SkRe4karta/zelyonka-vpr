@@ -125,6 +125,89 @@ static partial class Checks
             Reject(() => GuestChannel.Trial(meeting, wire));
             Reject(() => RemoteHost.GuestTrialScript(original, wire, (GuestTrialAction)88, bytes));
         });
+        var source = state.Copy(state);
+        source.Servers[0].Fingerprint = "SHA256:" + new string('A', 43);
+        var live = source.Profiles.Single(p => p.Rtc?.Guest == true);
+        ManagedService.Reconcile(live, new ServiceReport(true, live.ServiceDigest));
+        var originalMeeting = ProvisionPlan.Prepare(host, new DeployChoice
+        {
+            Engine = Engine.OlcRtc, Name = "Existing", Meeting = new() { Room = "existing-room", Key = RtcConfig.NewKey() }
+        }).Profile;
+        ManagedService.Reconcile(originalMeeting, new ServiceReport(true, originalMeeting.ServiceDigest));
+        source.Add(originalMeeting);
+        ClientState Laptop()
+        {
+            var copy = source.Copy(source);
+            copy.Profiles.RemoveAll(p => p.Rtc?.Guest == true);
+            return copy;
+        }
+        Check("A permanent guest joins a provisioned laptop without copying the peer or modifying old profiles", () =>
+        {
+            var export = LabGuestProfile.From(source, host.Address);
+            var body = System.Text.Json.JsonSerializer.Serialize(export);
+            Expect(!body.Contains("PrivateKey") && !body.Contains(host.Address) && !body.Contains("Payload"));
+            Expect(!export.ToString().Contains(export.Key) && !export.ToString().Contains(export.Room));
+            var copy = Laptop();
+            var keep = System.Text.Json.JsonSerializer.Serialize(copy.Profiles);
+            var rules = copy.Rules;
+            Expect(export.AddTo(copy, host.Address));
+            StateValidation.Check(copy);
+            Expect(copy.Pick(2)?.Id == meeting.Id && copy.Profiles.Count == 3 && copy.Rules == rules);
+            Expect(keep == System.Text.Json.JsonSerializer.Serialize(copy.Profiles.Take(2)));
+            Expect(LabGuestProfile.From(copy, host.Address) == export);
+            copy.Selected[2] = originalMeeting.Id;
+            Expect(!export.AddTo(copy, host.Address) && copy.Profiles.Count == 3 && copy.Pick(2)?.Id == originalMeeting.Id);
+            Reject(() => (export with { ProfileId = Guid.NewGuid() }).AddTo(copy, host.Address));
+            Reject(() => MeetingTuning.From(live));
+            Expect(MeetingTuning.From(originalMeeting).ProfileId == originalMeeting.Id);
+        });
+        Check("Guest sync refuses drift in the VPS pin, service, meeting, peer or local tunnel without saving", () =>
+        {
+            var export = LabGuestProfile.From(source, host.Address);
+            var copy = Laptop();
+            Reject(() => export.AddTo(copy, "203.0.113.3"));
+            foreach (var bad in new[]
+            {
+                export with { ServerId = Guid.NewGuid() }, export with { Fingerprint = "another-host" },
+                export with { ProfileId = Guid.Empty }, export with { ProfileId = originalMeeting.Id },
+                export with { WireId = Guid.NewGuid() }, export with { Port = export.Port + 1 },
+                export with { Digest = new string('0', 64) }, export with { WireDigest = new string('0', 64) },
+                export with { Key = RtcConfig.NewKey() }, export with { Frames = 33 }, export with { Batch = 7 },
+                export with { Room = "wrong" }, export with { Room = originalMeeting.Rtc!.Room, Digest =
+                    ManagedService.Digest(ManagedService.Config(new RtcOptions { Transport = RtcTransport.TelemostWireGuard,
+                        Room = originalMeeting.Rtc.Room, Key = export.Key, WirePort = export.Port, WireProfileId = export.WireId,
+                        Frames = export.Frames, BatchSize = export.Batch, Udp = true })) }
+            }) Reject(() => bad.AddTo(copy, host.Address));
+            Expect(copy.Profiles.Count == 2 && copy.Pick(2)?.Id == originalMeeting.Id);
+            copy.Profiles[0].Archived = true;
+            Reject(() => export.AddTo(copy, host.Address));
+            var stopped = source.Copy(source);
+            stopped.Profiles.Single(p => p.Rtc?.Guest == true).ServiceRunning = false;
+            Reject(() => LabGuestProfile.From(stopped, host.Address));
+        });
+        Check("A historical handshake, an external peer or stale packet counters cannot prove a direct guest path", () =>
+        {
+            var before = new Dictionary<string, long>
+                { ["in_bytes"] = 200, ["out_bytes"] = 300, ["peer_ok"] = 1, ["server_ok"] = 1 };
+            var after = new Dictionary<string, long>(before)
+                { ["in_bytes"] = 205, ["out_bytes"] = 309, ["handshake"] = 1 };
+            var sockets = new Dictionary<string, long>
+                { ["guest_socket"] = 1, ["enabled"] = 1, ["wire_enabled"] = 1 };
+            var good = GuestEvidence.Compare(before, after, sockets);
+            Expect(good is { Verified: true, AutoStart: true, Received: 5, Sent: 9 });
+            foreach (var key in after.Keys)
+            {
+                var invalid = new Dictionary<string, long>(after);
+                invalid.Remove(key);
+                Expect(!GuestEvidence.Compare(before, invalid, sockets).Verified);
+            }
+            Expect(!GuestEvidence.Compare(after, after, sockets).Verified);
+            Expect(!GuestEvidence.Compare(before, after, new Dictionary<string, long>()).Verified);
+            sockets.Remove("wire_enabled");
+            Expect(GuestEvidence.Compare(before, after, sockets) is { Verified: true, AutoStart: false });
+            string cmd = ManagedService.Command(live, HostAction.Status);
+            Expect(!cmd.Contains("@GUESTCHECK@") && cmd.Contains("guest_socket="));
+        });
         if (args.Length < 2 || args[0] != "--cores") return;
         var kit = new CoreKit(args[1]);
         Check("Guest VPS archive contains the pinned Linux engine and no second WireGuard installation", () =>
@@ -143,6 +226,12 @@ static partial class Checks
                     using var sr = new StreamReader(e.DataStream!, Encoding.UTF8, leaveOpen: true);
                     var text = sr.ReadToEnd();
                     if (e.Name == "config") Expect(text == RtcConfig.Build(options));
+                    if (e.Name == "unit")
+                    {
+                        Expect(text.Contains($"After=network-online.target {wire.TunnelName}.service"));
+                        Expect(text.Contains("WantedBy=multi-user.target") && text.Contains("Restart=on-failure"));
+                        Expect(!text.Contains("Requires=") && !text.Contains("PartOf="));
+                    }
                     Expect(!text.Contains("PrivateKey") && !text.Contains(wire.Host));
                 }
             }

@@ -122,6 +122,31 @@ static partial class Checks
                 var after = Service(restored, HostAction.Status);
                 Expect(ManagedService.Reconcile(restored, after) && restored.Rtc!.Room == other.Rtc.Room && restored.PendingMeeting == null);
             });
+            Check("SSH guest checks the live peer twice and deploys independently of olcRTC", () =>
+            {
+                var wire = plan.Profile;
+                ProvisionPlan Guest(Profile peer) => ProvisionPlan.Prepare(host, new DeployChoice
+                {
+                    Engine = Engine.OlcRtc, Name = "Guest", GuestWire = peer,
+                    Meeting = new RtcOptions
+                    {
+                        Room = "stand-guest", Key = RtcConfig.NewKey(), Transport = RtcTransport.TelemostWireGuard,
+                        WireProfileId = peer.Id, WirePort = peer.Port, Udp = true, BatchSize = 8
+                    }
+                });
+                var wrong = new ClientState().Copy(wire);
+                wrong.ServiceDigest = new string('b', 64);
+                Reject(() => CheckHost(Guest(wrong)));
+                var guest = Guest(wire);
+                var reviewed = CheckHost(guest);
+                Expect(!Service(wire, HostAction.Stop).Running);
+                Reject(() => Install(guest, reviewed));
+                Expect(Counts().Units == 3 && Service(wire, HostAction.Start).Running);
+                var result = Install(guest, reviewed);
+                Expect(result.Running && result.Digest == guest.Profile.ServiceDigest && Counts().Units == 4);
+                ManagedService.Reconcile(guest.Profile, result);
+                Expect(Service(guest.Profile, HostAction.Restart).Running && Service(wire, HostAction.Status).Running);
+            });
         }
         finally
         {

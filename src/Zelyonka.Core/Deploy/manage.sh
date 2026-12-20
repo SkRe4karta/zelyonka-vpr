@@ -28,6 +28,30 @@ current=$(digest)
 if [ -f "$folder/transition" ] && [ "$action" != restart ]; then exit 31; fi
 case "$action" in
     status) ;;
+    guest-path)
+        # A public exit IP alone cannot distinguish a desktop relay. Compare
+        # the managed peer's endpoint with the live Linux process's UDP socket.
+        # Endpoints, PIDs, meeting data and public keys never leave this host.
+        wire=$6
+        port=$7
+        case "$wire" in zv?????????????) ;; *) exit 25 ;; esac
+        case "$port" in ''|*[!0-9]*) exit 25 ;; esac
+        test "$port" -ge 1024 && test "$port" -le 65535 || exit 25
+        systemctl is-active --quiet "$unit.service" || exit 24
+        systemctl is-active --quiet "$wire.service" || exit 37
+        test "$(cat "/sys/class/net/$wire/ifalias")" = "zelyonka-$wire" || exit 37
+        test "$(wg show "$wire" listen-port)" = "$port" || exit 37
+        pid=$(systemctl show -p MainPID --value "$unit.service")
+        test "$pid" -gt 1 && test "$(sha256sum "/proc/$pid/exe" | cut -d' ' -f1)" = "$8" || exit 22
+        if systemctl is-enabled --quiet "$unit.service"; then echo enabled=1; else echo enabled=0; fi
+        if systemctl is-enabled --quiet "$wire.service"; then echo wire_enabled=1; else echo wire_enabled=0; fi
+        endpoint=$(wg show "$wire" endpoints | awk '
+            NR==1 && $2 ~ /^127[.]0[.]0[.]1:[0-9]+$/ {ep=$2}
+            END {if(NR==1) print ep}')
+        ss -Huanp | awk -v pid="$pid" -v src="$endpoint" -v dst="127.0.0.1:$port" '@GUESTCHECK@'
+        test "$(systemctl show -p MainPID --value "$unit.service")" = "$pid" || exit 24
+        exit 0
+        ;;
     ingress)
         # Only the exact installer-generated network hook may be extended.
         port=$6
@@ -175,7 +199,7 @@ with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
                 if [ "$(key_hash "$(wg show "$unit" public-key)")" = "$6" ]; then echo server_ok=1; else echo server_ok=0; fi
                 if [ "$(key_hash "$(wg show "$unit" peers)")" = "$7" ]; then echo peer_ok=1; else echo peer_ok=0; fi
                 wg show "$unit" latest-handshakes | awk '$2 > 0 {ok=1} END {print "handshake=" (ok+0)}'
-                wg show "$unit" transfer | awk '{rx+=$2; tx+=$3} END {print "in_bytes=" (rx+0); print "out_bytes=" (tx+0)}'
+                wg show "$unit" transfer | awk '{rx+=$2; tx+=$3} END {printf "in_bytes=%.0f\nout_bytes=%.0f\n", rx, tx}'
                 wg show "$unit" endpoints | awk '$2!="(none)" {ok=1} END {print "endpoint=" (ok+0)}'
                 wg show "$unit" listen-port | awk '{print "port=" $1}'
             elif [ -S "/var/run/amneziawg/$unit.sock" ]; then

@@ -157,6 +157,8 @@ public static class RemoteHost
         if (values.Any(v => !Regex.IsMatch(v, @"\A[a-z0-9-]{1,64}\z")))
             throw new ClientException("Некорректный параметр установщика.");
         var script = ProvisionPlan.Resource(resource);
+            if (resource == "manage.sh")
+                script = script.Replace("@GUESTCHECK@", ProvisionPlan.Resource("guest-socket.awk").Trim());
         return "if [ \"$(id -u)\" = 0 ]; then set -- /bin/sh; else set -- sudo -n /bin/sh; fi; exec \"$@\" -c '" +
             script.Replace("'", "'\"'\"'") + "' zv " + string.Join(" ", values);
     }
@@ -201,6 +203,7 @@ public static class RemoteHost
                 31 => "Смена встречи прервалась. Перезапустите службу из профиля для сверки настроек.",
                 32 => "Служба не подтвердила остановку. Проверьте статус.",
                 36 => "Не удалось подтвердить правило nftables. Проверьте таблицу, цепочку и правила на VPS.",
+                37 => "Не подтверждён связанный WireGuard. Проверьте службу, конфигурацию и UDP-порт на VPS.",
                 _ => "Удалённая операция не завершилась. Проверьте статус на VPS."
             });
         if (cmd.Result.Length > 524288)
@@ -310,9 +313,13 @@ public static class RemoteHost
                 }
                 finally { CryptographicOperations.ZeroMemory(raw); }
             }
-            var command = Script("manage.sh", profile.TunnelName, profile.Id.ToString("N"),
-                observeTraffic ? "observe" : "counters", "none", profile.ServiceDigest,
-                expectedServer, expectedClient, profile.Port.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            var command = profile.Rtc is { Guest: true, WireProfileId: Guid peer } rtc && profile.Engine == Engine.OlcRtc
+                ? Script("manage.sh", profile.TunnelName, profile.Id.ToString("N"), "guest-path", "none",
+                    profile.ServiceDigest, "zv" + peer.ToString("N")[..13], rtc.WirePort.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                    CoreKit.Digest(CoreKit.GuestServer).ToLowerInvariant())
+                : Script("manage.sh", profile.TunnelName, profile.Id.ToString("N"),
+                    observeTraffic ? "observe" : "counters", "none", profile.ServiceDigest,
+                    expectedServer, expectedClient, profile.Port.ToString(System.Globalization.CultureInfo.InvariantCulture));
             var result = new Dictionary<string, long>();
             foreach (string row in (await Run(client, command, cancel)).Split('\n'))
             {
@@ -320,7 +327,7 @@ public static class RemoteHost
                 if (pair.Length != 2 || pair[0] is not ("restarts" or "rx" or "tx" or "INPUT" or "FORWARD" or
                     "INPUT_rules" or "FORWARD_rules" or "nat" or "nat_rules" or "handshake" or "in_bytes" or "out_bytes" or
                     "tcp" or "udp" or "port" or "endpoint" or "server_ok" or "peer_ok" or "udp_in" or "udp_out" or
-                    "trace_samples" or "trace_tx" or "trace_rx" or
+                    "trace_samples" or "trace_tx" or "trace_rx" or "enabled" or "wire_enabled" or "guest_socket" or
                     "nft_in" or "nft_drop" or "nft_out" or "nft_dropout" or "nft_forward" or
                     "legacy_drop" or "legacy_deny" or "nft_deny" or "policy_rules" or "udp_errors" or "bound" or
                     "input_bytes" or "checksum_errors" or "rx_errors") ||

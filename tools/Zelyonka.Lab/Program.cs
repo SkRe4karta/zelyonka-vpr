@@ -108,7 +108,7 @@ app.MapPost("/run/{task}", async Task<Outcome> (string task, HttpContext ctx) =>
             "live-wg" or "live-awg" or "live-rtc" or "live-xray" or "live-guest" or "live-transfer"
                 when adapterTests && input.Confirm && second != null =>
                 await second.Test(task, input, ct),
-            "pc-login" or "pc-copy" or "pc-audit" or "pc-import" or "pc-sync" or "pc-wg" or "pc-awg" or "pc-rtc" or "pc-xray" or "pc-guest"
+            "pc-login" or "pc-copy" or "pc-audit" or "pc-import" or "pc-sync" or "pc-guest-import" or "pc-wg" or "pc-awg" or "pc-rtc" or "pc-xray" or "pc-guest"
                 when second != null => await second.Test(task[3..], input, ct),
             "vps" when vps != null => new("Ответ SSH · " + await LabTests.PublicKey(vps, ct)),
             "review" when deploy != null => await deploy.Review(input, ct),
@@ -118,6 +118,7 @@ app.MapPost("/run/{task}", async Task<Outcome> (string task, HttpContext ctx) =>
             "counters" when deploy != null => await deploy.Counters(input, ct),
             "measure" when deploy != null => await deploy.Measure(input, ct),
             "measure-bridge" when deploy != null && second != null => await deploy.MeasureBridge(second, input, ct),
+            "measure-guest" when deploy != null && second != null => await deploy.GuestPath(second, input, ct),
             "peer" when deploy != null => await deploy.Peer(input, ct),
             "filtermap" when deploy != null => await deploy.FilterMap(input, ct),
             "ingress" when deploy != null && chain != "" => await deploy.Ingress(input, chain, ct),

@@ -31,8 +31,8 @@ type fixture struct {
 	Fingerprint, Password, Key string
 }
 type record struct {
-	owner, digest string
-	running       bool
+	owner, digest, kind, port string
+	running                   bool
 }
 type sandbox struct {
 	mu    sync.Mutex
@@ -156,9 +156,19 @@ func (s *sandbox) reply(in io.Reader, message string) (string, uint32) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	item, exists := s.units[id]
-	if len(args) == 3 {
+	if len(args) == 3 || len(args) == 6 {
 		if exists {
 			return "", 14
+		}
+		if len(args) == 6 {
+			if args[1] != "rtc" || args[2] != "0" || len(args[3]) != 32 {
+				return "", 37
+			}
+			peer, found := s.units["zv"+args[3][:13]]
+			if !found || !peer.running || peer.kind != "wg" || peer.owner != args[3] ||
+				peer.port != args[4] || peer.digest != args[5] {
+				return "", 37
+			}
 		}
 		if args[2] == "51822" {
 			return "suggest=51823\n", 18
@@ -204,6 +214,7 @@ func (s *sandbox) reply(in io.Reader, message string) (string, uint32) {
 		if item.owner == "" || item.digest == "" {
 			return "", 22
 		}
+		item.kind, item.port = args[1], args[4]
 		item.running = true
 		s.units[id] = item
 		return "zv=installed\n", 0

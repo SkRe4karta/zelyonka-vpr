@@ -26,6 +26,8 @@
 <div class="actions"><button data-run="pc-login">Проверить вход</button><button data-run="pc-copy">Передать ZIP</button><button data-run="pc-audit">Проверить сборку</button></div>
 <div class="actions"><button data-run="pc-import">Передать профили VPS</button></div>
 <div class="actions"><button data-run="pc-sync">Сверить и обновить канал Телемоста</button></div>
+<div class="actions"><button data-run="pc-guest-import">Добавить Телемост + WireGuard на ноутбук</button></div>
+<p>Для нового профиля закройте клиент на ноутбуке. Существующий профиль WireGuard останется на месте.</p>
 </div>
 <output role="status"></output>
 </section>
@@ -51,19 +53,30 @@
 <div class="host">@VPS@ <small>root · SSH · 22</small></div>
 <div class="key"><code>@PIN@</code><button data-run="vps">Получить ключ VPS</button></div>
 <div class="fields">
-<label>Протокол<select id="engine"><option value="wg">WireGuard</option><option value="awg">AmneziaWG</option><option value="rtc">olcRTC · Яндекс Телемост</option></select></label>
+<label>Протокол<select id="engine"><option value="wg">WireGuard</option><option value="awg">AmneziaWG</option><option value="rtc">olcRTC · Яндекс Телемост</option><option value="guest">Телемост + WireGuard · VPS</option></select></label>
 <div id="wire"><label>UDP-порт<input id="port" type="number" value="51820" min="1024" max="65535"></label>
 <label>Подсеть<input id="subnet" value="10.77.0.0/24"></label></div>
 <label id="meeting" hidden>Тестовая встреча<input id="room" type="password" autocomplete="off" placeholder="Ссылка участника или ID"></label>
 </div>
+<p id="guest-info" hidden>Укажите отдельную встречу. На VPS появится самостоятельная служба с автозапуском. Она передаёт пакеты WireGuard на том же сервере. Этот ПК после установки не нужен.</p>
 <label>Пароль SSH сервера<input id="vpass" type="password" autocomplete="off" placeholder="Только для одной операции"></label>
 <div class="actions"><button class="primary" data-run="review">Проверить до установки</button><button data-run="status">Статус службы</button><button data-run="counters">Счётчики служб</button></div>
+<div id="diagnostics">
 <div class="actions"><button data-run="measure">Сопоставить тест этого ПК и счётчики VPS</button></div>
+<div id="wire-tools">
 <div class="actions"><button data-run="peer">Сравнить ответы UDP по сети и на VPS</button></div>
 <div class="actions"><button data-run="filtermap">Проверить цепочки nftables</button></div>
 <div @INGRESS@>
 <label><input id="allowport" type="checkbox"> Разрешаю входящий IPv4 на выбранный UDP-порт профиля в цепочке inet <code id="inet">@CHAIN@</code>. Правило привязывается к внешнему интерфейсу и перезапускам службы.</label>
 <button data-run="ingress">Применить правило UDP</button>
+</div>
+</div>
+</div>
+<div id="guest-tools" hidden>
+<div @LAPTOP_TESTS@ class="actions"><button data-run="measure-guest">Проверить путь ноутбук → VPS</button></div>
+<p>Стенд сверит внешний IPv4 ноутбука через локальный прокси, сокет гостя и счётчики WireGuard на VPS. Маршруты Windows не меняются.</p>
+<label><input id="guest-ok" type="checkbox"> Разрешаю перезапустить отдельную службу Телемост + WireGuard на VPS</label>
+<div class="actions"><button data-run="rtc-restart">Перезапустить Телемост + WireGuard</button></div>
 </div>
 <div id="rtc-tools" hidden>
 <div @LAPTOP_TESTS@ class="actions"><button data-run="measure-bridge">Сопоставить HTTPS ноутбука и VPS</button></div>

@@ -31,9 +31,22 @@ internal sealed class Deployment(IPAddress address, string pin, CoreKit kit)
 
     private static Engine Parse(string kind) => kind switch
     {
-        "wg" => Engine.WireGuard, "awg" => Engine.AmneziaWG, "rtc" => Engine.OlcRtc,
+        "wg" => Engine.WireGuard, "awg" => Engine.AmneziaWG, "rtc" or "guest" => Engine.OlcRtc,
         _ => throw new ClientException("Выберите протокол.")
     };
+
+    private static bool Matches(Profile p, string kind) =>
+        p.Engine == Parse(kind) && (p.Rtc?.Guest == true) == (kind == "guest");
+
+    private static void CheckNew(ClientState state, string kind, Profile profile)
+    {
+        if (!Matches(profile, kind) || state.Profiles.Any(p => Matches(p, kind)))
+            throw new ClientException("Сначала проверьте статус сохранённого профиля этого протокола.");
+        if (profile.Rtc is { Service: ServiceKind.Telemost } rtc &&
+            state.Profiles.Any(p => p.Rtc is { Service: ServiceKind.Telemost } other && other.Room == rtc.Room))
+            throw new ClientException("Укажите отдельную встречу. В этой уже работает другая служба.");
+        if (kind == "guest") _ = GuestChannel.Resolve(state, profile);
+    }
 
     internal async Task<Outcome> Review(Input input, CancellationToken ct)
     {
@@ -41,13 +54,25 @@ internal sealed class Deployment(IPAddress address, string pin, CoreKit kit)
         var state = vault.Load();
         var server = Target(state);
         var engine = Parse(input.Engine);
-        if (state.Profiles.Any(p => p.Engine == engine))
-            throw new ClientException("Профиль уже сохранён. Проверьте его статус перед повторной установкой.");
         var choice = new DeployChoice { Engine = engine, Port = input.Port, Subnet = input.Subnet, Name = $"Lab · {engine}",
             Mtu = engine == Engine.WireGuard ? 1420 : 1380 };
         if (engine == Engine.OlcRtc)
             choice.Meeting = new() { Room = RtcConfig.NormalizeRoom(ServiceKind.Telemost, input.Room), Key = RtcConfig.NewKey() };
+        if (input.Engine == "guest")
+        {
+            var wire = state.Profiles.SingleOrDefault(p => GuestChannel.Eligible(p) && p.ServerId == server.Id);
+            if (wire == null || !wire.ServiceRunning || wire.Host != server.Address)
+                throw new ClientException("Проверьте статус установленного WireGuard на этом VPS.");
+            choice.Name = LabGuestProfile.Name;
+            choice.GuestWire = wire;
+            choice.Meeting!.Transport = RtcTransport.TelemostWireGuard;
+            choice.Meeting.WireProfileId = wire.Id;
+            choice.Meeting.WirePort = wire.Port;
+            choice.Meeting.BatchSize = 8;
+            choice.Meeting.Udp = true;
+        }
         var spec = ProvisionPlan.Prepare(server, choice);
+        CheckNew(state, input.Engine, spec.Profile);
         state.Settings.InitializeNew(spec.Profile);
         var report = await RemoteHost.PreflightAsync(server, input.Secret, 20, spec, ct);
         server.VerifiedAt = DateTimeOffset.UtcNow;
@@ -62,14 +87,15 @@ internal sealed class Deployment(IPAddress address, string pin, CoreKit kit)
     {
         var current = pending;
         if (current == null || !input.Confirm || input.Ticket != current.Ticket || current.Deadline <= DateTime.UtcNow ||
-            input.Engine != current.Draft.Kind || string.IsNullOrEmpty(input.Secret))
+            !Matches(current.Draft.Profile, input.Engine) || string.IsNullOrEmpty(input.Secret))
             throw new ClientException("Нужны действующая проверка, подтверждение и пароль.");
         pending = null;
         var state = vault.Load();
         var server = Target(state);
         var profile = current.Draft.Profile;
-        if (server.Id != current.Target.Id || state.Profiles.Any(p => p.Engine == profile.Engine))
+        if (server.Id != current.Target.Id)
             throw new ClientException("Состав профилей изменился. Повторите проверку.");
+        CheckNew(state, input.Engine, profile);
         state.Add(profile);
         StateValidation.Check(state);
         vault.Save(state);
@@ -81,8 +107,7 @@ internal sealed class Deployment(IPAddress address, string pin, CoreKit kit)
     {
         var state = vault.Load();
         var server = Target(state);
-        var engine = Parse(input.Engine);
-        var profile = state.Profiles.SingleOrDefault(p => p.Engine == engine) ??
+        var profile = state.Profiles.SingleOrDefault(p => Matches(p, input.Engine)) ??
             throw new ClientException("У этого протокола пока нет профиля на стенде.");
         var result = await RemoteHost.ManageAsync(server, input.Secret, 20, profile, HostAction.Status, ct);
         return Save(state, profile, result);
@@ -96,7 +121,7 @@ internal sealed class Deployment(IPAddress address, string pin, CoreKit kit)
         foreach (var profile in state.Profiles)
         {
             var data = await RemoteHost.CountersAsync(server, input.Secret, 20, profile, ct);
-            lines.Add(profile.Engine + " · " + string.Join("   ", data.Select(p => $"{p.Key}={p.Value}")));
+            lines.Add(profile.TypeLabel + " · " + string.Join("   ", data.Select(p => $"{p.Key}={p.Value}")));
         }
         return new(lines.Count > 0 ? string.Join("\n", lines) : "Нет служб стенда.");
     }
@@ -105,7 +130,7 @@ internal sealed class Deployment(IPAddress address, string pin, CoreKit kit)
     {
         var state = vault.Load();
         var server = Target(state);
-        var profile = state.Profiles.Single(p => p.Engine == Parse(input.Engine));
+        var profile = state.Profiles.Single(p => Matches(p, input.Engine));
         if (!input.Confirm || input.Ticket != target || profile.Tab != 1 || input.Port != profile.Port)
             throw new ClientException("Сверьте протокол, порт профиля и цепочку.");
         var parts = target.Split('/');
@@ -125,7 +150,9 @@ internal sealed class Deployment(IPAddress address, string pin, CoreKit kit)
             throw new ClientException("Подтвердите временную смену службы Телемоста.");
         var state = vault.Load();
         var server = Target(state);
-        var original = state.Profiles.Single(p => p.Engine == Engine.OlcRtc && p.ServerId == server.Id);
+        if (action == GuestTrialAction.Start && state.Profiles.Any(p => Matches(p, "guest")))
+            throw new ClientException("Для проверки используйте отдельную службу Телемост + WireGuard.");
+        var original = state.Profiles.Single(p => Matches(p, "rtc") && p.ServerId == server.Id);
         var wire = state.Profiles.Single(p => GuestChannel.Eligible(p) && p.ServerId == server.Id);
         bool guest = await RemoteHost.GuestTrialAsync(server, input.Secret, original, wire, action, kit, ct);
         return new(guest ? "Гость Телемоста активен. Таймер возврата работает. SHA-256 проверен." :
@@ -137,7 +164,15 @@ internal sealed class Deployment(IPAddress address, string pin, CoreKit kit)
     {
         var state = vault.Load();
         var server = Target(state);
-        var profile = state.Profiles.Single(p => p.Engine == Engine.OlcRtc);
+        if (input.Engine == "guest" && task == "rtc-restart" && input.Confirm)
+        {
+            var guest = state.Profiles.Single(p => Matches(p, "guest") && p.ServerId == server.Id);
+            if (guest.PendingInstall || guest.PendingMeeting != null)
+                throw new ClientException("Сначала сверьте статус службы Телемост + WireGuard.");
+            _ = GuestChannel.Resolve(state, guest);
+            return Save(state, guest, await RemoteHost.ManageAsync(server, input.Secret, 25, guest, HostAction.Restart, ct));
+        }
+        var profile = state.Profiles.Single(p => Matches(p, "rtc"));
         if (!input.Confirm || input.Engine != "rtc" || profile.PendingInstall || profile.PendingMeeting != null)
             throw new ClientException("Сначала сверьте статус службы olcRTC и подтвердите перезапуск.");
         var action = HostAction.Restart;
@@ -183,7 +218,7 @@ internal sealed class Deployment(IPAddress address, string pin, CoreKit kit)
     {
         var state = vault.Load();
         var server = Target(state);
-        var profile = state.Profiles.Single(p => p.Engine == Parse(input.Engine));
+        var profile = state.Profiles.Single(p => Matches(p, input.Engine));
         if (profile.Engine is not (Engine.WireGuard or Engine.AmneziaWG) || profile.Host != server.Address)
             throw new ClientException("Проверка доступна для управляемого профиля WireGuard или AmneziaWG.");
         var before = await RemoteHost.CountersAsync(server, input.Secret, 20, profile, ct);
@@ -200,11 +235,33 @@ internal sealed class Deployment(IPAddress address, string pin, CoreKit kit)
         finally { CryptographicOperations.ZeroMemory(batch); }
     }
 
+    internal async Task<Outcome> GuestPath(Laptop laptop, Input input, CancellationToken ct)
+    {
+        if (input.Engine != "guest") throw new ClientException("Выберите отдельную службу Телемост + WireGuard.");
+        var state = vault.Load();
+        var server = Target(state);
+        var details = LabGuestProfile.From(state, server.Address);
+        var meeting = state.Profiles.Single(p => p.Id == details.ProfileId);
+        var wire = state.Profiles.Single(p => p.Id == details.WireId);
+        var before = await RemoteHost.CountersAsync(server, input.Secret, 20, wire, ct);
+        // A fresh input ensures no part of the VPS credentials is sent to the laptop.
+        var laptopResult = await laptop.Test("direct-guest", new Input(), ct);
+        var path = await RemoteHost.CountersAsync(server, input.Secret, 20, meeting, ct);
+        var after = await RemoteHost.CountersAsync(server, input.Secret, 20, wire, ct);
+        var result = GuestEvidence.Compare(before, after, path);
+        return new($"HTTPS с ноутбука · {laptopResult.Text}\n" +
+            $"Сокет гостя на VPS · {(result.LocalSocket ? "совпадает" : "не подтверждён")}\n" +
+            $"Счётчики WireGuard · принято {result.Received} Б · отправлено {result.Sent} Б\n" +
+            $"Автозапуск обеих служб · {(result.AutoStart ? "включён" : "не подтверждён")}\n" +
+            (result.Verified ? "Прямой путь через VPS подтверждён." : "Недостаточно данных для подтверждения прямого пути."),
+            Ok: laptopResult.Ok && result.Verified);
+    }
+
     internal async Task<Outcome> MeasureBridge(Laptop laptop, Input input, CancellationToken ct)
     {
         var state = vault.Load();
         var server = Target(state);
-        var profile = state.Profiles.Single(p => p.Engine == Engine.OlcRtc);
+        var profile = state.Profiles.Single(p => Matches(p, "rtc"));
         if (input.Engine != "rtc") throw new ClientException("Выберите Телемост.");
         _ = MeetingTuning.From(profile);
         // The VPS password stays on this PC. Use the existing lab vault on the laptop.
@@ -225,7 +282,7 @@ internal sealed class Deployment(IPAddress address, string pin, CoreKit kit)
         var state = vault.Load();
         var server = Target(state);
         var engine = Parse(input.Engine);
-        var profile = state.Profiles.Single(p => p.Engine == engine);
+        var profile = state.Profiles.Single(p => Matches(p, input.Engine));
         var first = await RemoteHost.CountersAsync(server, input.Secret, 20, profile, ct);
         var exe = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(kit.Location(CoreKit.Xray))!, "..", "Zelyonka.exe"));
         var start = new ProcessStartInfo(exe) {
@@ -264,7 +321,7 @@ internal sealed class Deployment(IPAddress address, string pin, CoreKit kit)
     {
         ManagedService.Reconcile(profile, result);
         vault.Save(state);
-        return new($"{profile.Engine} · {profile.TunnelName}.service\n" +
+        return new($"{profile.TypeLabel} · {profile.TunnelName}.service\n" +
             (result.Running ? "Служба активна" : "Служба остановлена") +
             " · Конфигурация совпадает.\nПрофиль сохранён отдельно под защитой Windows. Трафик не проверялся.",
             Ok: result.Running);

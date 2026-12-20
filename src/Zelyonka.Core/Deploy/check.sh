@@ -17,6 +17,25 @@ test ! -e "/sys/class/net/$unit" || exit 14
 test "$(systemctl show -p LoadState --value "$unit.service" 2>/dev/null || true)" = not-found || exit 14
 [ "$(df -Pk /etc | awk 'END{print $4}')" -ge 180000 ] || exit 15
 command -v tar >/dev/null && command -v sha256sum >/dev/null && command -v flock >/dev/null || exit 16
+if [ "$#" -ne 3 ]; then
+    # Optional dependency of a separate Telemost guest. No changes to the peer.
+    test "$#" -eq 6 && test "$kind" = rtc && test "$port" = 0 || exit 37
+    case "$4" in *[!0-9a-f]*|'') exit 37 ;; esac
+    test "${#4}" = 32 || exit 37
+    wire=zv$(printf '%s' "$4" | cut -c 1-13)
+    folder=/etc/zelyonka-vpr/$wire
+    test -d "$folder" && test ! -L "$folder" && test "$(stat -c '%u:%a' "$folder")" = 0:700 || exit 37
+    for file in owner unit config; do
+        test -f "$folder/$file" && test ! -L "$folder/$file" || exit 37
+    done
+    test "$(cat "$folder/owner")" = "$4" || exit 37
+    test "$(sha256sum "$folder/config" | cut -d' ' -f1)" = "$6" || exit 37
+    test "$(systemctl show -p FragmentPath --value "$wire.service")" = "/etc/systemd/system/$wire.service" || exit 37
+    cmp -s "$folder/unit" "/etc/systemd/system/$wire.service" || exit 37
+    systemctl is-active --quiet "$wire.service" || exit 37
+    test "$(cat "/sys/class/net/$wire/ifalias")" = "zelyonka-$wire" || exit 37
+    test "$(wg show "$wire" listen-port)" = "$5" || exit 37
+fi
 missing=''
 conflict() {
     # Inspect only local listeners on this host. Never try connecting to a port.

@@ -97,6 +97,8 @@ internal sealed class Laptop
                 45 => "Запрос HTTPS через адаптер не прошёл.",
                 46 => "Не подтверждены адрес выхода, DNS или состояние сеанса.",
                 47 or 48 or 49 => "Проверьте отключение и восстановление сети на ноутбуке.",
+                70 => "Профиль гостя не добавлен. Проверьте закреплённый VPS и установленный WireGuard.",
+                71 => "Не удалось подтвердить сохранение гостя. Повторите сверку профиля.",
                 _ => "Ноутбук остановил проверку · этап " + cmd.ExitStatus
             });
         return cmd.Result.Trim();
@@ -214,6 +216,8 @@ internal sealed class Laptop
         string arg = mode switch
         {
             "import" when !live => "--lab-import " + server,
+            "guest-import" when !live => "--lab-guest-import " + server,
+            "direct-guest" when !live => "--lab-check " + server + " direct-guest",
             "sync" when !live => "--lab-rtc-sync " + server,
             "bridge" when !live => "--lab-bridge " + server + " rtc",
             "transfer" when live => "--lab-transfer " + server + " guest",
@@ -223,9 +227,11 @@ internal sealed class Laptop
         byte[]? data = null;
         if (mode == "sync")
         {
-            var profile = ProfileVault.Lab(server).Load().Profiles.Single(p => p.Engine == Engine.OlcRtc);
+            var profile = ProfileVault.Lab(server).Load().Profiles.Single(p => p.Engine == Engine.OlcRtc && p.Rtc?.Guest != true);
             data = JsonSerializer.SerializeToUtf8Bytes(MeetingTuning.From(profile));
         }
+        if (mode == "guest-import")
+            data = JsonSerializer.SerializeToUtf8Bytes(LabGuestProfile.From(ProfileVault.Lab(server).Load(), server));
         if (mode == "import")
         {
             var state = ProfileVault.Lab(server).Load();
@@ -278,6 +284,7 @@ internal sealed class Laptop
             return new(mode switch
             {
                 "import" => "Тестовые профили переданы по SSH и сохранены через DPAPI на ноутбуке.",
+                "guest-import" => "Профиль Телемост + WireGuard проверен и сохранён на ноутбуке. Остальные профили не менялись.",
                 "sync" => "Канал Телемоста на ноутбуке совпадает с конфигурацией VPS. Ссылка и ключ сохранены.",
                 "xray" => "Первый профиль Xray · получен ответ HTTPS через локальный прокси.",
                 _ => $"{mode.ToUpperInvariant()} · получен ответ HTTPS. Внешний IP совпал с VPS."

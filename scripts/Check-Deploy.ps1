@@ -15,8 +15,11 @@ if ($IsWindows) {
 # Parse only. No shell is ever invoked in execution mode.
 $program = Get-Content -Raw -LiteralPath (Join-Path $folder 'net-check.awk')
 if ($program.Contains("'")) { throw 'Inline program has a quote character.' }
+$socket = Join-Path $folder 'guest-socket.awk'
+$guest = (Get-Content -Raw -LiteralPath $socket).Trim()
+if ($guest.Contains("'")) { throw 'Inline socket program has a quote character.' }
 foreach ($script in Get-ChildItem -LiteralPath $folder -Filter '*.sh' -File) {
-    $content = (Get-Content -Raw -LiteralPath $script.FullName).Replace('@NETCHECK@', $program.Trim())
+    $content = (Get-Content -Raw -LiteralPath $script.FullName).Replace('@NETCHECK@', $program.Trim()).Replace('@GUESTCHECK@', $guest)
     $content | & $shell -n
     if ($LASTEXITCODE -ne 0) { throw "Invalid shell syntax in $($script.Name)" }
     Write-Output "PASS  syntax $($script.Name)"
@@ -54,4 +57,19 @@ foreach ($case in $routes) {
     if ($LASTEXITCODE -ne $case[1]) { throw "Subnet predicate failed for $($case[0])" }
 }
 Write-Output "PASS  $($routes.Count) offline VPS route fixtures"
+$row = 'ESTAB 0 0 127.0.0.1:41234 127.0.0.1:51820 users:(("engine",pid=2387,fd=8))'
+$sockets = @(
+    @($row, '127.0.0.1:41234', 1),
+    @($row.Replace('pid=2387,','pid=23871,'), '127.0.0.1:41234', 0),
+    @($row.Replace('ESTAB','UNCONN'), '127.0.0.1:41234', 0),
+    @($row.Replace('51820','51821'), '127.0.0.1:41234', 0),
+    @($row, '127.0.0.1:41235', 0),
+    @($row.Replace('127.0.0.1:41234','203.0.113.1:41234'), '203.0.113.1:41234', 0),
+    @('no such socket', '127.0.0.1:41234', 0)
+)
+foreach ($case in $sockets) {
+    $answer = $case[0] | & $awk -v pid=2387 -v "src=$($case[1])" -v dst=127.0.0.1:51820 -f $socket
+    if ($LASTEXITCODE -ne 0 -or $answer -cne "guest_socket=$($case[2])") { throw 'Guest UDP socket mismatch' }
+}
+Write-Output "PASS  $($sockets.Count) offline guest socket fixtures"
 $global:LASTEXITCODE = 0

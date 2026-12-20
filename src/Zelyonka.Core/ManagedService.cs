@@ -14,7 +14,7 @@ public sealed record MeetingTuning(Guid ProfileId, RtcTransport Transport, int F
     public static MeetingTuning From(Profile profile)
     {
         if (profile is not { Managed: true, Engine: Engine.OlcRtc, PendingInstall: false,
-            PendingMeeting: null, ServiceRunning: true, Rtc: { Service: ServiceKind.Telemost } rtc } ||
+            PendingMeeting: null, ServiceRunning: true, Rtc: { Service: ServiceKind.Telemost, Guest: false } rtc } ||
             ManagedService.Digest(ManagedService.Config(rtc)) != profile.ServiceDigest)
             throw new ClientException("Сначала сверьте конфигурацию Телемоста на сервере.");
         return new(profile.Id, rtc.Transport, rtc.Frames, rtc.BatchSize, rtc.MaxPayload, rtc.ServerIceAddress, profile.ServiceDigest);
@@ -24,7 +24,8 @@ public sealed record MeetingTuning(Guid ProfileId, RtcTransport Transport, int F
     {
         var server = state.Servers.Single(s => s.Address == address);
         var profile = state.Profiles.Single(p => p.Id == ProfileId && p.ServerId == server.Id);
-        if (profile.Rtc?.Service != ServiceKind.Telemost || (IceAddress != "" && IceAddress != address))
+        if (profile.Rtc is not { Service: ServiceKind.Telemost, Guest: false } ||
+            Transport == RtcTransport.TelemostWireGuard || (IceAddress != "" && IceAddress != address))
             throw new ClientException("Сверьте сервер и встречу.");
         var edited = state.Copy(profile);
         var rtc = edited.Rtc!;

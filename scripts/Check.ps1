@@ -32,7 +32,7 @@ try {
     if ($WithCores) {
         if ($Loopback) {
             $fixture = Join-Path $repo 'artifacts/zv-ssh.exe'
-            if ((Get-FileHash -LiteralPath $fixture).Hash -ne '258CF248BDA0A3DD2788AAF621207F7048B5052B4C296A820F0301838BE4EDE9') {
+            if ((Get-FileHash -LiteralPath $fixture).Hash -ne '4894987F6ABA6179FAD40858ABBAE084FE2FB93C93029BADB0F457F3CB207DCB') {
                 throw 'Unexpected SSH test fixture. Build with the pinned Go toolchain.'
             }
             dotnet run --project tests/Zelyonka.Checks --no-build --no-restore -- --ssh (Join-Path $repo 'artifacts/cores') $fixture

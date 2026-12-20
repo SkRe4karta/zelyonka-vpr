@@ -62,10 +62,12 @@ public sealed class ProvisionPlan
     }
     public string Kind => Profile.Engine switch { Engine.WireGuard => "wg", Engine.AmneziaWG => "awg", _ => "rtc" };
     private readonly string serverConfig;
+    private readonly string? wireDigest;
     internal int Port => Kind == "rtc" ? Profile.Rtc!.Stats ? Profile.Rtc.StatsPort : 0 : Profile.Port;
-    private ProvisionPlan(Profile client, string config)
+    private ProvisionPlan(Profile client, string config, string? dependency = null)
     {
         Profile = client;
+        wireDigest = dependency;
         serverConfig = config.Replace("\r\n", "\n");
         Profile.Managed = true;
         Profile.PendingInstall = true;
@@ -103,7 +105,7 @@ public sealed class ProvisionPlan
             rtc.ServerId = server.Id;
             if (input.Meeting.Guest)
                 GuestChannel.RequirePair(rtc, input.GuestWire);
-            return new ProvisionPlan(rtc, RtcConfig.Build(input.Meeting));
+            return new ProvisionPlan(rtc, RtcConfig.Build(input.Meeting), input.Meeting.Guest ? input.GuestWire!.ServiceDigest : null);
         }
         if (input.Engine is not (Engine.WireGuard or Engine.AmneziaWG))
             throw new ClientException("Для этого типа автоматическая установка недоступна.");
@@ -212,6 +214,10 @@ public sealed class ProvisionPlan
     private string Unit()
     {
         string id = Profile.TunnelName, dir = "/etc/zelyonka-vpr/" + id;
+        // A reboot may start both units. Order the guest after its peer without
+        // allowing it to start or stop a WireGuard service on the user's behalf.
+        string after = Profile.Rtc is { Guest: true, WireProfileId: Guid peer } ?
+            " zv" + peer.ToString("N")[..13] + ".service" : "";
         string run = Kind switch
         {
             "rtc" => $"""
@@ -247,7 +253,7 @@ public sealed class ProvisionPlan
         return $"""
             [Unit]
             Description=zelyonka vpr {id}
-            After=network-online.target
+            After=network-online.target{after}
             Wants=network-online.target
 
             [Service]
@@ -309,7 +315,16 @@ public sealed class ProvisionPlan
         return payload;
     }
 
-    internal string CheckCommand() => RemoteHost.Script("check.sh", Profile.TunnelName, Kind, Port.ToString());
+    internal string CheckCommand()
+    {
+        if (Profile.Rtc is not { Guest: true } guest)
+            return RemoteHost.Script("check.sh", Profile.TunnelName, Kind, Port.ToString());
+        if (guest.WireProfileId is not Guid peer || wireDigest?.Length != 64 ||
+            ManagedService.Config(guest) != serverConfig)
+            throw new ClientException("Сначала сверьте профиль WireGuard и параметры встречи.");
+        return RemoteHost.Script("check.sh", Profile.TunnelName, Kind, Port.ToString(), peer.ToString("N"),
+            guest.WirePort.ToString(), wireDigest);
+    }
     internal string InstallCommand(byte[] data, HostReport approved) => RemoteHost.Script("install.sh", [Profile.TunnelName,Kind,
         Convert.ToHexStringLower(SHA256.HashData(data)),approved.Forwarding?"0":"1",Port.ToString(),..approved.Packages]);
 }

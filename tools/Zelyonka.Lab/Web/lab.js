@@ -11,10 +11,13 @@ function reset(){
 byId("engine").onchange=()=>{
     reset();
     const mode=byId("engine").value,awg=mode==="awg";
-    byId("wire").hidden=mode==="rtc";
-    byId("meeting").hidden=mode!=="rtc";
+    const meeting=mode==="rtc"||mode==="guest";
+    byId("wire").hidden=byId("wire-tools").hidden=meeting;
+    byId("meeting").hidden=!meeting;
+    byId("diagnostics").hidden=mode==="guest";
+    byId("guest-tools").hidden=byId("guest-info").hidden=mode!=="guest";
     byId("rtc-tools").hidden=mode!=="rtc";
-    byId("allowport").checked=byId("rtc-ok").checked=false;
+    byId("allowport").checked=byId("rtc-ok").checked=byId("guest-ok").checked=false;
     byId("port").value=awg?51821:51820;
     byId("subnet").value=awg?"10.78.0.0/24":"10.77.0.0/24";
     byId("room").value=byId("vpass").value="";
@@ -48,7 +51,7 @@ async function run(button){
             return;
         }
     }
-    if(["review","install","status","counters","measure","measure-bridge","peer","filtermap","ingress"].includes(task)||task.startsWith("rtc-")){
+    if(["review","install","status","counters","measure","measure-bridge","measure-guest","peer","filtermap","ingress"].includes(task)||task.startsWith("rtc-")){
         if(task==="ingress"){
             body.port=Number(byId("port").value);
             body.ticket=byId("inet").textContent;
@@ -56,8 +59,9 @@ async function run(button){
             byId("allowport").checked=false;
         }
         if(task.startsWith("rtc-")){
-            body.confirm=byId("rtc-ok").checked;
-            byId("rtc-ok").checked=false;
+            const allow=byId(byId("engine").value==="guest"?"guest-ok":"rtc-ok");
+            body.confirm=allow.checked;
+            allow.checked=false;
         }
         body.engine=byId("engine").value;
         body.secret=byId("vpass").value;
