@@ -14,7 +14,7 @@ public partial class App : Application
     {
         base.OnStartup(e);
         CultureInfoSetup();
-        bool diagnostic=e.Args is ["--snapshots",_] or ["--audit",_];
+        bool diagnostic=e.Args is ["--snapshots",_] or ["--audit",_] or ["--loopback-check",_];
         try
         {
             if(e.Args is ["--broker",string pipe])
@@ -23,7 +23,16 @@ public partial class App : Application
             }
             if(diagnostic)
             {
-                try { Preview.Run(e.Args[1],e.Args[0]=="--audit");Shutdown(0); }
+                try
+                {
+                    if(e.Args[0]=="--loopback-check")
+                    {
+                        Directory.CreateDirectory(e.Args[1]);
+                        Task.Run(()=>LoopbackCheck.Run(e.Args[1])).GetAwaiter().GetResult();
+                    }
+                    else Preview.Run(e.Args[1],e.Args[0]=="--audit");
+                    Shutdown(0);
+                }
                 catch(Exception err)
                 {
                     if(Directory.Exists(e.Args[1]))File.WriteAllText(Path.Combine(e.Args[1],"failure.log"),err.ToString());
