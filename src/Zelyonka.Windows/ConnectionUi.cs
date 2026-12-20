@@ -32,6 +32,7 @@ internal sealed partial class MainWindow
         string fail=protectedAdapter?Protection[(int)policy.OnFailure]+". При остановке ядра блокировка сохраняется, пока работает помощник. Для снятия нажмите «Отключить».":
             "Общесистемная защита при обрыве выключена.";
         if(settings.AllowLan)fail+=" Разрешён доступ к локальной сети.";
+        if(RoutePreview.CoverageWarning(p,settings) is {} warning)fail+="\n"+warning;
         string rules=Modes[(int)policy.Mode]+". Прямых правил — "+directCount+".";
         var text=Friendly(p)+" · "+p.TypeLabel+"\n\n"+coverage+"\n\n"+rules+"\n"+fail+
             "\n\nСтатус показывает работу ядра. Доступ в интернет и внешний IP автоматически не проверяются.";
@@ -74,9 +75,9 @@ internal sealed partial class MainWindow
             if(session.Access==AccessMode.Adapter&&Data.Profiles.FirstOrDefault(x=>x.Id==session.ProfileId) is {} p)
             {
                 if(TransportHost.FindAdapter(p.TunnelName)?.GetIPStatistics() is {} stats)
-                    text+="   ↓ "+SizeText(stats.BytesSent)+"   ↑ "+SizeText(stats.BytesReceived);
+                    text+="   ↓ "+SizeText(stats.BytesReceived)+"   ↑ "+SizeText(stats.BytesSent);
             }
-            else text+="  ·  127.0.0.1:"+Pref.LocalPort;
+            else text+="  ·  127.0.0.1:"+session.Port;
         }
         catch(NetworkInformationException){}
         counters.Text=text;

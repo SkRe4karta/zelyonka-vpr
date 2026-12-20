@@ -52,6 +52,7 @@ static partial class Checks
         CheckForeignFormats(args);
         Wire();
         Routing();
+        CheckRoutePreview();
         More(args);
         Console.WriteLine($"{ok} passed, {failed} failed");
         return failed == 0 ? 0 : 1;

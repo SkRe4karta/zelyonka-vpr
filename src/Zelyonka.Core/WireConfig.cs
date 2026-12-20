@@ -196,28 +196,52 @@ public sealed class WireConfig
         return result;
     }
 
+    public static void BindImported(Profile profile,Server? server)
+    {
+        if(profile.Managed || profile.Tab!=1)throw new ClientException("Сменить привязку можно только у импортированного туннеля.");
+        if(server!=null)
+        {
+            if(server.Fingerprint.Length<16)throw new ClientException("Сначала сверьте ключ хоста SSH.");
+            var cfg=Parse(profile.Payload);
+            if(!cfg.Peers.Any(p=>p.TryGetValue("Endpoint",out var address) &&
+                Validate.ParseEndpoint(address).Host.Equals(Validate.Host(server.Endpoint),StringComparison.OrdinalIgnoreCase)))
+                throw new ClientException("Укажите в Endpoint текущий адрес VPN выбранного VPS. Ключи и порт менять не нужно.");
+        }
+        profile.UseServerAddress=server!=null;
+        profile.ServerId=server?.Id;
+    }
+
     public static void Rebind(ClientState state, Server original, Server verified)
     {
         if (original.Id != verified.Id || original.Fingerprint.Length < 16 || original.Fingerprint != verified.Fingerprint)
             throw new ClientException("Ключ SSH-сервера не совпал. Адреса не изменены.");
-        var pending = new List<(Profile Profile, string Payload)>();
+        var oldEndpoint=Validate.Host(original.Endpoint);
+        var newEndpoint=Validate.Host(verified.Endpoint);
+        var pending = new List<(Profile Profile, string Payload,string Host)>();
         foreach (var p in state.Profiles.Where(p => p.ServerId == original.Id && p.UseServerAddress &&
                      p.Engine is Engine.WireGuard or Engine.AmneziaWG))
         {
             var cfg = Parse(p.Payload);
+            bool matched=false;
             foreach (var peer in cfg.Peers.Where(x => x.ContainsKey("Endpoint")))
             {
                 var ep = Validate.ParseEndpoint(peer["Endpoint"]);
-                if (ep.Host == original.Endpoint) peer["Endpoint"] = Validate.Endpoint(verified.Endpoint, ep.Port);
+                if (ep.Host == oldEndpoint)
+                {
+                    matched=true;
+                    peer["Endpoint"] = Validate.Endpoint(newEndpoint, ep.Port);
+                }
             }
-            pending.Add((p, cfg.Write()));
+            if(!matched)throw new ClientException("У связанного профиля изменился Endpoint. Сверьте адреса перед обновлением VPS.");
+            string first=cfg.Peers.First(x=>x.ContainsKey("Endpoint"))["Endpoint"];
+            pending.Add((p, cfg.Write(),Validate.ParseEndpoint(first).Host));
         }
         int index = state.Servers.FindIndex(s => s.Id == original.Id);
         if (index < 0) throw new ClientException("VPS не найден.");
         state.Servers[index] = verified;
-        foreach (var (profile,payload) in pending)
+        foreach (var (profile,payload,host) in pending)
         {
-            profile.Host = verified.Endpoint;
+            profile.Host = host;
             profile.Payload = payload;
         }
     }

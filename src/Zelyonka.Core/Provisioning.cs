@@ -34,7 +34,7 @@ public sealed class HostReport
             Platform+" · x86-64  /  systemd",
             $"Новая служба {plan.Profile.TunnelName}.service",
             "/etc/zelyonka-vpr/"+plan.Profile.TunnelName,
-            wire?$"UDP {plan.Profile.Port} · {plan.Profile.Network}":$"Сервис — {plan.Profile.TypeLabel}. Встреча доступна обеим сторонам.",
+            wire?$"UDP {plan.Profile.Port} · {plan.Profile.Network}":$"Сервис — {plan.Profile.TypeLabel}. Убедитесь, что обе стороны могут войти во встречу.",
             wire?"Добавятся правила iptables для порта, пересылки и NAT. Проверьте также внешний файрвол VPS.":null,
             wire&&!Forwarding?"Будет включена системная пересылка IPv4. Это влияет и на другие интерфейсы VPS.":null,
             Packages.Length>0?"Установка через apt — "+string.Join(", ",Packages)+". Пакеты сохранятся даже при откате.":null,

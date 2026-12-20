@@ -20,6 +20,7 @@ internal sealed class SessionController:IDisposable
     internal string? Error {get;private set;}
     internal DateTimeOffset? Since {get;private set;}
     internal AccessMode Access {get;private set;}
+    internal int Port {get;private set;}
     internal bool RecoverProxy()=>SystemProxy.Recover();
 
     internal void Start(Profile profile,Preferences settings,RoutingPolicy policy)
@@ -28,7 +29,7 @@ internal sealed class SessionController:IDisposable
         active=new CancellationTokenSource();
         var token=active.Token;
         var request=new SessionRequest(profile,settings,policy,false);
-        Access=profile.Access;ProfileId=profile.Id;
+        Access=profile.Access;Port=settings.LocalPort;ProfileId=profile.Id;
         Update(new(ConnectionStage.Starting,"Подготовка"));
         pending=Task.Run(async ()=>
         {

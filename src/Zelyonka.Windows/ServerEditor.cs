@@ -20,7 +20,7 @@ internal sealed partial class MainWindow
             Field("DNS для клиента",dns),Advanced(V(Field("PersistentKeepalive, с",keep,"0 — отключить."),psk,Gap(8),
                 awg?Field("Дополнительные поля AmneziaWG",extra,
                     "Пустое поле создаст согласованный набор настроек 3.1 на клиенте и сервере. Для ручного задания укажите расширенные параметры в формате .conf."):null)),
-            Gap(12),Note("На сервер передаётся только открытый ключ устройства. Профиль сохраняется на этом компьютере с защитой Windows.","lock","Accent","Tint"));
+            Gap(12),Note("VPS получит серверную конфигурацию и открытый ключ устройства. Закрытый ключ устройства хранится на этом компьютере под защитой Windows.","lock","Accent","Tint"));
         void Continue()
         {
             var choice=new DeployChoice{Engine=engine,Name=Validate.Text(name.Text,"Название"),Port=Validate.Port(port.Text),

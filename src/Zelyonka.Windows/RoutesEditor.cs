@@ -18,6 +18,9 @@ internal sealed partial class MainWindow
         Profile? profile=id.HasValue?Data.Profiles.Single(p=>p.Id==id.Value):null;
         var policy=Data.Copy(profile?.CustomRules??Data.Rules);
         bool individual=profile!=null;
+        var wire=profile?.Tab==1?WireConfig.Parse(profile.Payload):null;
+        var networks=wire?.Allowed.ToArray();
+        string? warning=profile!=null?RoutePreview.CoverageWarning(profile,Pref):null;
         var active=individual?Switch("Собственные правила профиля",profile!.CustomRules!=null):null;
         var mode=Select((int)policy.Mode,Modes);
         var guard=Select((int)policy.OnFailure,Protection);
@@ -89,6 +92,9 @@ internal sealed partial class MainWindow
                 var block=V(Between(expand,right,start));
                 if(r.Enabled&&!policy.Active(r))block.AddViews(Detail("Прямое правило приостановлено выбранным режимом.").MarginOf(30,2,5,6));
                 else if(r.Enabled&&shadow!=null)block.AddViews(Detail("Перекрыто правилом "+(policy.Items.IndexOf(shadow)+1)+".","Warn").MarginOf(30,2,5,6));
+                if(networks!=null && policy.Active(r) && r.Action==PathChoice.Tunnel && r.Kind==RuleKind.Network &&
+                    !RoutePreview.Covers(networks,Networks.Parse(r.Value)))
+                    block.AddViews(Detail("Часть адресов не входит в AllowedIPs. Проверьте сети пиров.","Warn").MarginOf(30,2,5,6));
                 var row=Card(block,"Raised",10,5,"Line").MarginOf(0,0,0,6);row.AllowDrop=true;
                 row.DragOver+=(_,e)=>{
                     e.Effects=e.Data.GetDataPresent("Zelyonka.RouteId",false)?DragDropEffects.Move:DragDropEffects.None;
@@ -106,7 +112,8 @@ internal sealed partial class MainWindow
         mode.SelectionChanged+=(_,_)=>Draw();guard.SelectionChanged+=(_,_)=>Draw();
         group.AddViews(Field("Режим",mode).MarginOf(0,0,0,5),explanation,Gap(14),Field("Защита при обрыве",guard).MarginOf(0,0,0,5),
             fallback,Gap(14),Between(Caption("Приоритет правил"),count),rules,Gap(7),add);
-        var form=V(active,active==null?null:Gap(9),inherit,group,Gap(8),preview,Gap(12),
+        var form=V(active,active==null?null:Gap(9),warning==null?null:Note(warning,"info","Warn","WarnTint").MarginOf(0,0,0,11),
+            inherit,group,Gap(8),preview,Gap(12),
             Note("Защита соединения доступна в режиме адаптера. В прокси-режимах правила применяются только к запросам внутри прокси.","lock"));
         Enable();Draw();
         void RuleForm(RouteRule? old)=>EditRule(old,policy.Mode,added=>
@@ -226,8 +233,7 @@ internal sealed partial class MainWindow
             if(address.Text.Trim()!=""&&!IPAddress.TryParse(Validate.Host(address.Text),out ip))throw new ClientException("Проверьте IP.");
             string? host=domain.Text.Trim()!=""?Validate.Host(domain.Text):null;
             var traffic=new Traffic(app.Text.Trim(),host,ip,Protocols[protocol.SelectedIndex+1],Validate.Port(port.Text));
-            var answer=lost.SelectedIndex==2?GuardRules.DuringRecovery(policy,traffic,Pref.AllowLan):
-                policy.Decide(traffic,lost.SelectedIndex==1,p?.Tab==1?WireConfig.Parse(p.Payload).Allowed:null);
+            var answer=RoutePreview.Evaluate(Pref,policy,p,traffic,(PreviewStage)lost.SelectedIndex);
             result.Child=Card(V(Txt(Destinations[(int)answer.Route],15,RouteTone(answer.Route),true),Gap(4),Detail(answer.Reason)),
                 answer.Route==PathChoice.Block?"DangerTint":"Tint").MarginOf(0,8);
         }

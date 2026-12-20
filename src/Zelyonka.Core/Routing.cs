@@ -12,7 +12,7 @@ public sealed class RoutingPolicy
     public bool Active(RouteRule rule) => rule.Enabled && (Mode != TrafficMode.All || rule.Action != PathChoice.Direct);
     public IEnumerable<RouteRule> Effective() => Items.Where(Active);
 
-    public RouteDecision Decide(Traffic flow, bool lost = false, IEnumerable<IPNetwork>? allowed = null)
+    public RouteDecision Decide(Traffic flow, bool lost = false, IEnumerable<IPNetwork>? allowed = null, bool allowLan=false)
     {
         if (lost && OnFailure == FailPolicy.Strict)
             return new(PathChoice.Block, "Строгая защита при обрыве");
@@ -32,6 +32,8 @@ public sealed class RoutingPolicy
             }
             return Finish(item.Action, $"Правило {index} · {item.Value}", index);
         }
+        if(allowLan && flow.Ip!=null && RoutePreview.IsLan(flow.Ip))
+            return Finish(PathChoice.Direct,"Разрешён доступ к локальной сети.",null);
         return Finish(Default, "Действие по умолчанию", null);
 
         RouteDecision Finish(PathChoice route, string why, int? rule)

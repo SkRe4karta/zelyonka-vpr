@@ -7,7 +7,6 @@ namespace Zelyonka.Core;
 public static class XrayConfig
 {
     static JsonNode Node(object data)=>JsonSerializer.SerializeToNode(data)!;
-    static readonly string[] PrivateNets=["10.0.0.0/8","172.16.0.0/12","192.168.0.0/16","169.254.0.0/16","fc00::/7","fe80::/10"];
     public static string Build(Profile p,Preferences settings,RoutingPolicy policy,LocalBridge? bridge=null,string? rtcPath=null)
     {
         if(p.Archived)throw new ClientException("Сервер архивирован. Восстановите профиль.");
@@ -129,7 +128,7 @@ public static class XrayConfig
             CheckedRule(Rule(item.Action switch{PathChoice.Tunnel=>"vpn",PathChoice.Direct=>"direct",_=>"block"}),item.Action,item);
             prior.Add(item);
         }
-        if(settings.AllowLan)CheckedRule(Node(new{type="field",ip=PrivateNets,outboundTag="direct"}).AsObject(),PathChoice.Direct);
+        if(settings.AllowLan)CheckedRule(Node(new{type="field",ip=RoutePreview.LocalPrefixes,outboundTag="direct"}).AsObject(),PathChoice.Direct);
         if(udpLimited && policy.Default==PathChoice.Tunnel)
             rules.Add(Node(new{type="field",network="udp",outboundTag="block"}));
         if(guardedDefault)CheckedRule(Node(new{type="field",network="tcp,udp",

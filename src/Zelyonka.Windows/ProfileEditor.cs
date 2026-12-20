@@ -283,6 +283,12 @@ internal sealed partial class MainWindow
             apply.Add(()=>{if(readOnly)return;string v=value().Trim();if(v=="")data.Remove(key);else data[key]=v;});
         }
         if(p.Managed)fields.AddViews(Note("Адрес и ключи связаны с сервером. Для смены IP откройте VPS и SSH. Изменения клиентских полей не меняют VPS.","lock"),Gap(10));
+        var saved=Data.Servers.Where(s=>s.Fingerprint.Length>=16).ToList();
+        int bound=saved.FindIndex(s=>s.Id==p.ServerId);
+        var link=Select(bound+1,["Независимый профиль",..saved.Select(s=>s.Name)]);
+        if(!p.Managed)fields.AddViews(saved.Count>0?
+            Field("Обновлять адрес вместе с VPS",link,"Привязка доступна для пиров с совпадающим адресом VPN. Их порты и ключи сохранятся."):
+            Note("Чтобы обновлять адрес вместе с VPS, добавьте его в разделе «VPS и SSH» и сверьте ключ хоста.","node"),Gap(8));
         FieldFor(fields,cfg.Interface,"Address","Адреса интерфейса",false,p.Managed);
         FieldFor(fields,cfg.Interface,"PrivateKey","Закрытый ключ устройства",true,p.Managed);
         FieldFor(fields,cfg.Interface,"DNS","DNS и поисковые домены");
@@ -292,7 +298,7 @@ internal sealed partial class MainWindow
         for(int i=0;i<cfg.Peers.Count;i++)
         {
             var peer=cfg.Peers[i];fields.AddViews(Line(),Caption("Пир "+(i+1)));
-            FieldFor(fields,peer,"Endpoint","Endpoint · адрес и порт",false,p.UseServerAddress);
+            FieldFor(fields,peer,"Endpoint","Endpoint · адрес и порт",false,p.Managed);
             FieldFor(fields,peer,"PublicKey","Публичный ключ сервера",true,p.Managed);
             FieldFor(fields,peer,"PresharedKey","Общий ключ PSK",true,p.Managed);
             FieldFor(fields,peer,"AllowedIPs","Разрешённые сети · AllowedIPs");
@@ -312,6 +318,7 @@ internal sealed partial class MainWindow
             foreach(var update in apply)update();
             var parsed=WireConfig.Parse(cfg.Write()).CreateProfile(p.Name,p.Engine==Engine.AmneziaWG);
             p.Payload=parsed.Payload;p.Dns=parsed.Dns;p.Mtu=parsed.Mtu;p.Host=parsed.Host;p.Port=parsed.Port;
+            if(!p.Managed)WireConfig.BindImported(p,link.SelectedIndex==0?null:saved[link.SelectedIndex-1]);
             _=XrayConfig.Build(p,Pref,Data.Policy(p));Replace(p);
         }
         return Editor(p.TypeLabel,fields,ActionButton("Проверить и сохранить",()=>Safe(Apply),"check"),p.Title);

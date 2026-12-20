@@ -9,7 +9,7 @@ public static class GuardRules
         if(policy.OnFailure!=FailPolicy.Selective) yield break;
         var earlier=new List<RouteRule>();
         IEnumerable<RouteRule> effective=policy.Effective();
-        if(allowLan)effective=effective.Concat(new[]{"10.0.0.0/8","172.16.0.0/12","192.168.0.0/16","169.254.0.0/16","fc00::/7","fe80::/10"}
+        if(allowLan)effective=effective.Concat(RoutePreview.LocalPrefixes
             .Select(cidr=>new RouteRule{Kind=RuleKind.Network,Action=PathChoice.Direct,Value=cidr}));
         foreach(var rule in effective)
         {
