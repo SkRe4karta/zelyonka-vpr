@@ -5,6 +5,24 @@ namespace Zelyonka.Windows;
 
 internal static class ListenerOwner
 {
+    internal static async Task WaitForRelease(int proxy, int meeting, CancellationToken cancel)
+    {
+        if (proxy == 0 && meeting == 0)
+            return;
+        var properties = System.Net.NetworkInformation.IPGlobalProperties.GetIPGlobalProperties();
+        int clear = 0;
+        while (clear < 2)
+        {
+            cancel.ThrowIfCancellationRequested();
+            bool busy = properties.GetActiveTcpListeners().Any(e =>
+                (e.Port == proxy || e.Port == meeting) &&
+                (e.Address.Equals(System.Net.IPAddress.Loopback) || e.Address.Equals(System.Net.IPAddress.Any)));
+            clear = busy ? 0 : clear + 1;
+            if (clear < 2)
+                await Task.Delay(75, cancel).ConfigureAwait(false);
+        }
+    }
+
     // IPv4 only. All application listeners must bind to 127.0.0.1, never 0.0.0.0.
     public static bool IsReady(int port, int processId)
     {

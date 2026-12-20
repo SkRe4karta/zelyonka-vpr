@@ -21,6 +21,7 @@ internal sealed class TransportHost : IAsyncDisposable
     private readonly MeetingSignals signals = new();
     private Task? observations;
     private int meetingPort;
+    private int proxyPort;
     private readonly CoreKit kit;
     internal bool Exited => children.Any(p => p.HasExited);
     internal TransportHost(CoreKit cores)
@@ -138,6 +139,8 @@ internal sealed class TransportHost : IAsyncDisposable
         child.StandardInput.Close();
         await RequireReady(() => adapter ? FindAdapter(profile.TunnelName)?.OperationalStatus == OperationalStatus.Up : ListenerOwner.IsReady(port, child.Id),
             TimeSpan.FromSeconds(30), adapter ? "Не удалось запустить TUN. Проверьте права и Wintun." : "Не удалось создать локальный прокси.", cancel);
+        if (!adapter)
+            proxyPort = port;
     }
     internal static NetworkInterface? FindAdapter(string alias) => NetworkInterface.GetAllNetworkInterfaces()
         .FirstOrDefault(n => n.Name.Equals(alias, StringComparison.OrdinalIgnoreCase));
@@ -215,11 +218,33 @@ internal sealed class TransportHost : IAsyncDisposable
         }
         finally
         {
+            // Closing a kill-on-close job initiates termination. Windows can
+            // retain the listening socket until the process handle is signaled,
+            // especially in a noninteractive OpenSSH session with no console.
             job.Dispose();
-            foreach (var child in children)
-                child.Dispose();
-            foreach (var file in locks)
-                file.Dispose();
+            try
+            {
+                using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                foreach (var child in children)
+                {
+                    if (!child.HasExited)
+                        await child.WaitForExitAsync(stop.Token).ConfigureAwait(false);
+                }
+                // On Windows a listening socket can disappear slightly later
+                // than its process. Never kill a process that reused the port.
+                await ListenerOwner.WaitForRelease(proxyPort, meetingPort, stop.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                throw new ClientException("Windows не подтвердила завершение ядра или освобождение локального порта.");
+            }
+            finally
+            {
+                foreach (var child in children)
+                    child.Dispose();
+                foreach (var file in locks)
+                    file.Dispose();
+            }
         }
     }
     private static void InterruptOnlyThisConsole(Process child)

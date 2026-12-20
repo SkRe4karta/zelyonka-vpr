@@ -120,7 +120,18 @@ internal static class Preview
                 throw new InvalidOperationException("Foreign listener accepted");
             }
             catch (ClientException ex) when (!ex.CanRetry) { }
+            using (var limit = new CancellationTokenSource(240))
+            {
+                try
+                {
+                    ListenerOwner.WaitForRelease(port, 0, limit.Token).GetAwaiter().GetResult();
+                    throw new InvalidOperationException("Busy port accepted during shutdown");
+                }
+                catch (OperationCanceledException) when (limit.IsCancellationRequested) { }
+            }
             listener.Stop();
+            using var released = new CancellationTokenSource(TimeSpan.FromSeconds(4));
+            ListenerOwner.WaitForRelease(0, port, released.Token).GetAwaiter().GetResult();
             if (ListenerOwner.IsReady(port, Environment.ProcessId))
                 throw new InvalidOperationException("Stopped listener accepted");
         }
