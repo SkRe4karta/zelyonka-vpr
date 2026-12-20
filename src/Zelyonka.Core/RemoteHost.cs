@@ -18,9 +18,14 @@ public static class RemoteHost
         Validate.Port(server.Port.ToString());
         server.Username=Validate.Text(server.Username,"Пользователь",64);
         if(!Regex.IsMatch(server.Username,"^[a-zA-Z_][a-zA-Z0-9_.-]*$"))throw new ClientException("Проверьте имя пользователя SSH.");
-        if(server.Login==LoginKind.Key && server.KeyPath.Length>0 &&
-            (!Path.IsPathFullyQualified(server.KeyPath) || server.KeyPath.StartsWith(@"\\") || server.KeyPath.StartsWith("//")))
-            throw new ClientException("Выберите локальный файл ключа SSH.");
+        if(server.Login==LoginKind.Key && server.KeyPath.Length>0)
+        {
+            string key=server.KeyPath.Replace('/', '\\');
+            if(key.Length<4 || !char.IsAsciiLetter(key[0]) || key[1]!=':' || key[2]!='\\' ||
+                key.AsSpan(2).Contains(':') || key.IndexOfAny(['*','?','"','|','<','>'])>=0 || key.Any(char.IsControl))
+                throw new ClientException("Выберите локальный файл ключа SSH.");
+            server.KeyPath=Path.GetFullPath(key);
+        }
     }
 
     private static string Fingerprint(HostKeyEventArgs e)=>"SHA256:"+Convert.ToBase64String(SHA256.HashData(e.HostKey)).TrimEnd('=');

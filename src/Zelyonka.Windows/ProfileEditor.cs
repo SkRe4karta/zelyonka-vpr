@@ -21,6 +21,7 @@ internal sealed partial class MainWindow
     }
     private void Replace(Profile draft,string message="Настройки сохранены.")
     {
+        if(draft.Id==session.ProfileId)throw new ClientException("Остановите подключение перед изменением активного профиля.");
         Commit(state=>{
             int idx=state.Profiles.FindIndex(p=>p.Id==draft.Id);
             if(idx<0)throw new ClientException("Этот профиль больше не существует.");

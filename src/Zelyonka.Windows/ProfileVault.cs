@@ -36,7 +36,7 @@ internal sealed class ProfileVault(string folder)
         var bytes=ProtectedData.Unprotect(file,Entropy,DataProtectionScope.CurrentUser);
         try
         {
-            return JsonSerializer.Deserialize<T>(bytes,new JsonSerializerOptions{AllowDuplicateProperties=false}) ??
+            return JsonSerializer.Deserialize<T>(bytes,new JsonSerializerOptions{AllowDuplicateProperties=false,RespectNullableAnnotations=true}) ??
                 throw new ClientException("Файл повреждён.");
         }
         finally{CryptographicOperations.ZeroMemory(bytes);}
@@ -46,10 +46,7 @@ internal sealed class ProfileVault(string folder)
     {
         if(new FileInfo(file).Length>MaxSize)throw new ClientException("Слишком большой файл хранилища.");
         var state=Decrypt<ClientState>(File.ReadAllBytes(file));
-        if(state.Version!=1 || state.Profiles==null || state.Subscriptions==null || state.Servers==null || state.Settings==null ||
-            state.Selected==null || state.Rules?.Items==null || state.Profiles.Select(x=>x.Id).Distinct().Count()!=state.Profiles.Count ||
-            state.Settings.LastTab is <0 or >3 || state.Profiles.Any(x=>!Enum.IsDefined(x.Engine)))
-            throw new ClientException("Неизвестный формат или версия файла.");
+        StateValidation.Check(state);
         return state;
     }
     internal void Save(ClientState state)

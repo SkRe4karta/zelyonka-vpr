@@ -110,6 +110,14 @@ internal static class Preview
         var tampered=File.ReadAllBytes(store.Location);tampered[^1]^=1;
         try{ProfileVault.Decrypt<ClientState>(tampered);throw new InvalidOperationException();}
         catch(CryptographicException){}
+        var invalid=sample.Copy(sample);
+        invalid.Settings.DefaultAccess=(AccessMode)44;
+        var malformed=Path.Combine(work,"broken.vpr");
+        ProfileVault.Atomic(malformed,ProfileVault.Protect(invalid));
+        try{ProfileVault.Read(malformed);throw new InvalidOperationException("Bad settings accepted");}
+        catch(ClientException){}
+        if(store.Load().Settings.LocalPort!=18290)throw new InvalidOperationException("Failed restore damaged live data");
+        File.Delete(malformed);
         File.Delete(store.Location);File.Delete(store.Backup);Directory.Delete(work,false);
         var target=sample.Pick(1)!;
         var result=Task.Run(()=>SessionController.Exchange(new SessionRequest(target,sample.Settings,sample.Rules,true),

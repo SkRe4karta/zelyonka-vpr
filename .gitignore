@@ -30,4 +30,14 @@ profiles/
 *.bak
 *.vpr
 *.vprdata
+*.vprdata.*
+*.vpr.*
+id_rsa
+id_ed25519
+id_ecdsa
+*.ppk
+*.p12
+*.wgconf
+*.awg
+*.dmp
 *.bin

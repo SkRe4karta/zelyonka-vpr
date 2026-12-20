@@ -35,7 +35,12 @@ public sealed class ClientState
         Selected[profile.Tab] = profile.Id;
     }
     public RoutingPolicy Policy(Profile p) => p.CustomRules ?? Rules;
-    public T Copy<T>(T obj) => JsonSerializer.Deserialize<T>(JsonSerializer.SerializeToUtf8Bytes(obj))!;
+    public T Copy<T>(T obj)
+    {
+        var buffer=JsonSerializer.SerializeToUtf8Bytes(obj);
+        try { return JsonSerializer.Deserialize<T>(buffer)!; }
+        finally { System.Security.Cryptography.CryptographicOperations.ZeroMemory(buffer); }
+    }
 }
 
 public sealed class Preferences

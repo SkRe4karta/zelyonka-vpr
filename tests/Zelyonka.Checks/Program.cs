@@ -66,6 +66,7 @@ static partial class Checks
         CheckXhttp();
         CheckHttp();
         CheckRefresh();
+        CheckState();
         Wire();
         Routing();
         CheckRoutePreview();
