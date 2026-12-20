@@ -8,7 +8,7 @@
 | [Wintun](https://www.wintun.net/) | Из того же архива Xray, условия в LICENSE-Wintun | Только режим адаптера |
 | [amneziawg-go](https://github.com/amnezia-vpn/amneziawg-go/tree/1b86b2ae0e493e7ea93f8c1a0f0cb6735b1551f1) | v3.1.20260814, MIT | Движок AmneziaWG для клиента и сервера |
 | [olcRTC](https://github.com/ghostlane-project/olcrtc/tree/8e99b6fc6fe2d7ac4a57c82471a0ff6eb0060ec9) | v0.18.0, Apache 2.0 | Самостоятельные процессы Windows и Linux. NOTICE приложен к сборке |
-| [SSH.NET](https://github.com/sshnet/SSH.NET) | 2026.0.1, MIT | SSH и SFTP |
+| [SSH.NET](https://github.com/sshnet/SSH.NET/tree/eaa52dba9555ca1ce57972557277c46733987dc5) | 2026.0.1, MIT | SSH. Архив конфигурации передаётся по стандартному вводу команды |
 | [Bouncy Castle](https://github.com/bcgit/bc-csharp) | 2.7.0 | Стандартная генерация ключевых пар X25519 для WireGuard и AmneziaWG |
 
 **Изменённая версия Xray** собирается только для AmneziaWG. Изменения опубликованы в [xray-awg.patch](scripts/xray-awg.patch) на условиях MPL 2.0. В этом варианте используется API amneziawg-go/v3. Добавлены параметры amnezia и keepAliveRange для передачи проверенных полей в UAPI, сохранение полного заголовка пакета и совместимые импорты интерфейса TUN. Обычная версия Xray из архива остаётся без изменений. Для воспроизведения исходного кода примените патч через git apply к указанному коммиту Xray-core. Лицензия исходных файлов и уведомления авторов сохраняются. У распространяемого изменённого бинарного файла должен быть доступный получателям соответствующий исходный код.

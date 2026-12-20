@@ -1,0 +1,101 @@
+#requires -Version 7.3
+[CmdletBinding()]
+param([switch]$Offline, [ValidatePattern('^[a-zA-Z0-9][a-zA-Z0-9_-]{0,40}$')][string]$Label = 'release')
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $true
+$repo = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+$stage = Join-Path $repo ('artifacts/' + $Label)
+$folder = Join-Path $stage 'zelyonka-vpr-win-x64'
+$version = ([xml](Get-Content -LiteralPath "$repo/Directory.Build.props" -Raw)).Project.PropertyGroup.Version
+$archive = Join-Path $stage "zelyonka-vpr-$version-win-x64.zip"
+if (!$IsWindows -or ![Environment]::Is64BitProcess) { throw 'Use PowerShell 7 x64 on Windows.' }
+if (Test-Path -LiteralPath $stage) { throw "Folder $stage already exists. Supply a new -Label." }
+Push-Location -LiteralPath $repo
+try {
+    foreach ($item in 'LICENSE','LICENSE-Wintun','LICENSE-amneziawg-go','LICENSE-olcRTC','NOTICE-olcRTC','NOTICE-Go.txt') {
+        if (!(Test-Path -LiteralPath "$repo/artifacts/cores/$item" -PathType Leaf)) { throw 'Run Prepare-Cores.ps1 first.' }
+    }
+    & "$PSScriptRoot/Check.ps1" -WithCores -Offline:$Offline
+    $packages = if ($env:NUGET_PACKAGES) { $env:NUGET_PACKAGES } else { Join-Path $HOME '.nuget/packages' }
+    $source = 'https://api.nuget.org/v3/index.json'
+    $extra = @()
+    if ($Offline) {
+        $source = $packages
+        $extra = @('-p:NuGetAudit=false')
+    }
+    $flags = @('-p:PublishSingleFile=true', '-p:IncludeNativeLibrariesForSelfExtract=true',
+        '-p:EnableCompressionInSingleFile=true', '-p:DebugType=None', '-p:UseSharedCompilation=false',
+        '-p:NuGetLockFilePath=obj/publish.lock.json', '-m:1', '-v:minimal')
+    dotnet publish src/Zelyonka.Windows -c Release -r win-x64 --self-contained true -o $folder --source $source @flags @extra
+
+    # Compare resolved libraries with the committed lock file even for RID-specific restores.
+    $assets = Get-Content -Raw -LiteralPath 'src/Zelyonka.Windows/obj/project.assets.json' | ConvertFrom-Json -AsHashtable
+    $locked = Get-Content -Raw -LiteralPath 'src/Zelyonka.Windows/packages.lock.json' | ConvertFrom-Json -AsHashtable
+    $lib = $assets.libraries
+    foreach ($framework in $locked.dependencies.Values) {
+        foreach ($dep in $framework.GetEnumerator()) {
+            if ($dep.Value.type -eq 'Project') { continue }
+            $resolved = $lib[$dep.Key + '/' + $dep.Value.resolved]
+            if (!$resolved -or $resolved.sha512 -cne $dep.Value.contentHash) { throw "Lock mismatch for $($dep.Key)" }
+        }
+    }
+    $notices = Join-Path $folder 'licenses'
+    $null = New-Item -ItemType Directory -Path $notices
+    foreach ($entry in $lib.GetEnumerator()) {
+        if ($entry.Value.type -ne 'package') { continue }
+        $base = Join-Path $packages $entry.Value.path
+        $id = $entry.Key.Split('/')[0]
+        if ($id -eq 'SSH.NET') { continue }
+        foreach ($name in 'LICENSE.TXT','LICENSE.md','LICENSE','THIRD-PARTY-NOTICES.TXT') {
+            $inputFile = Join-Path $base $name
+            if (Test-Path -LiteralPath $inputFile) { Copy-Item -LiteralPath $inputFile -Destination (Join-Path $notices "$id-$name") }
+        }
+    }
+    foreach ($id in 'microsoft.netcore.app.runtime.win-x64','microsoft.windowsdesktop.app.runtime.win-x64') {
+        $runtime = @($assets.project.frameworks.Values.downloadDependencies | Where-Object { $_.name -eq $id })[0]
+        if (!$runtime -or $runtime.version -notmatch '\[(\d+\.\d+\.\d+)') { throw "Cannot find pinned $id" }
+        $base = Join-Path $packages "$id/$($Matches[1])"
+        foreach ($name in 'LICENSE.TXT','LICENSE','THIRD-PARTY-NOTICES.TXT') {
+            $inputFile = Join-Path $base $name
+            if (Test-Path -LiteralPath $inputFile) { Copy-Item -LiteralPath $inputFile -Destination (Join-Path $notices "$id-$name") }
+        }
+    }
+    Copy-Item -LiteralPath 'docs/licenses/SSH.NET.txt' -Destination $notices
+    Copy-Item -LiteralPath 'docs/START.md' -Destination $folder
+    foreach ($pattern in 'microsoft.netcore.app.runtime*LICENSE*','microsoft.windowsdesktop.app.runtime*LICENSE*','BouncyCastle*LICENSE*','Microsoft.Extensions.Logging*LICENSE*') {
+        if (!(Get-ChildItem -LiteralPath $notices -File -Filter $pattern)) { throw "Missing $pattern" }
+    }
+
+    & "$PSScriptRoot/Check-Desktop.ps1" -Executable "$folder/Zelyonka.exe" -Capture
+    $hashes = [ordered]@{}
+    foreach ($file in (Get-ChildItem -LiteralPath $folder -Recurse -File | Sort-Object FullName)) {
+        $relative = [IO.Path]::GetRelativePath($folder, $file.FullName).Replace('\','/')
+        if ($relative -cnotmatch '^(Zelyonka\.exe|START\.md|THIRD-PARTY\.md|scripts/xray-awg\.patch|licenses/[\w.-]+|cores/(?:LICENSE[\w.-]*|NOTICE[\w.-]*|xray\.exe|zv-awg\.exe|olcrtc\.exe|wintun\.dll|olcrtc-linux-amd64|amneziawg-go))$') {
+            throw "Unexpected file $relative in output"
+        }
+        $hashes[$relative] = (Get-FileHash -LiteralPath $file.FullName).Hash.ToLowerInvariant()
+    }
+    $manifest = Join-Path $folder 'SHA256SUMS.txt'
+    @($hashes.GetEnumerator() | ForEach-Object { $_.Value + '  ' + $_.Key }) | Set-Content -LiteralPath $manifest -Encoding ascii
+    $hashes['SHA256SUMS.txt'] = (Get-FileHash -LiteralPath $manifest).Hash.ToLowerInvariant()
+    [IO.Compression.ZipFile]::CreateFromDirectory($folder, $archive, [IO.Compression.CompressionLevel]::Optimal, $true)
+    $zip = [IO.Compression.ZipFile]::OpenRead($archive)
+    try {
+        $prefix = [IO.Path]::GetFileName($folder) + '/'
+        $count = 0
+        foreach ($entry in $zip.Entries) {
+            if (!$entry.FullName.StartsWith($prefix, [StringComparison]::Ordinal)) { throw 'ZIP directory mismatch' }
+            $name = $entry.FullName.Substring($prefix.Length)
+            $stream = $entry.Open()
+            try { $sha = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($stream)) } finally { $stream.Dispose() }
+            if ($sha -ne $hashes[$name]) { throw "ZIP validation failed for $name" }
+            $hashes.Remove($name)
+            $count++
+        }
+        if ($hashes.Count -ne 0) { throw 'ZIP incomplete' }
+    } finally { $zip.Dispose() }
+    $digest = (Get-FileHash -LiteralPath $archive).Hash.ToLowerInvariant()
+    ($digest + '  ' + [IO.Path]::GetFileName($archive)) | Set-Content -Encoding ascii -LiteralPath ($archive + '.sha256')
+    Write-Host "Verified $count entries. Archive $archive"
+    Write-Host "SHA-256 $digest"
+} finally { Pop-Location }

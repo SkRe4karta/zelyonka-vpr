@@ -1,0 +1,29 @@
+#requires -Version 7.3
+[CmdletBinding()]
+param([switch]$Offline, [switch]$WithCores)
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $true
+$repo = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+Push-Location -LiteralPath $repo
+try {
+    $source = 'https://api.nuget.org/v3/index.json'
+    $extra = @()
+    if ($Offline) {
+        $source = if ($env:NUGET_PACKAGES) { $env:NUGET_PACKAGES } else { Join-Path $HOME '.nuget/packages' }
+        $extra = @('-p:NuGetAudit=false')
+    }
+    dotnet restore Zelyonka.slnx -m:1 --locked-mode --source $source @extra
+    dotnet build Zelyonka.slnx --no-restore -p:UseSharedCompilation=false -m:1 -v:minimal
+    $flags = @()
+    if ($WithCores) {
+        $helper = Join-Path $repo 'artifacts/zv-verify.exe'
+        if ((Get-FileHash -LiteralPath $helper).Hash -ne 'EDABB61EE2883B513F50E434C51AAE2CDAE754197671D9D8B1080B29866F9E83') {
+            throw 'Unexpected olcRTC validator. Build with the pinned Go toolchain.'
+        }
+        $flags = @('--cores', (Join-Path $repo 'artifacts/cores'), $helper)
+    }
+    dotnet run --project tests/Zelyonka.Checks --no-build --no-restore -- @flags
+    if ($WithCores) {
+        & (Join-Path $PSScriptRoot 'Check-Desktop.ps1') -Executable "$repo/src/Zelyonka.Windows/bin/Debug/net10.0-windows/Zelyonka.exe"
+    }
+} finally { Pop-Location }
