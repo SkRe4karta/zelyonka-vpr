@@ -7,7 +7,7 @@ namespace Zelyonka.Windows;
 internal sealed partial class MainWindow
 {
     // Executed exclusively in --audit with no real vault, notification icon or network access.
-    internal static IReadOnlyList<string> AuditInterface()
+    internal static IReadOnlyList<string> AuditInterface(ClientState restored)
     {
         var passed=new List<string>();
         var app=new MainWindow(new ClientState(),null){ShowActivated=false,ShowInTaskbar=false};
@@ -234,6 +234,24 @@ internal sealed partial class MainWindow
         app.OpenDiagnostics(coreStates);
         Click("Готово");
         app.CleanUp();
+        // Exercise WPF's actual window lifecycle in an isolated demo. No tray,
+        // clipboard, network, proxy recovery or access to a user's vault.
+        app=new MainWindow(restored,null,true){
+            ShowInTaskbar=false,ShowActivated=false,Opacity=0,WindowStartupLocation=WindowStartupLocation.Manual,
+            Left=SystemParameters.VirtualScreenLeft-4096,Top=SystemParameters.VirtualScreenTop-4096
+        };
+        void Dispatch()=>app.Dispatcher.Invoke(()=>{},System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+        app.Show();Dispatch();
+        Expect("WPF Loaded restores selected meeting and mode without starting background tasks",
+            app.IsLoaded&&app.started&&app.Wide&&app.tab==2&&app.Data.Pick(app.tab)?.Rtc?.Service==ServiceKind.WbStream&&
+            app.tray==null&&!app.pulse.IsEnabled&&app.operation==null&&!app.session.Busy);
+        app.Width=434;Dispatch();
+        Expect("live resize compacts the same meeting",!app.Wide&&!app.Pref.Expanded&&app.Data.Pick(2)?.Id==restored.Selected[2]);
+        app.Width=868;Dispatch();
+        Expect("live resize restores the profile list",app.Wide&&app.Pref.Expanded&&app.Data.Pick(2)?.Id==restored.Selected[2]);
+        app.ClosingViaShortcut();Dispatch();
+        Expect("closing demo window releases timers and cancels work",!app.IsVisible&&app.lifetime.IsCancellationRequested&&
+            !app.toastTimer.IsEnabled&&!app.pulse.IsEnabled);
         return passed;
     }
 }

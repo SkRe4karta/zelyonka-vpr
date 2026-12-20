@@ -121,7 +121,11 @@ internal static class Preview
         sample.Subscriptions.Add(sub);
         store.Save(sample);
         if(System.Text.Encoding.UTF8.GetString(File.ReadAllBytes(store.Location)).Contains("REDACT_ME"))throw new InvalidOperationException();
-        sample.Settings.LocalPort=18290;store.Save(sample);
+        sample.Settings.LocalPort=18290;
+        sample.Settings.LastTab=2;
+        sample.Settings.Expanded=true;
+        sample.Selected[2]=sample.Profiles.Last(p=>p.Tab==2).Id;
+        store.Save(sample);
         if(store.Load().Settings.LocalPort!=18290||ProfileVault.Read(store.Backup).Settings.LocalPort==18290)throw new InvalidOperationException();
         var tampered=File.ReadAllBytes(store.Location);tampered[^1]^=1;
         try{ProfileVault.Decrypt<ClientState>(tampered);throw new InvalidOperationException();}
@@ -132,14 +136,16 @@ internal static class Preview
         ProfileVault.Atomic(malformed,ProfileVault.Protect(invalid));
         try{ProfileVault.Read(malformed);throw new InvalidOperationException("Bad settings accepted");}
         catch(ClientException){}
-        if(store.Load().Settings.LocalPort!=18290)throw new InvalidOperationException("Failed restore damaged live data");
+        var restored=store.Load();
+        if(restored.Settings.LocalPort!=18290 || restored.Pick(2)?.Id!=sample.Selected[2])
+            throw new InvalidOperationException("Failed restore damaged live data");
         File.Delete(malformed);
         File.Delete(store.Location);File.Delete(store.Backup);Directory.Delete(work,false);
         var target=sample.Pick(1)!;
         var result=Task.Run(()=>SessionController.Exchange(new SessionRequest(target,sample.Settings,sample.Rules,true),
             _=>{},CancellationToken.None)).GetAwaiter().GetResult();
         if(result.Stage!=ConnectionStage.Checked)throw new InvalidOperationException("Audit helper failed: "+result.Problem);
-        var ui=MainWindow.AuditInterface();
+        var ui=MainWindow.AuditInterface(restored);
         File.WriteAllText(Path.Combine(folder,"audit.log"),"PASS CurrentUser DPAPI, backup rotation, integrity, WFP native layouts, named pipe IPC, broker validation-only mode\n"+
             "PASS Port ownership and rejection of foreign listeners\nPASS Meeting reconnect, refusal and conference end handling\n"+
             string.Join("\n",ui.Select(msg=>"PASS UI "+msg)));
