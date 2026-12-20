@@ -13,10 +13,11 @@ internal static class LabAdapter
 {
     private static uint Route(string destination) => TransportHost.RouteIPv4(destination);
 
-    internal static async Task<int> Test(Profile profile, string address, CancellationToken outer,
-        Profile? guestWire = null, bool transfer = false, bool loss = false,
-        bool endurance = false, bool recovery = false, bool continuity = false)
+    internal static async Task<int> Test(SessionRequest request, string address, CancellationToken outer,
+        bool transfer = false, bool loss = false, bool endurance = false, bool recovery = false,
+        bool continuity = false, bool selected = false)
     {
+        var profile = request.Profile;
         using var log = TextWriter.Synchronized(new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false)) { AutoFlush = true });
         if (!new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator))
         { log.WriteLine("admin=0"); return 40; }
@@ -28,16 +29,17 @@ internal static class LabAdapter
                 $"v4={Convert.ToInt32(existing.Supports(NetworkInterfaceComponent.IPv4))} v6={Convert.ToInt32(existing.Supports(NetworkInterfaceComponent.IPv6))}");
             return 41;
         }
+        if (selected)
+            log.WriteLine($"selected_guest=1 ipv6_setting={Convert.ToInt32(request.Settings.UseIPv6)} " +
+                $"lan={Convert.ToInt32(request.Settings.AllowLan)} reconnect={Convert.ToInt32(request.Settings.AutoReconnect)}");
         var original = Route("1.1.1.1");
+        var secondRoute = Route("9.9.9.9");
         log.WriteLine("if_before=" + original);
         IPAddress? before = null;
         try { before = await ExitCheck.ReadAsync(null, outer); }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or FormatException or InvalidDataException)
         { log.WriteLine("baseline_https=0"); }
         if (before == null) return 42;
-        profile.Access = AccessMode.Adapter;
-        var settings = new Preferences { AllowLan = true, AutoReconnect = recovery || continuity, UseIPv6 = false };
-        var policy = new RoutingPolicy { Mode = TrafficMode.All, OnFailure = FailPolicy.Selective };
         using var end = CancellationTokenSource.CreateLinkedTokenSource(outer);
         end.CancelAfter(TimeSpan.FromSeconds(continuity ? 575 : endurance ? 395 : recovery ? 240 : 98));
         var ready = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -110,7 +112,7 @@ internal static class LabAdapter
                 ready.TrySetResult(false);
             }
         }
-        var run = SessionController.Exchange(new(profile, settings, policy, false, guestWire), Observe, end.Token);
+        var run = SessionController.Exchange(request, Observe, end.Token);
         async Task<int> ProbeRecovery(Func<bool> routed, IPAddress expected)
         {
             if (!routed() || initialFilter == 0) return 54;
@@ -163,7 +165,7 @@ internal static class LabAdapter
         {
             var signal = await Task.WhenAny(ready.Task, run).WaitAsync(end.Token);
             if (signal == run) Observe(await run);
-            if (signal == ready.Task && await ready.Task)
+            if (signal == ready.Task && await ready.Task && initialFilter != 0)
             {
                 log.WriteLine("broker=running wfp=attached");
                 var adapter = TransportHost.FindAdapter(profile.TunnelName) ?? throw new NetworkInformationException();
@@ -263,7 +265,8 @@ internal static class LabAdapter
             // PnP can retain an inactive Wintun object until this test process
             // leaves. Require the physical route, a down/absent tunnel, and
             // independently verify egress below. Report the PnP state as well.
-            restored = (remaining == null || remaining.OperationalStatus == OperationalStatus.Down) && after == original;
+            restored = (remaining == null || remaining.OperationalStatus == OperationalStatus.Down) &&
+                after == original && Route("9.9.9.9") == secondRoute;
             if (i is 0 or 20 or 59 || restored)
                 log.WriteLine($"if_after={after} adapter_after={remaining?.OperationalStatus.ToString() ?? "None"}");
             if (restored) break;
@@ -363,7 +366,7 @@ internal static class LabAdapter
         return await Transfer(log, routed, exit, ct) && dnsOk == rounds && httpsOk == 1 + (rounds - 1) / 4 && routed();
     }
 
-    // Explicit --lab-transfer or --lab-endurance only. No local files, cookies, proxies or redirects.
+    // Explicit transfer and continuity checks only. No local files, cookies, proxies or redirects.
     private static async Task<bool> Transfer(TextWriter log, Func<bool> routed, IPAddress exit, CancellationToken ct)
     {
         using var http = new HttpClient(new SocketsHttpHandler

@@ -34,11 +34,9 @@ internal sealed partial class MainWindow
             Toast("Откройте настройки профиля и проверьте статус службы на VPS.", true);
             return;
         }
-        var copy = Data.Copy(p);
-        var settings = Data.Copy(Pref);
-        if (p.Access != AccessMode.LocalProxy || !settings.ProxyAuthentication)
-            settings.ProxyPassword = "";
-        var policy = Data.Copy(Data.Policy(p));
+        var request = SessionRequest.Capture(Data, p);
+        var settings = request.Settings;
+        var policy = request.Rules;
         string coverage = p.Access switch
         {
             AccessMode.Adapter => "Windows запросит права для адаптера, маршрутов и DNS. Изменения действуют на весь компьютер, включая другие сеансы. Возможны перерывы в работе сети и удалённого доступа.",
@@ -71,9 +69,8 @@ internal sealed partial class MainWindow
         {
             if (Previewing)
                 throw new ClientException("Сетевые функции в просмотре отключены.");
-            var bridge = p.Engine == Engine.OlcRtc ? LocalBridge.Ephemeral(settings.LocalPort == 19117 ? 19118 : 19117) : null;
-            _ = XrayConfig.Build(copy, settings, policy, bridge, kit.Location(CoreKit.MeetingFile(copy)));
-            session.Start(copy, settings, policy, GuestChannel.Resolve(Data, copy));
+            request.ValidateConfiguration(kit);
+            session.Start(request);
         });
     }
     private void Disconnect()

@@ -10,7 +10,26 @@ using Microsoft.Win32.SafeHandles;
 
 namespace Zelyonka.Windows;
 
-internal sealed record SessionRequest(Profile Profile, Preferences Settings, RoutingPolicy Rules, bool Audit, Profile? GuestWire = null);
+internal sealed record SessionRequest(Profile Profile, Preferences Settings, RoutingPolicy Rules, bool Audit, Profile? GuestWire = null)
+{
+    // Both the power button and the opt-in lab check use the same immutable
+    // selection of profiles. Never send local proxy credentials to a TUN.
+    internal static SessionRequest Capture(ClientState state, Profile source)
+    {
+        var profile = state.Copy(source);
+        var settings = state.Copy(state.Settings);
+        if (profile.Access != AccessMode.LocalProxy || !settings.ProxyAuthentication)
+            settings.ProxyPassword = "";
+        return new(profile, settings, state.Copy(state.Policy(source)), false, GuestChannel.Resolve(state, profile));
+    }
+
+    internal void ValidateConfiguration(CoreKit kit)
+    {
+        var bridge = Profile.Engine == Engine.OlcRtc
+            ? LocalBridge.Ephemeral(Settings.LocalPort == 19117 ? 19118 : 19117) : null;
+        _ = XrayConfig.Build(Profile, Settings, Rules, bridge, kit.Location(CoreKit.MeetingFile(Profile)));
+    }
+}
 internal sealed record SessionReply(ConnectionStage Stage, string Caption, string? Problem = null, WfpProblem? FilterError = null,
     ulong DnsBlockV4 = 0);
 internal enum ConnectionStage

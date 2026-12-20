@@ -26,7 +26,8 @@ internal static class LabCheck
         bool endurance = args is ["--lab-endurance", _, "direct-guest"];
         bool recovery = args is ["--lab-recover", _, "direct-guest"];
         bool channel = args is ["--lab-channel", _, "direct-guest"];
-        bool continuity = args is ["--lab-continuity", _, "direct-guest"];
+        bool continuity = args is ["--lab-continuity", _, "direct-guest" or "selected-guest"];
+        bool selected = args is ["--lab-transfer" or "--lab-continuity", _, "selected-guest"];
         using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(continuity ? 625 : endurance ? 445 : channel ? 355 : recovery ? 290 : 135));
         var ct = limit.Token;
         try
@@ -107,7 +108,7 @@ internal static class LabCheck
                 }
                 finally { CryptographicOperations.ZeroMemory(buffer); }
             }
-            bool transfer = args is ["--lab-transfer", _, "guest"];
+            bool transfer = args is ["--lab-transfer", _, "guest" or "selected-guest"];
             bool loss = args is ["--lab-loss", _, "guest"];
             bool adapter = transfer || loss || recovery || endurance || continuity ||
                 args is ["--lab-adapter", _, "wg" or "awg" or "rtc" or "guest" or "xray"];
@@ -115,6 +116,15 @@ internal static class LabCheck
             Profile profile;
             Profile? guestWire = null;
             Server? server = null;
+            if (selected)
+            {
+                failure = 63;
+                var state = vault.Load();
+                var request = SelectedGuest(state, address, continuity);
+                request.ValidateConfiguration(new CoreKit(Path.Combine(AppContext.BaseDirectory, "cores")));
+                failure = 16;
+                return await LabAdapter.Test(request, address, ct, transfer, continuity: continuity, selected: true);
+            }
             if (args[2] == "xray")
             {
                 failure = 14;
@@ -162,7 +172,14 @@ internal static class LabCheck
                 else profile = candidates.Single(p => p.Rtc?.Guest != true);
             }
             failure = 16;
-            if (adapter) return await LabAdapter.Test(profile, address, ct, guestWire, transfer, loss, endurance, recovery, continuity);
+            if (adapter)
+            {
+                profile.Access = AccessMode.Adapter;
+                var lab = new SessionRequest(profile,
+                    new Preferences { AllowLan = true, AutoReconnect = recovery || continuity, UseIPv6 = false },
+                    new RoutingPolicy { Mode = TrafficMode.All, OnFailure = FailPolicy.Selective }, false, guestWire);
+                return await LabAdapter.Test(lab, address, ct, transfer, loss, endurance, recovery, continuity);
+            }
             var kit = new CoreKit(Path.Combine(AppContext.BaseDirectory, "cores"));
             var local = TransportHost.NewBridge(0);
             var bridge = profile.Engine == Engine.OlcRtc ? TransportHost.NewBridge(local.Port) : null;
@@ -264,6 +281,22 @@ internal static class LabCheck
             return profile.Engine == Engine.Xray || exit.Equals(IPAddress.Parse(address)) ? 0 : 21;
         }
         catch (Exception) { return failure; }
+    }
+
+    // Refuse to silently substitute lab defaults or a different Telemost room.
+    // Exercise only a protected full adapter belonging to this managed VPS.
+    internal static SessionRequest SelectedGuest(ClientState state, string address, bool continuity)
+    {
+        var host = state.Servers.Single(s => s.Address == address);
+        if (state.Pick(2) is not { Managed: true, PendingInstall: false, PendingMeeting: null,
+            Archived: false, Engine: Engine.OlcRtc, Rtc.Guest: true, Access: AccessMode.Adapter } profile ||
+            profile.ServerId != host.Id)
+            throw new InvalidDataException();
+        var request = SessionRequest.Capture(state, profile);
+        if (request.GuestWire?.Host != address || request.Rules.Mode != TrafficMode.All ||
+            request.Rules.OnFailure == FailPolicy.Off || continuity && !request.Settings.AutoReconnect)
+            throw new InvalidDataException();
+        return request;
     }
 
     private static async Task<byte[]> ReadInput(int max, CancellationToken ct)

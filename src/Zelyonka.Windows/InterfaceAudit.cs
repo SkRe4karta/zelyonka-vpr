@@ -230,6 +230,50 @@ internal sealed partial class MainWindow
         app.Back();
         Click("Подключить профиль");
         Expect("pending deployment cannot start a session", !app.session.Busy && app.modal.Visibility != Visibility.Visible);
+        {
+            var peer = ProvisionPlan.Prepare(host, new DeployChoice
+                { Engine = Engine.WireGuard, Name = "Synthetic peer", Port = 51922 }).Profile;
+            ManagedService.Reconcile(peer, new ServiceReport(true, peer.ServiceDigest));
+            var meeting = ProvisionPlan.Prepare(host, new DeployChoice
+            {
+                Engine = Engine.OlcRtc, Name = "Synthetic guest", GuestWire = peer,
+                Meeting = new RtcOptions
+                {
+                    Transport = RtcTransport.TelemostWireGuard, WireProfileId = peer.Id, WirePort = peer.Port,
+                    Room = "12345678901234", Key = RtcConfig.NewKey(), Frames = 30, BatchSize = 8, Udp = true
+                }
+            }).Profile;
+            ManagedService.Reconcile(meeting, new ServiceReport(true, meeting.ServiceDigest));
+            var saved = new ClientState { Servers = [host], Profiles = [peer] };
+            saved.Settings.ProxyAuthentication = true;
+            saved.Settings.ProxyPassword = "synthetic-only";
+            saved.Rules.Mode = TrafficMode.Only;
+            meeting.CustomRules = new RoutingPolicy { OnFailure = FailPolicy.Strict };
+            saved.Add(meeting);
+            var snapshot = LabCheck.SelectedGuest(saved, host.Address, true);
+            Expect("selected guest preserves the saved network options, profile policy and linked peer",
+                snapshot.Settings is { UseIPv6: true, AllowLan: false, AutoReconnect: true, ProxyPassword: "" } &&
+                snapshot.Rules is { Mode: TrafficMode.All, OnFailure: FailPolicy.Strict } &&
+                snapshot.Profile.Id == meeting.Id && snapshot.GuestWire?.Id == peer.Id && !snapshot.Audit);
+            snapshot.Settings.UseIPv6 = false;
+            snapshot.Rules.Mode = TrafficMode.Except;
+            snapshot.GuestWire!.Host = "changed";
+            Expect("a launch cannot overwrite the saved rules, network, proxy password or endpoint",
+                saved.Settings.UseIPv6 && saved.Settings.ProxyPassword == "synthetic-only" &&
+                saved.Policy(meeting).Mode == TrafficMode.All && peer.Host == host.Address);
+            bool Refuses(Action<ClientState> change)
+            {
+                var invalid = saved.Copy(saved);
+                change(invalid);
+                try { LabCheck.SelectedGuest(invalid, host.Address, true); return false; }
+                catch (InvalidDataException) { return true; }
+            }
+            Expect("selected guest refuses an unrelated room, wrong VPS, proxy, missing guard or partial mode",
+                Refuses(s => s.Add(managed)) && Refuses(s => s.Pick(2)!.ServerId = Guid.NewGuid()) &&
+                Refuses(s => s.Pick(2)!.Access = AccessMode.SystemProxy) &&
+                Refuses(s => s.Pick(2)!.CustomRules!.OnFailure = FailPolicy.Off) &&
+                Refuses(s => s.Pick(2)!.CustomRules = null) && Refuses(s => s.Settings.AutoReconnect = false));
+        }
         app.CleanUp();
         app = Preview.Demo();
         view = (FrameworkElement)app.Content;
