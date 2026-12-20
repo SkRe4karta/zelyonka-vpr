@@ -56,7 +56,7 @@ internal sealed partial class MainWindow
         Link("Сменить IP сервера",7,"vps адрес порт endpoint ssh отпечаток",()=>OpenSettings(7));
         Link("Архив и резервные копии",8,"архив защита резервная копия восстановление dpapi буфер скрывать",()=>OpenSettings(8));
         Link("Темы и окно",9,"тема темный светлый компактный расширенный режим трей",()=>OpenSettings(9));
-        Link("Проверить компоненты",10,"версия sha256 sha-256 журнал ядра драйверы wintun",()=>OpenSettings(10));
+        Link("Проверить компоненты",10,"отчёт диагностика версия sha256 sha-256 журнал ядра драйверы wintun",Diagnostics);
     }
 
     private void PerProfileDns()

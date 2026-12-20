@@ -402,16 +402,13 @@ internal sealed partial class MainWindow
     private FrameworkElement ComponentsSettings()
     {
         var list=V(Caption("Ядра подключения"));
-        foreach(var (file,name,version) in new[]{(CoreKit.Xray,"Xray-core","26.11.9"),(CoreKit.Awg,"AmneziaWG","3.1.20261116"),
-            (CoreKit.Rtc,"olcRTC","0.18.0"),(CoreKit.Wintun,"Wintun","Windows x64"),(CoreKit.RtcServer,"olcRTC · VPS","Linux x64"),(CoreKit.AwgServer,"amneziawg-go · VPS","Linux x64")})
+        foreach(var (file,name,version) in ComponentInfo.All)
         {
             bool exists=File.Exists(kit.Location(file));
             list.AddViews(Between(V(Txt(name,14,"Ink",true),Detail(version)),Badge(exists?"На диске":"Отсутствует",exists?"Muted":"Warn",exists?"Soft":"WarnTint")).MarginOf(0,9),Line());
         }
-        list.AddViews(Gap(12),ActionButton("Сверить SHA-256",()=>Work("Проверяю компоненты…",ct=>{
-            foreach(var name in CoreKit.Names){ct.ThrowIfCancellationRequested();using var verified=kit.OpenVerified(name);}
-            return Task.FromResult(true);
-        },_=>{Log("Контрольные суммы шести компонентов совпали.");RenderBody();Toast("Все компоненты прошли проверку.");},true),"check","soft"),
+        list.AddViews(Gap(12),ActionButton("Проверить и открыть отчёт",Diagnostics,"check","soft"),
+            Gap(8),Detail("Проверка SHA-256, версии, режимы подключения и число профилей."),
             Gap(12),Between(Caption("События сеанса"),IconButton("remove","Очистить журнал",()=>{events.Clear();RenderBody();})),
             Detail("В памяти остаются только статусы операций. Ключи, полные URL, ответы серверов и трафик в журнал не записываются."));
         foreach(string value in events)list.AddViews(Gap(7),Card(Detail(value)));

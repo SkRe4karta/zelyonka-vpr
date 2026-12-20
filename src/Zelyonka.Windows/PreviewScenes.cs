@@ -6,6 +6,7 @@ internal sealed partial class MainWindow
     {
         yield return ("import",false,false,0,w=>w.AddProfile(0));
         yield return ("proxy",false,true,3,w=>w.Push(w.ProxySettings));
+        yield return ("diagnostics",true,true,3,w=>w.OpenDiagnostics(ComponentInfo.Inspect(w.kit,default)));
         yield return ("sources",true,true,0,w=>{w.PreviewSubscription();w.Go(0);});
         yield return ("history",false,false,0,w=>{
             var source=w.PreviewSubscription();

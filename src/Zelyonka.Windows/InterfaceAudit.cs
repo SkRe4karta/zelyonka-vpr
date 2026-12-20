@@ -221,6 +221,18 @@ internal sealed partial class MainWindow
         Click("Закрыть");app.Go(1);
         app.BackupState();Arrange();
         Expect("demo does not export secrets",app.modal.Visibility==Visibility.Visible&&Walk<TextBlock>(app.modal).Any(v=>v.Text=="Деморежим"));
+        app.Dismiss();app.Go(3);
+        var coreStates=ComponentInfo.Inspect(app.kit,default);
+        var lastStatus=new SessionStatus(ConnectionStage.Failed,"SENSITIVE_EXAMPLE","SENSITIVE_EXAMPLE");
+        app.Data.Profiles[0].Alias="SENSITIVE_EXAMPLE";
+        app.Data.Profiles[0].Notes="SENSITIVE_EXAMPLE";
+        app.Pref.ProxyPassword="SENSITIVE_EXAMPLE";
+        string report=ComponentInfo.Describe(app.Data,lastStatus,true,coreStates);
+        Expect("local report verifies all cores and excludes user data",
+            coreStates.Count==6&&coreStates.Values.All(x=>x==ComponentState.Verified)&&
+            !report.Contains("SENSITIVE_EXAMPLE")&&!report.Contains("example.org")&&!report.Contains("203.0.113"));
+        app.OpenDiagnostics(coreStates);
+        Click("Готово");
         app.CleanUp();
         return passed;
     }
