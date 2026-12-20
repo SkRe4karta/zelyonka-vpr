@@ -57,12 +57,16 @@ internal sealed partial class MainWindow
         Click("Сохранить");
         Expect("edit and favorite",app.Data.Pick(0) is {Title:"Edited sample",Favorite:true});
         app.Go(0);
-        app.EditProfile(app.Data.Pick(0)!);Click("DNS и параметры сети");
+        app.EditProfile(app.Data.Pick(0)!);
+        Find<ComboBox>(v=>v.Items.Count==3).SelectedIndex=2;
+        Click("DNS и параметры сети");
         Click("DNS over HTTPS и раздельный DNS");
         Find<TextBox>(v=>v.MaxLength==1024).Text="https://resolver.example.org/dns-query";
         Find<TextBox>(v=>v.MaxLength==20000).Text="org.example = 10.77.0.1";
         Click("Сохранить");
         Expect("save split DNS",app.Data.Pick(0) is {DnsHttps:"https://resolver.example.org/dns-query", SplitDns:"org.example = 10.77.0.1"});
+        Click("Сохранить");
+        Expect("nested editor preserves pending access choice and DNS",app.Data.Pick(0) is {Access:AccessMode.LocalProxy, SplitDns:"org.example = 10.77.0.1"});
         app.Go(3);app.OpenSettings(5);Click("Настроить приоритет");Click("Добавить правило");
         Find<TextBox>(v=>v.AcceptsReturn).Text="*.example.org\napi.example.net";
         Click("Готово");Click("Понизить приоритет");
@@ -102,6 +106,16 @@ internal sealed partial class MainWindow
         var checkedProfile=app.Data.Profiles.Single(p=>p.SubscriptionId==pending.Id);
         Expect("approve protected rules only",checkedProfile.CustomRules?.Items.Last().Action==PathChoice.Block &&
             checkedProfile.CustomRules.Items.All(x=>x.Value!="office.example.net") && app.Data.Rules.Items.Count==2);
+        for(int i=1;i<=2048;i++)app.Data.Profiles.Add(new Profile{Engine=Engine.Xray,Protocol="vless",Name=$"Node {i:0000}"});
+        app.ToggleWindow();app.Go(0);
+        Click("Следующая страница");
+        Expect("paging keeps rendered servers bounded",Walk<Button>(app.body).Count()<100);
+        Find<TextBox>(v=>AutomationProperties.GetName(v)=="Поиск по профилям").Text="Node 2048";
+        Click("Node 2048");
+        Expect("search reaches the last of 2048 imported servers",app.Data.Pick(0)?.Title=="Node 2048");
+        Click("Очистить поиск");Click("Только избранные");
+        Click("Edited sample");
+        Expect("favorites selection",app.Data.Pick(0)?.Favorite==true);
         app.CleanUp();
         return passed;
     }

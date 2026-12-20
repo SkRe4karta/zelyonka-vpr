@@ -25,9 +25,11 @@ internal sealed partial class MainWindow
         }
         return "";
     }
-    private static string Friendly(Profile p)
+    private string Friendly(Profile p)
     {
         var title=p.Title;
+        if(Pref.MaskHosts && p.Host.Length>0 && title.Contains(p.Host,StringComparison.OrdinalIgnoreCase))
+            title=title.Replace(p.Host,"••••",StringComparison.OrdinalIgnoreCase);
         if(title.Length>4 && char.IsHighSurrogate(title[0])&&char.IsHighSurrogate(title[2]) && Region(p)!="")
             title=title[4..].Trim();
         return title.Length==0?p.TypeLabel:title;
@@ -184,6 +186,8 @@ internal sealed partial class MainWindow
         return Frame(ProfileList(index,true),title.MarginOf(17,12,17,0),
             ActionButton(AddNames[index],()=>AddProfile(index),"plus","soft").MarginOf(18,9,18,14));
     }
+    private readonly string[] profileSearch=["","",""];
+    private readonly bool[] favoritesOnly=new bool[3];
     private FrameworkElement ProfileList(int index,bool compact=false)
     {
         var all=Data.Profiles.Where(p=>p.Tab==index&&!p.Archived).OrderByDescending(x=>Pref.ShowFavoritesFirst&&x.Favorite).ToList();
@@ -192,11 +196,29 @@ internal sealed partial class MainWindow
             IconButton("settings","Настройки протокола",()=>OpenSettings(index switch{0=>1,1=>3,_=>0})).MarginOf(7,0,0,0)));
         var top=V(compact?null:heading);
         var list=V();
-        var search=Search("Поиск по профилям",Filter);
-        top.AddViews(all.Count>=5?search.MarginOf(0,9,0,0):null);
+        var viewport=Scroll(list.MarginOf(19,1,15,6));
+        var pager=new Border();
+        int page=0;
+        const int pageSize=36;
+        var active=Data.Pick(index)?.Id;
+        if(all.Count<5){profileSearch[index]="";favoritesOnly[index]=false;}
+        var search=Search("Поиск по профилям",v=>{page=0;Filter(v);},profileSearch[index]);
+        var filterIcon=new Border();
+        void DrawFavorites()
+        {
+            bool only=favoritesOnly[index];
+            var button=IconButton(only?"starOn":"star",only?"Показать все профили":"Только избранные",()=>{
+                favoritesOnly[index]=!favoritesOnly[index];page=0;DrawFavorites();Filter(profileSearch[index]);
+            },only?"Accent":"Muted",18);
+            filterIcon.Child=button;
+        }
+        DrawFavorites();
+        top.AddViews(all.Count>=5?Between(search,filterIcon.MarginOf(6,0,0,0)).MarginOf(0,9,0,0):null,pager);
         void Filter(string query)
         {
-            list.Children.Clear();
+            profileSearch[index]=query;
+            list.Children.Clear();pager.Child=null;
+            viewport.ScrollToTop();
             if(all.Count==0)
             {
                 var outline=Card(Icon(TabIcons[index],28,"Accent"),"Tint",17,15).Centered();
@@ -210,10 +232,21 @@ internal sealed partial class MainWindow
                 if(index<2)prompt.AddViews(Gap(13),ActionButton("Открыть файл",()=>ImportFile(index),"file","text").Centered());
                 list.Children.Add(prompt);return;
             }
-            foreach(var p in all.Where(p=>p.Title.Contains(query,StringComparison.OrdinalIgnoreCase)||
-                Summary(p).Contains(query,StringComparison.OrdinalIgnoreCase)))
+            var matches=all.Where(p=>(!favoritesOnly[index]||p.Favorite)&&
+                (query.Length==0||Friendly(p).Contains(query,StringComparison.OrdinalIgnoreCase)||
+                Summary(p).Contains(query,StringComparison.OrdinalIgnoreCase))).ToList();
+            if(matches.Count>pageSize)
             {
-                bool selected=Data.Pick(index)?.Id==p.Id;
+                var previous=IconButton("back","Предыдущая страница",()=>{page--;Filter(query);});
+                var next=IconButton("next","Следующая страница",()=>{page++;Filter(query);});
+                previous.IsEnabled=page>0;
+                next.IsEnabled=(page+1)*pageSize<matches.Count;
+                pager.Child=Between(Detail($"{page*pageSize+1}–{Math.Min(matches.Count,(page+1)*pageSize)} из {matches.Count}").Centered(),
+                    next,previous).MarginOf(0,5,0,0);
+            }
+            foreach(var p in matches.Skip(page*pageSize).Take(pageSize))
+            {
+                bool selected=active==p.Id;
                 var select=ProfileButton(p,selected,()=>{
                     Data.Selected[index]=p.Id;Save();
                     if(compact)Back();else RenderBody();
@@ -224,8 +257,10 @@ internal sealed partial class MainWindow
             }
             if(list.Children.Count==0)list.AddViews(Detail("По этому запросу профилей нет.").MarginOf(4,10));
         }
-        Filter("");
-        return Frame(Scroll(list.MarginOf(19,1,15,6)),top.MarginOf(22,compact?9:20,19,12));
+        int initially=all.FindIndex(p=>p.Id==active);
+        if(initially>0&&profileSearch[index].Length==0&&!favoritesOnly[index])page=initially/pageSize;
+        Filter(profileSearch[index]);
+        return Frame(viewport,top.MarginOf(22,compact?9:20,19,12));
     }
     private Button ProfileButton(Profile p,bool chosen,Action click)
     {
@@ -236,17 +271,20 @@ internal sealed partial class MainWindow
         b.HorizontalContentAlignment=HorizontalAlignment.Stretch;b.Padding=new Thickness(12,10,12,10);
         if(chosen)b.BorderBrush=Ink("Ring");
         b.MinHeight=62;
-        System.Windows.Automation.AutomationProperties.SetName(b,p.Title);
+        System.Windows.Automation.AutomationProperties.SetName(b,Friendly(p));
         return b;
     }
-    private static Grid Search(string hint,Action<string> onText)
+    private static Grid Search(string hint,Action<string> onText,string initial="")
     {
-        var box=Box();box.Padding=new Thickness(34,8,10,8);
+        var box=Box(initial);box.Padding=new Thickness(34,8,31,8);
         System.Windows.Automation.AutomationProperties.SetName(box,hint);
         var icon=Icon("search",16,"Muted");icon.HorizontalAlignment=HorizontalAlignment.Left;icon.Margin=new Thickness(11,0,0,0);
         var placeholder=Txt(hint,13,"Muted");placeholder.IsHitTestVisible=false;placeholder.Margin=new Thickness(35,0,0,0);
-        box.TextChanged+=(_,_)=>{placeholder.ShowIf(box.Text.Length==0);onText(box.Text.Trim());};
-        return new Grid().AddViews(box,icon,placeholder);
+        var clear=IconButton("cross","Очистить поиск",()=>{box.Clear();box.Focus();},"Muted",13);
+        clear.HorizontalAlignment=HorizontalAlignment.Right;clear.Margin=new Thickness(0,0,2,0);
+        void Sync(){placeholder.ShowIf(box.Text.Length==0);clear.ShowIf(box.Text.Length!=0);}
+        Sync();box.TextChanged+=(_,_)=>{Sync();onText(box.Text.Trim());};
+        return new Grid().AddViews(box,icon,placeholder,clear);
     }
     private void JumpToActive()
     {

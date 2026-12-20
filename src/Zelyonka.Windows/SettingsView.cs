@@ -164,9 +164,7 @@ internal sealed partial class MainWindow
         {
             view.AddViews(Gap(9),Line(),Caption(title));
             if(profiles.Length==0)view.AddViews(Detail("Сохранённых профилей пока нет."));
-            else foreach(var p in profiles.Take(75))
-                view.AddViews(Row(Friendly(p),Summary(p),()=>choose(p),Sections[index].Glyph),Line());
-            if(profiles.Length>75)view.AddViews(Row("Все профили","Открыть список с поиском",()=>Go(profiles[0].Tab),"search"));
+            else view.AddViews(ProfileRows(profiles,p=>Row(Friendly(p),Summary(p),()=>choose(p),Sections[index].Glyph)));
         }
         Show(0);
         return V(segment,Gap(14),area);
@@ -200,9 +198,8 @@ internal sealed partial class MainWindow
             Gap(10),ActionButton("Настроить приоритет",()=>OpenRules(),"routes")),"Tint",12,15),Gap(9),
             Row("Проверить маршрут","Приложение, домен, IP и порт",()=>TestRoute(Data.Rules,null),"search"),Line(),
             Caption("Правила профиля"));
-        foreach(var p in Data.Profiles.Where(p=>!p.Archived).Take(100))
-            group.AddViews(Row(Friendly(p),p.TypeLabel+"  ·  "+(p.CustomRules==null?"Общий набор":"Собственные правила"),
-                ()=>OpenRules(p.Id),TabIcons[p.Tab]),Line());
+        group.AddViews(ProfileRows(Data.Profiles.Where(p=>!p.Archived),p=>Row(Friendly(p),
+            p.TypeLabel+"  ·  "+(p.CustomRules==null?"Общий набор":"Собственные правила"),()=>OpenRules(p.Id),TabIcons[p.Tab])));
         if(!Data.Profiles.Any(p=>!p.Archived))group.AddViews(Detail("После добавления профиля для него можно создать свой набор."));
         return group;
     }
@@ -269,8 +266,30 @@ internal sealed partial class MainWindow
             Caption("Архив профилей"));
         var archived=Data.Profiles.Where(p=>p.Archived).ToList();
         if(archived.Count==0)group.AddViews(Detail("Здесь появятся скрытые или удалённые поставщиком узлы."));
-        foreach(var p in archived)group.AddViews(Row(p.Title,p.TypeLabel,()=>EditProfile(p),TabIcons[p.Tab]),Line());
+        group.AddViews(ProfileRows(archived,p=>Row(Friendly(p),p.TypeLabel,()=>EditProfile(p),TabIcons[p.Tab])));
         return group;
+    }
+    private StackPanel ProfileRows(IEnumerable<Profile> profiles,Func<Profile,FrameworkElement> create)
+    {
+        var all=profiles.ToList();
+        var rows=V();
+        void Show(string query,int page)
+        {
+            rows.Children.Clear();
+            var matches=all.Where(p=>Friendly(p).Contains(query,StringComparison.OrdinalIgnoreCase)||
+                p.TypeLabel.Contains(query,StringComparison.OrdinalIgnoreCase)).ToList();
+            if(matches.Count>24)
+            {
+                var back=IconButton("back","Предыдущая страница",()=>Show(query,page-1));
+                var next=IconButton("next","Следующая страница",()=>Show(query,page+1));
+                next.IsEnabled=(page+1)*24<matches.Count;back.IsEnabled=page>0;
+                rows.AddViews(Between(Detail($"{page*24+1}–{Math.Min(matches.Count,(page+1)*24)} из {matches.Count}").Centered(),next,back));
+            }
+            foreach(var p in matches.Skip(page*24).Take(24))rows.AddViews(create(p),Line());
+            if(all.Count!=0&&matches.Count==0)rows.AddViews(Detail("По этому запросу профилей нет.").MarginOf(3,10));
+        }
+        Show("",0);
+        return V(all.Count>8?Search("Поиск по профилям",v=>Show(v,0)):null,rows);
     }
     private void BackupState()
     {

@@ -16,7 +16,8 @@ internal sealed partial class MainWindow
     private void EditProfile(Profile item)
     {
         if(item.Id==session.ProfileId){Toast("Остановите подключение перед изменением активного профиля.",true);return;}
-        Push(()=>ProfilePage(item.Id));
+        var edits=new ProfileEdits(item);
+        Push(()=>ProfilePage(item.Id,edits));
     }
     private void Replace(Profile draft,string message="Настройки сохранены.")
     {
@@ -28,16 +29,31 @@ internal sealed partial class MainWindow
         Back();Toast(message);
     }
 
-    private FrameworkElement ProfilePage(Guid id)
+    private sealed class ProfileEdits(Profile original)
+    {
+        internal string Title=original.Title,City=original.City,Region=original.Region,Notes=original.Notes;
+        internal bool Favorite=original.Favorite;
+        internal AccessMode Access=original.Access;
+        internal int Pane;
+    }
+
+    private FrameworkElement ProfilePage(Guid id,ProfileEdits edits)
     {
         var p=Data.Profiles.Single(x=>x.Id==id);
         var draft=Data.Copy(p);
-        var name=Box(p.Title,128);
-        var fav=Switch("Избранное",p.Favorite);
-        var region=Select(Regions.Keys.ToList().IndexOf(p.Region),Regions.Values.ToArray());
-        var city=Box(p.City,70);
-        var notes=Box(p.Notes,1500,true);notes.Height=70;
-        var access=Select((int)p.Access,AccessNames);
+        var name=Box(edits.Title,128);
+        var fav=Switch("Избранное",edits.Favorite);
+        var region=Select(Regions.Keys.ToList().IndexOf(edits.Region),Regions.Values.ToArray());
+        var city=Box(edits.City,70);
+        var notes=Box(edits.Notes,1500,true);notes.Height=70;
+        var access=Select((int)edits.Access,AccessNames);
+        name.TextChanged+=(_,_)=>edits.Title=name.Text;
+        fav.Checked+=(_,_)=>edits.Favorite=true;
+        fav.Unchecked+=(_,_)=>edits.Favorite=false;
+        region.SelectionChanged+=(_,_)=>edits.Region=Regions.Keys.ElementAt(region.SelectedIndex);
+        city.TextChanged+=(_,_)=>edits.City=city.Text;
+        notes.TextChanged+=(_,_)=>edits.Notes=notes.Text;
+        access.SelectionChanged+=(_,_)=>edits.Access=(AccessMode)access.SelectedIndex;
         var description=Detail("");
         void Coverage()=>description.Text=access.SelectedIndex switch
         {
@@ -59,7 +75,7 @@ internal sealed partial class MainWindow
                 ()=>{if(p.Engine==Engine.OlcRtc)EditRtc(p);else Push(()=>p.Engine==Engine.Xray?XrayPage(id):WirePage(id));},TabIcons[p.Tab],"line"));
         if(p.ServerId is {} serverId && Data.Servers.FirstOrDefault(x=>x.Id==serverId) is {} host)
         {
-            network.AddViews(Gap(7),Row("VPS · "+host.Name,"Отпечаток SSH, смена адреса",()=>OpenSettings(7),"node","line"));
+            network.AddViews(Gap(7),Row("VPS · "+host.Name,"Отпечаток SSH, смена адреса",()=>Keep(()=>HostForm(host)),"node","line"));
             if(p.Managed)network.AddViews(Gap(8),Pair(ActionButton("Статус",()=>Manage(p,HostAction.Status),"info","soft"),
                 ActionButton("Перезапуск",()=>Manage(p,HostAction.Restart),"refresh","soft")));
         }
@@ -78,10 +94,11 @@ internal sealed partial class MainWindow
         var panes=new[]{network,metadata,actions};
         void Show(int i)
         {
+            edits.Pane=i;
             content.Child=panes[i];
             segment.Child=Segments(["Подключение","Профиль","Действия"],i,Show);
         }
-        Show(0);
+        Show(edits.Pane);
         void SaveForm()
         {
             string newName=Validate.Text(name.Text,"Название");
