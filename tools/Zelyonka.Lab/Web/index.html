@@ -42,7 +42,7 @@
 <p>На время теста весь внешний трафик IPv4 ноутбука пойдёт через выбранный VPN. Включатся Wintun и WFP. Локальная сеть останется доступна. Отключение по таймеру или при завершении проверки.</p>
 <label><input id="live" type="checkbox"> Разрешаю временно изменить сеть ноутбука для одного теста</label>
 <div class="actions"><button data-run="live-wg">VPN WireGuard</button><button data-run="live-awg">VPN AmneziaWG</button><button data-run="live-rtc">VPN Телемост</button><button data-run="live-xray">VPN Xray из подписки</button></div>
-<p>Для нового режима сначала запустите гостя на VPS. Нагрузочный тест дополнительно скачает 1344 КиБ, отправит 32 КиБ нулевых данных в Cloudflare и проверит HTTPS у Google.</p>
+<p>Для нового режима сначала запустите гостя на VPS. Нагрузочный тест проверит UDP через адаптер запросом example.org к 1.1.1.1, скачает 1344 КиБ, отправит 32 КиБ нулевых данных в Cloudflare и проверит HTTPS у Google.</p>
 <div class="actions"><button data-run="live-guest">VPN Телемост + WireGuard</button><button data-run="live-transfer">Нагрузка через Телемост</button></div>
 <output role="status"></output>
 </section>

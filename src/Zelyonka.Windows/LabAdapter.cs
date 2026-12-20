@@ -90,9 +90,21 @@ internal static class LabAdapter
                     log.WriteLine($"dns={Convert.ToInt32(resolved)} stable={Convert.ToInt32(stable)}");
                     if (exitOk && resolved && stable)
                     {
-                        result = transfer ? 50 : 0;
-                        if (transfer && await Transfer(log, () => Route("1.1.1.1") == index && Route("9.9.9.9") == index &&
-                            !run.IsCompleted && failure == null, ip, end.Token)) result = 0;
+                        if (!transfer) result = 0;
+                        else
+                        {
+                            bool Routed() => Route("1.1.1.1") == index && Route("9.9.9.9") == index &&
+                                !run.IsCompleted && failure == null;
+                            result = 51;
+                            var source = adapter.GetIPProperties().UnicastAddresses.Single(a =>
+                                a.Address.AddressFamily == AddressFamily.InterNetwork &&
+                                a.DuplicateAddressDetectionState == DuplicateAddressDetectionState.Preferred);
+                            if (await LabDns.Probe(source.Address, Routed, log, end.Token))
+                            {
+                                result = 50;
+                                if (await Transfer(log, Routed, ip, end.Token)) result = 0;
+                            }
+                        }
                     }
                 }
             }

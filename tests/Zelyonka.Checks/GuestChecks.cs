@@ -3,11 +3,38 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json.Nodes;
 using Zelyonka.Core;
+using Zelyonka.Windows;
 
 static partial class Checks
 {
     static void GuestChecks(Server host, string[] args, string fixture)
     {
+        Check("The UDP lab check requires a complete matching DNS reply and an active route", () =>
+        {
+            var question = LabDns.Question();
+            byte[] answer = [.. question, 0xC0, 12, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4, 192, 0, 2, 1];
+            answer[2] = 0x81;
+            answer[3] = 0x80;
+            answer[7] = 1;
+            Expect(LabDns.Matches(question, answer));
+            Expect(LabDns.Matches(question, [.. answer[..29], .. question[12..25], .. answer[31..]]));
+            foreach (int i in new[] { 0, 1, 3, 5, 7, 16, 26, 29, 30, 32, 34, 40 })
+            {
+                var invalid = answer.ToArray();
+                invalid[i] ^= 1;
+                Expect(!LabDns.Matches(question, invalid));
+            }
+            foreach (byte flags in new byte[] { 0x01, 0x83, 0x89 })
+            {
+                var invalid = answer.ToArray();
+                invalid[2] = flags;
+                Expect(!LabDns.Matches(question, invalid));
+            }
+            for (int n = 0; n < answer.Length; n++) Expect(!LabDns.Matches(question, answer.AsSpan(0, n)));
+            Expect(!LabDns.Matches(question, [.. answer, .. new byte[512]]));
+            Expect(!LabDns.Probe(System.Net.IPAddress.Parse("192.0.2.1"), () => false, TextWriter.Null,
+                CancellationToken.None).GetAwaiter().GetResult());
+        });
         var wire = ProvisionPlan.Prepare(host, new DeployChoice { Engine = Engine.WireGuard, Name = "WireGuard", Port = 51922 }).Profile;
         ManagedService.Reconcile(wire, new ServiceReport(true, wire.ServiceDigest));
         var input = new DeployChoice
