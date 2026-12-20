@@ -51,7 +51,9 @@ static partial class Checks
             Expect(root["inbounds"]![0]!["protocol"]!.ToString()=="tun");
             Expect(root["inbounds"]![0]!["sniffing"]!["enabled"]!.GetValue<bool>());
             Expect(rules[2]!["process"]!=null && rules[3]!["ip"]!=null && rules[4]!["domain"]!=null);
-            Expect(rules[4]!["process"]!=null && rules[4]!["ip"]!=null && rules[5]!["outboundTag"]!.ToString()=="block");
+            Expect(rules[4]!["process"]!=null && rules[4]!["ip"]!=null && rules[4]!["port"]!.ToString()=="80-443");
+            Expect(rules[5]!["process"]!=null && rules[5]!["ip"]==null && rules[5]!["port"]!.ToString()=="1-79,444-65535");
+            Expect(rules[6]!["network"]!.ToString()=="udp" && rules[6]!["ip"]==null && rules[7]!["outboundTag"]!.ToString()=="block");
             policy.Mode=TrafficMode.Only;
             var guarded=JsonNode.Parse(XrayConfig.Build(first,settings,policy))!;
             Expect(guarded["outbounds"]![0]!["tag"]!.ToString()=="block");

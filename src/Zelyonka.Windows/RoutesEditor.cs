@@ -225,7 +225,7 @@ internal sealed partial class MainWindow
     private void TestRoute(RoutingPolicy policy,Profile? p)
     {
         var app=Box("",1024);var domain=Box();var address=Box();var protocol=Select(0,"TCP","UDP");var port=Box("443",5);
-        var lost=Select(0,"Сеанс активен","Сервер недоступен","Ядро перезапускается");
+        var lost=Select(0,"Сеанс активен","Сервер недоступен, ядро работает","Ядро перезапускается");
         var result=new Border();
         void Test()
         {

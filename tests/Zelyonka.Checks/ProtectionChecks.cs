@@ -51,7 +51,56 @@ static partial class Checks
             ]};
             Expect(GuardRules.ProvenBypass(policy,false).Count()==2);
             policy.Items[2].PortRange="443-450";
-            Expect(GuardRules.ProvenBypass(policy,false).Count()==1);
+            var allowed=GuardRules.ProvenBypass(policy,false).ToArray();
+            Expect(allowed.Length==2&&allowed[1].PortRange=="444-450");
+        });
+        Check("A TCP domain rule never requires domain evidence for unrelated UDP and ports",()=>
+        {
+            var policy=new RoutingPolicy{Mode=TrafficMode.Only,Items=[
+                new(){Kind=RuleKind.Domain,Value="test.example",Transport="tcp",PortRange="443",Action=PathChoice.Tunnel}
+            ]};
+            var p=XrayImport.Parse(Vless).Profiles.Single();p.Access=AccessMode.LocalProxy;
+            var cfg=JsonNode.Parse(XrayConfig.Build(p,new Preferences(),policy))!;
+            var results=cfg["routing"]!["rules"]!.AsArray().Where(o=>o!["outboundTag"]!.ToString()=="direct").ToArray();
+            Expect(results.Length==3);
+            Expect(results.Any(o=>o!["domain"]==null&&o["network"]!.ToString()=="udp"&&o["port"]==null));
+            Expect(results.Any(o=>o!["domain"]==null&&o["network"]!.ToString()=="tcp"&&o["port"]!.ToString()=="1-442,444-65535"));
+            Expect(results.Any(o=>o!["domain"]!=null&&o["network"]!.ToString()=="tcp"&&o["port"]!.ToString()=="443"));
+        });
+        Check("Overlapping requirements partition TCP and UDP without holes",()=>
+        {
+            var blockers=new List<RouteRule>{
+                new(){Kind=RuleKind.Application,Transport="tcp",PortRange="300-410"},
+                new(){Kind=RuleKind.Network,Transport="udp",PortRange="1-560"},
+                new(){Kind=RuleKind.DomainTree,PortRange="325-450"},
+                new(){Kind=RuleKind.Domain,Transport="tcp",PortRange="350-600"},
+                new(){Kind=RuleKind.Application,Transport="tcp",PortRange="400-501"}
+            };
+            var parts=RouteSlices.Split("","300-605",blockers).ToArray();
+            foreach(var proto in new[]{"tcp","udp"})
+            for(int port=300;port<=605;port++)
+            {
+                var part=parts.Single(s=>(s.Transport==""||s.Transport==proto)&&port>=s.Low&&port<=s.High);
+                var expected=Evidence.None;
+                foreach(var rule in blockers)
+                {
+                    if(rule.Transport!=""&&rule.Transport!=proto)continue;
+                    var (low,high)=rule.Ports();
+                    if(port>=low&&port<=high)expected|=RouteSlices.Kind(rule);
+                }
+                Expect(part.Needs==expected);
+            }
+        });
+        Check("Core recovery and a failed upstream have distinct routing outcomes",()=>
+        {
+            var flow=new Traffic(null,null,IPAddress.Parse("192.0.2.1"),"tcp",443);
+            var p=XrayImport.Parse(Vless).Profiles.Single();
+            var policy=new RoutingPolicy{OnFailure=FailPolicy.Off};
+            Expect(RoutePreview.Evaluate(new(),policy,p,flow,PreviewStage.ServerUnavailable).Route==PathChoice.Block);
+            Expect(RoutePreview.Evaluate(new(),policy,p,flow,PreviewStage.Restarting).Route==PathChoice.Direct);
+            policy.Mode=TrafficMode.Only;policy.OnFailure=FailPolicy.Strict;
+            Expect(RoutePreview.Evaluate(new(),policy,p,flow,PreviewStage.ServerUnavailable).Route==PathChoice.Direct);
+            Expect(RoutePreview.Evaluate(new(),policy,p,flow,PreviewStage.Restarting).Route==PathChoice.Block);
         });
         Check("Blocked UDP cannot bypass an RTC profile in Only mode",()=>
         {

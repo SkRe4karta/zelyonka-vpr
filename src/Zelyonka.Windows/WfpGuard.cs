@@ -41,7 +41,8 @@ internal sealed class WfpGuard : IDisposable
             {
                 var layer=new Sublayer{Key=subLayer,Display=new Display{Name=label},Weight=0x7000};
                 Check(FwpmSubLayerAdd0(engine,ref layer,0));
-                var bypass=GuardRules.ProvenBypass(policy,settings.AllowLan).ToArray();
+                var bypass=GuardRules.ProvenBypass(policy,settings.AllowLan).Take(2049).ToArray();
+                if(bypass.Length>2048)throw new ClientException("Слишком много исключений для защиты при обрыве. Объедините диапазоны портов.");
                 foreach(var family in new[]{Connect4,Connect6})
                 {
                     bool v6=family==Connect6;

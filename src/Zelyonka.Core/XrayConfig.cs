@@ -100,23 +100,31 @@ public static class XrayConfig
             action!=PathChoice.Block && (prior.Action==PathChoice.Block || prior.Action==PathChoice.Tunnel && action==PathChoice.Direct);
         // A missing SNI, PID or destination must never turn a protected higher-priority
         // match into direct access. Ask for the missing evidence, then fail closed.
+        int intervals=0;
         void CheckedRule(JsonObject candidate,PathChoice action,RouteRule? trigger=null,bool last=false)
         {
-            var proof=(JsonObject)candidate.DeepClone();
+            if(prior.Count==0 || action==PathChoice.Block){rules.Add(candidate);return;}
+            var known=candidate.ContainsKey("ip")?Evidence.Address:candidate.ContainsKey("process")?Evidence.Process:
+                candidate.ContainsKey("domain")?Evidence.Domain:Evidence.None;
+            var earlier=prior.Where(p=>NeedsEvidence(p,action)&&RouteSlices.Kind(p)!=known);
+            var slices=RouteSlices.Split(trigger?.Transport??"",trigger?.PortRange??"",earlier);
             bool additional=false;
-            foreach(var earlier in prior)
+            foreach(var group in slices.GroupBy(s=>(s.Needs,s.Transport)).OrderByDescending(g=>(int)g.Key.Needs))
             {
-                if(!NeedsEvidence(earlier,action) || trigger!=null&&GuardRules.Disjoint(earlier,trigger))continue;
-                string key=earlier.Kind switch{RuleKind.Application=>"process",RuleKind.Network=>"ip",_=>"domain"};
-                if(proof.ContainsKey(key))continue;
-                additional=true;
-                proof[key]=key switch{
-                    "process"=>Node(Enumerable.Range('A',26).Select(n=>((char)n)+":/").ToArray()),
-                    "ip"=>new JsonArray("0.0.0.0/0","::/0"),
-                    _=>new JsonArray("regexp:^.+$")
-                };
+                if((intervals+=group.Count())>65536 || rules.Count>8192)
+                    throw new ClientException("Слишком много пересекающихся условий портов. Объедините смежные правила.");
+                var proof=(JsonObject)candidate.DeepClone();
+                var (needs,network)=group.Key;
+                additional|=needs!=Evidence.None;
+                if(network.Length!=0)proof["network"]=network;
+                string ports=string.Join(",",group.Select(s=>s.Ports));
+                if(ports.Length!=0)proof["port"]=ports;
+                if(needs.HasFlag(Evidence.Process))
+                    proof["process"]=Node(Enumerable.Range('A',26).Select(n=>((char)n)+":/").ToArray());
+                if(needs.HasFlag(Evidence.Address))proof["ip"]=new JsonArray("0.0.0.0/0","::/0");
+                if(needs.HasFlag(Evidence.Domain))proof["domain"]=new JsonArray("regexp:^.+$");
+                rules.Add(proof);
             }
-            rules.Add(proof);
             if(additional&&!last){candidate["outboundTag"]="block";rules.Add(candidate);}
         }
         foreach(var item in selected)

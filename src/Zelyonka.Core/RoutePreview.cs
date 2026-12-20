@@ -38,7 +38,13 @@ public static class RoutePreview
                 : "DNS на порту 53 направляется в туннель до обработки пользовательских правил.");
         }
         var allowed = profile?.Tab==1 ? WireConfig.Parse(profile.Payload).Allowed.ToArray() : null;
-        var answer = policy.Decide(flow,lost,allowed,settings.AllowLan);
+        // Server reachability does not remove a working adapter, and does
+        // not cause Xray to replace the selected outbound with freedom.
+        var answer = policy.Decide(flow,false,allowed,settings.AllowLan);
+        if(lost && answer.Route==PathChoice.Tunnel)
+            return new(PathChoice.Block,"Сервер недоступен. Ядро не переводит этот запрос на прямой выход.",answer.Rule);
+        if(lost && answer.Route==PathChoice.Direct)
+            return new(PathChoice.Direct,"Ядро работает и сохраняет прямой маршрут. "+answer.Reason,answer.Rule);
         if (answer.Route == PathChoice.Tunnel && flow.Transport == "udp" &&
             (profile?.NodeTcpOnly == true || profile?.Engine == Engine.OlcRtc && profile.Rtc?.Udp != true))
             return new(PathChoice.Block,"Профиль разрешает только TCP. Прямой выход для этого потока закрыт.",answer.Rule);

@@ -16,7 +16,13 @@ public static class GuardRules
             rule.Normalize();
             if(rule.Action!=PathChoice.Direct){earlier.Add(rule);continue;}
             if(rule.Kind is not(RuleKind.Application or RuleKind.Network))continue;
-            if(earlier.All(previous=>Disjoint(previous,rule)))yield return rule;
+            var overlaps=earlier.Where(previous=>!Disjoint(previous,rule));
+            foreach(var part in RouteSlices.Split(rule.Transport,rule.PortRange,overlaps))
+            {
+                if(part.Needs!=Evidence.None)continue;
+                yield return new RouteRule{Id=rule.Id,Kind=rule.Kind,Action=PathChoice.Direct,Value=rule.Value,
+                    Transport=part.Transport,PortRange=part.Ports};
+            }
         }
     }
 
