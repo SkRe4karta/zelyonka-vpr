@@ -4,6 +4,58 @@ static partial class Checks
 {
     static void SubscriptionChecks()
     {
+        Check("Subscription credential rotation cannot steal an unchanged neighbour's policy",()=>
+        {
+            var state=new ClientState();var source=new Subscription();
+            var other=Vless.Replace("12345678","12345679");
+            var rotated=Vless.Replace("12345678","12345670");
+            Subscriptions.Merge(state,source,XrayImport.Parse(Vless+"\n"+other));
+            var one=state.Profiles[0];var two=state.Profiles[1];
+            one.Alias="Laptop";two.CustomRules=new RoutingPolicy{Mode=TrafficMode.Only};
+            var stats=Subscriptions.Merge(state,source,XrayImport.Parse(rotated+"\n"+Vless));
+            Expect(stats is {Added:0,Updated:1,Archived:0} && one.Payload.Contains("12345678") && one.Alias=="Laptop");
+            Expect(two.Payload.Contains("12345670") && two.CustomRules?.Mode==TrafficMode.Only);
+        });
+        Check("A unique address change preserves the profile and a manual archive remains hidden",()=>
+        {
+            var state=new ClientState();var source=new Subscription();
+            Subscriptions.Merge(state,source,XrayImport.Parse(Vless));
+            var original=state.Profiles[0];original.Alias="Work";
+            var moved=Vless.Replace("vpn.example.org","vpn2.example.org");
+            Subscriptions.Merge(state,source,XrayImport.Parse(moved));
+            Expect(state.Profiles.Count==1 && state.Pick(0)?.Id==original.Id && original.Host=="vpn2.example.org" && original.Title=="Work");
+            original.ArchivedByUser=original.Archived=true;
+            Subscriptions.Merge(state,source,XrayImport.Parse(moved));
+            Expect(state.Pick(0)==null && original.Archived && !state.Selected.ContainsKey(0));
+        });
+        Check("Ambiguous node rotations do not transfer local overrides",()=>
+        {
+            var state=new ClientState();var source=new Subscription();
+            string Entry(int i)=>Vless.Replace("12345678","1234567"+i);
+            Subscriptions.Merge(state,source,XrayImport.Parse(Entry(0)+"\n"+Entry(1)));
+            state.Profiles[0].Alias="Legacy";
+            var stats=Subscriptions.Merge(state,source,XrayImport.Parse(Entry(2)+"\n"+Entry(3)));
+            Expect(stats is {Added:2,Archived:2} && state.Profiles.Where(p=>!p.Archived).All(p=>p.Alias.Length==0));
+        });
+        Check("Skipped nodes preserve older entries independently of visible warnings",()=>
+        {
+            var state=new ClientState();var source=new Subscription();
+            Subscriptions.Merge(state,source,XrayImport.Parse(Vless));
+            var partial=XrayImport.Parse(Trojan+"\n"+Vless.Replace("tls","none"));
+            Expect(partial.RejectedNodes>0);
+            partial.Warnings.Clear();
+            var result=Subscriptions.Merge(state,source,partial);
+            Expect(result.Archived==0 && state.Profiles.Count==2);
+        });
+        Check("2048 reordered nodes keep their original profile IDs",()=>
+        {
+            var state=new ClientState();var source=new Subscription();
+            string[] nodes=Enumerable.Range(1,2048).Select(i=>Vless.Replace("vpn.example.org",$"n{i}.example.org")).ToArray();
+            Subscriptions.Merge(state,source,XrayImport.Parse(string.Join("\n",nodes)));
+            var keys=state.Profiles.ToDictionary(x=>x.Host,x=>x.Id);
+            var stats=Subscriptions.Merge(state,source,XrayImport.Parse(string.Join("\n",nodes.Reverse())));
+            Expect(keys.Count==2048&&stats is {Added:0,Archived:0,Updated:0}&&state.Profiles.All(x=>x.Id==keys[x.Host]));
+        });
         Check("Subscription preview cannot change routes or DNS",()=>
         {
             var state=new ClientState();

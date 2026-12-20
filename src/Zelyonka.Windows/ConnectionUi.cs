@@ -50,38 +50,41 @@ internal sealed partial class MainWindow
     }
     private void Disconnect()
     {
-        if(session.Busy&&session.Stage!=ConnectionStage.Stopping)session.Stop();
+        session.Stop();
     }
     private void SessionChanged()
     {
         if(lifetime.IsCancellationRequested)return;
-        var status=session.Caption;
-        Log(status+(session.Error!=null?" · "+session.Error:""));
+        var state=session.Status;
+        var status=state.Caption;
+        Log(status+(state.Error!=null?" · "+state.Error:""));
         if(pages.Count==0 && tab<3)RenderBody();
         if(tray!=null)tray.Text="zelyonka vpr · "+status;
-        if(session.Stage==ConnectionStage.Running && Pref.MinimizeOnConnect)WindowState=WindowState.Minimized;
-        if(session.Error is {} problem)
+        if(state.Stage==ConnectionStage.Running && Pref.MinimizeOnConnect)WindowState=WindowState.Minimized;
+        if(state.Error is {} problem)
         {
             Toast(problem,true);
             if(Pref.ShowNotifications&&tray!=null)tray.ShowBalloonTip(4000,"zelyonka vpr",problem,Forms.ToolTipIcon.Warning);
         }
-        if(session.Stage==ConnectionStage.Failed&&!IsVisible)Reveal();
+        if(state.Stage==ConnectionStage.Failed&&!IsVisible)Reveal();
     }
     private void Tick()
     {
         MaybeUpdate();
-        if(session.Stage!=ConnectionStage.Running||session.Since==null||counters==null||!counters.IsVisible)return;
-        var elapsed=DateTimeOffset.UtcNow-session.Since.Value;
+        var state=session.Status;
+        if(state.Stage!=ConnectionStage.Running||state.Since is not {} since||counters==null||!counters.IsVisible)return;
+        var elapsed=DateTimeOffset.UtcNow-since;
+        if(elapsed<TimeSpan.Zero)elapsed=TimeSpan.Zero;
         string time=$"{(int)elapsed.TotalHours:00}:{elapsed.Minutes:00}:{elapsed.Seconds:00}";
         string text=time;
         try
         {
-            if(session.Access==AccessMode.Adapter&&Data.Profiles.FirstOrDefault(x=>x.Id==session.ProfileId) is {} p)
+            if(state.Access==AccessMode.Adapter&&Data.Profiles.FirstOrDefault(x=>x.Id==state.ProfileId) is {} p)
             {
                 if(TransportHost.FindAdapter(p.TunnelName)?.GetIPStatistics() is {} stats)
                     text+="   ↓ "+SizeText(stats.BytesReceived)+"   ↑ "+SizeText(stats.BytesSent);
             }
-            else text+="  ·  127.0.0.1:"+session.Port;
+            else text+="  ·  127.0.0.1:"+state.Port;
         }
         catch(NetworkInformationException){}
         counters.Text=text;

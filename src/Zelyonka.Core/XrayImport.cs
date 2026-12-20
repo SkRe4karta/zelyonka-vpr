@@ -11,6 +11,7 @@ public sealed class ImportResult
 {
     public List<Profile> Profiles { get; } = [];
     public List<string> Warnings { get; } = [];
+    public int RejectedNodes { get; internal set; }
     public List<PolicyProposal> Proposals { get; } = [];
     public void Warn(string message)
     {
@@ -49,7 +50,7 @@ public static partial class XrayImport
             raw = Validate.Decode64(raw).Trim().TrimStart('\uFEFF');
         if(raw.Length==0) throw new ClientException("Список серверов пуст.");
         var result = new ImportResult();
-        var seen = new HashSet<string>();
+        var seen = new Dictionary<string,Profile>(StringComparer.Ordinal);
         int count = 0;
         void Node(Func<Profile> make)
         {
@@ -57,13 +58,12 @@ public static partial class XrayImport
             try
             {
                 var profile = make();
-                if (seen.Add(Digest(profile.Payload))) result.Profiles.Add(profile);
-                else if (profile.NodeTcpOnly)
-                    result.Profiles.First(p=>p.Payload==profile.Payload).NodeTcpOnly=true;
+                if (seen.TryAdd(profile.Payload,profile)) result.Profiles.Add(profile);
+                else if (profile.NodeTcpOnly)seen[profile.Payload].NodeTcpOnly=true;
             }
-            catch (ClientException err) { result.Warn($"Узел {count}. {err.Message}"); }
+            catch (ClientException err) { result.RejectedNodes++;result.Warn($"Узел {count}. {err.Message}"); }
             catch (Exception e) when (e is ArgumentException or FormatException or InvalidOperationException or JsonException or OverflowException)
-            { result.Warn($"Узел {count}. Проверьте формат и обязательные поля."); }
+            { result.RejectedNodes++;result.Warn($"Узел {count}. Проверьте формат и обязательные поля."); }
         }
         try
         {

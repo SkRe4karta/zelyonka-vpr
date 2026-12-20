@@ -87,7 +87,10 @@ internal sealed partial class MainWindow
         if(p.Engine==Engine.OlcRtc)actions.AddViews(Gap(7),Row("Экспорт для сервера","Конфигурация olcRTC с ключом встречи",()=>ExportRtc(p),"file","line"));
         actions.AddViews(Gap(15),ActionButton(p.Archived?"Восстановить":"Переместить в архив",()=>
         {
-            Commit(state=>state.Profiles.Single(x=>x.Id==id).Archived=!p.Archived);
+            Commit(state=>{
+                var item=state.Profiles.Single(x=>x.Id==id);
+                item.ArchivedByUser=item.Archived=!p.Archived;
+            });
             Go(p.Tab);Toast(p.Archived?"Профиль восстановлен.":"Профиль в архиве.");
         },"folder","soft"),Gap(8),ActionButton("Удалить профиль",()=>DeleteProfile(p),"remove","danger"));
         var content=new Border();var segment=new Border();
@@ -114,7 +117,7 @@ internal sealed partial class MainWindow
     private void Clone(Profile p)
     {
         var copy=Data.Copy(p);copy.Id=Guid.NewGuid();copy.Alias=Friendly(p)+" · копия";
-        copy.ServerId=copy.SubscriptionId=null;copy.Managed=copy.PendingInstall=copy.UseServerAddress=copy.Archived=copy.Favorite=false;
+        copy.ServerId=copy.SubscriptionId=null;copy.Managed=copy.PendingInstall=copy.UseServerAddress=copy.ArchivedByUser=copy.Archived=copy.Favorite=false;
         copy.Created=DateTimeOffset.UtcNow;copy.SourceId="";
         Commit(s=>s.Add(copy));Go(copy.Tab);EditProfile(copy);
     }

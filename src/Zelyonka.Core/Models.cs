@@ -100,6 +100,7 @@ public sealed class Profile
     public string Payload { get; set; } = "";
     public bool Favorite { get; set; }
     public bool Archived { get; set; }
+    public bool ArchivedByUser { get; set; }
     public bool UseServerAddress { get; set; }
     public bool Managed { get; set; }
     public bool PendingInstall { get; set; }

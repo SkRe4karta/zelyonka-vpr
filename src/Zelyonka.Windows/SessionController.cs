@@ -7,65 +7,82 @@ using System.Text.Json;
 
 namespace Zelyonka.Windows;
 
+internal sealed record SessionStatus(ConnectionStage Stage,string Caption,string? Error=null,Guid? ProfileId=null,
+    AccessMode Access=AccessMode.Adapter,int Port=0,DateTimeOffset? Since=null)
+{
+    internal bool Busy=>ProfileId.HasValue;
+}
+
 internal sealed class SessionController:IDisposable
 {
     internal event Action? Changed;
     private readonly object gate=new();
     private CancellationTokenSource? active;
     private Task? pending;
-    internal bool Busy=>active!=null;
-    internal ConnectionStage Stage {get;private set;}
-    internal string Caption {get;private set;}="Отключено";
-    internal Guid? ProfileId {get;private set;}
-    internal string? Error {get;private set;}
-    internal DateTimeOffset? Since {get;private set;}
-    internal AccessMode Access {get;private set;}
-    internal int Port {get;private set;}
+    // IPC runs on the pool. Publish all related values in a single reference
+    // so the UI never reads a torn Guid or a half-updated DateTimeOffset.
+    private volatile SessionStatus current=new(ConnectionStage.Idle,"Отключено");
+    internal SessionStatus Status=>current;
+    internal bool Busy=>current.Busy;
+    internal Guid? ProfileId=>current.ProfileId;
     internal bool RecoverProxy()=>SystemProxy.Recover();
 
     internal void Start(Profile profile,Preferences settings,RoutingPolicy policy)
     {
-        if(Busy)throw new ClientException("Уже есть активное подключение.");
-        active=new CancellationTokenSource();
-        var token=active.Token;
-        var request=new SessionRequest(profile,settings,policy,false);
-        Access=profile.Access;Port=settings.LocalPort;ProfileId=profile.Id;
-        Update(new(ConnectionStage.Starting,"Подготовка"));
-        pending=Task.Run(async ()=>
+        lock(gate)
         {
-            string? problem=null;
-            try
-            {
-                var final=await Exchange(request,Update,token);
-                problem=final.Problem;
-            }
-            catch(OperationCanceledException)when(token.IsCancellationRequested){}
-            catch(Exception ex){problem=Feedback.Explain(ex);}
-            finally
-            {
-                lock(gate)
-                {
-                    active?.Dispose();active=null;
-                    ProfileId=null;Since=null;
-                }
-                Update(new(problem==null?ConnectionStage.Idle:ConnectionStage.Failed,"Отключено",problem));
-            }
-        });
-    }
-    private void Update(SessionReply message)
-    {
-        Stage=message.Stage;Caption=message.Caption;Error=message.Problem;
-        Since=Stage==ConnectionStage.Running?Since??DateTimeOffset.UtcNow:null;
+            if(active!=null)throw new ClientException("Уже есть активное подключение.");
+            active=new CancellationTokenSource();
+            var token=active.Token;
+            var request=new SessionRequest(profile,settings,policy,false);
+            current=new(ConnectionStage.Starting,"Подготовка",null,profile.Id,profile.Access,settings.LocalPort);
+            pending=Task.Run(()=>Run(request,token));
+        }
         Changed?.Invoke();
     }
+    private async Task Run(SessionRequest request,CancellationToken token)
+    {
+        string? problem=null;
+        try
+        {
+            var final=await Exchange(request,Update,token);
+            problem=final.Problem;
+        }
+        catch(OperationCanceledException)when(token.IsCancellationRequested){}
+        catch(Exception ex){problem=Feedback.Explain(ex);}
+        finally
+        {
+            lock(gate)
+            {
+                active?.Dispose();active=null;
+                current=new(problem==null?ConnectionStage.Idle:ConnectionStage.Failed,"Отключено",problem);
+            }
+            Changed?.Invoke();
+        }
+    }
+
+    private void Update(SessionReply message)
+    {
+        lock(gate)
+        {
+            if(active==null || active.IsCancellationRequested)return;
+            current=current with{
+                Stage=message.Stage,Caption=message.Caption,Error=message.Problem,
+                Since=message.Stage==ConnectionStage.Running?current.Since??DateTimeOffset.UtcNow:null
+            };
+        }
+        Changed?.Invoke();
+    }
+
     internal void Stop()
     {
         lock(gate)
         {
-            if(active==null)return;
-            Update(new(ConnectionStage.Stopping,"Отключение"));
+            if(active==null||active.IsCancellationRequested)return;
+            current=current with{Stage=ConnectionStage.Stopping,Caption="Отключение",Since=null,Error=null};
             active.Cancel();
         }
+        Changed?.Invoke();
     }
 
     internal static async Task<SessionReply> Exchange(SessionRequest data,Action<SessionReply> report,CancellationToken cancel)

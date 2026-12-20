@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace Zelyonka.Core;
 
@@ -104,27 +105,56 @@ public static class Subscriptions
         source.Expires=values.TryGetValue("expire",out var end) && end is >0 and <=253402300799?DateTimeOffset.FromUnixTimeSeconds(end):null;
     }
 
+    // A changed endpoint may keep its rules only when the rest of the
+    // normalized outbound (including credentials and TLS settings) still matches.
+    private static string MovedHostKey(Profile profile)
+    {
+        if(profile.Engine!=Engine.Xray||profile.Payload.Length==0)return "";
+        var node=JsonNode.Parse(profile.Payload);
+        if(node?["settings"] is not JsonObject settings || !settings.Remove("address"))return "";
+        string fallback=profile.Protocol.ToUpperInvariant()+" · "+profile.Host;
+        return XrayImport.Digest((profile.Name==fallback?"":profile.Name)+"\n"+node.ToJsonString());
+    }
+
     public static UpdateStats Merge(ClientState model, Subscription sub, ImportResult input, bool allowReplaceMissing=true)
     {
         var nodes=input.Profiles.Where(p=>p.Name.Contains(sub.Filter,StringComparison.OrdinalIgnoreCase)).ToList();
         if (nodes.Count==0) throw new ClientException("После фильтрации не осталось узлов. Прежняя версия сохранена.");
         var previous=model.Profiles.Where(p=>p.SubscriptionId==sub.Id).ToList();
         var remaining=new HashSet<Guid>(previous.Select(p=>p.Id));
+        var matches=new Dictionary<Guid,Profile>();
+        // Reserve exact credentials for all nodes before trying weaker keys.
+        // In particular a rotated credential must not steal an unchanged
+        // neighbour's identity when two entries have the same provider label.
+        void Match(Func<Profile,string> key)
+        {
+            if(remaining.Count==0||matches.Count==nodes.Count)return;
+            var old=previous.Where(x=>remaining.Contains(x.Id)).ToLookup(key,StringComparer.Ordinal);
+            foreach(var group in nodes.Where(x=>!matches.ContainsKey(x.Id)).ToLookup(key,StringComparer.Ordinal))
+            {
+                if(group.Key.Length==0 || group.Count()!=1)continue;
+                var existing=old[group.Key];
+                if(existing.Count()!=1)continue;
+                var matched=existing.First();
+                remaining.Remove(matched.Id);
+                matches.Add(group.First().Id,matched);
+            }
+        }
+        Match(p=>p.Payload);
+        Match(p=>p.SourceId);
+        Match(MovedHostKey);
         int added=0, updated=0, archived=0;
         foreach (var incoming in nodes)
         {
-            var match=previous.FirstOrDefault(x=>remaining.Contains(x.Id) && x.Payload==incoming.Payload)
-                ?? previous.FirstOrDefault(x=>remaining.Contains(x.Id) && x.SourceId==incoming.SourceId);
-            if(match!=null)
+            if(matches.TryGetValue(incoming.Id,out var match))
             {
-                remaining.Remove(match.Id);
-                if (match.Payload!=incoming.Payload || match.Name!=incoming.Name || match.NodeTcpOnly!=incoming.NodeTcpOnly || match.Archived) updated++;
+                if (match.Payload!=incoming.Payload || match.Name!=incoming.Name || match.NodeTcpOnly!=incoming.NodeTcpOnly || match.Archived&&!match.ArchivedByUser) updated++;
                 match.Payload=incoming.Payload;
                 match.NodeTcpOnly=incoming.NodeTcpOnly;
                 match.SourceId=incoming.SourceId;
                 match.Name=incoming.Name;
                 match.Host=incoming.Host;match.Port=incoming.Port;
-                match.Archived=false;
+                match.Archived=match.ArchivedByUser;
             }
             else
             {
@@ -133,7 +163,7 @@ public static class Subscriptions
                 model.Profiles.Add(incoming);added++;
             }
         }
-        if(allowReplaceMissing && !input.Warnings.Any(x=>x.StartsWith("Узел ")))
+        if(allowReplaceMissing && input.RejectedNodes==0)
             foreach(var item in previous.Where(x=>remaining.Contains(x.Id) && !x.Archived))
             {
                 item.Archived=true; archived++;
@@ -144,7 +174,10 @@ public static class Subscriptions
         int i=model.Subscriptions.FindIndex(x=>x.Id==sub.Id);
         if(i>=0)model.Subscriptions[i]=sub;else model.Subscriptions.Add(sub);
         if (!model.Selected.TryGetValue(0,out var selected) || !model.Profiles.Any(x=>x.Id==selected&&!x.Archived))
-            model.Selected[0]=model.Profiles.First(p=>!p.Archived && p.Tab==0).Id;
+        {
+            model.Selected.Remove(0);
+            if(model.Pick(0) is {} next) model.Selected[0]=next.Id;
+        }
         return new(added,updated,archived,input.Warnings.Count);
     }
 

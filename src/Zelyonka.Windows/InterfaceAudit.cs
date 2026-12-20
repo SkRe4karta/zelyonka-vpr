@@ -121,6 +121,11 @@ internal sealed partial class MainWindow
             checkedProfile.CustomRules.Items.All(x=>x.Value!="office.example.net") && app.Data.Rules.Items.Count==2);
         for(int i=1;i<=2048;i++)app.Data.Profiles.Add(new Profile{Engine=Engine.Xray,Protocol="vless",Name=$"Node {i:0000}"});
         app.ToggleWindow();app.Go(0);
+        var sources=Find<ComboBox>(v=>AutomationProperties.GetName(v)=="Источник профилей");
+        sources.SelectedIndex=1;Arrange();
+        Expect("filter Xray by subscription without changing the selection",sources.Items.Count==3 &&
+            app.Data.Pick(0)?.Favorite==true && Walk<Button>(app.body).Any(b=>AutomationProperties.GetName(b)==checkedProfile.Title));
+        sources.SelectedIndex=0;
         Click("Следующая страница");
         Expect("paging keeps rendered servers bounded",Walk<Button>(app.body).Count()<100);
         Find<TextBox>(v=>AutomationProperties.GetName(v)=="Поиск по профилям").Text="Node 2048";

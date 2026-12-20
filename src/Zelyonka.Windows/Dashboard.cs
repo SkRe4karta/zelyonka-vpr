@@ -104,8 +104,7 @@ internal sealed partial class MainWindow
     private FrameworkElement Dashboard(int index)
     {
         Profile? current=Data.Pick(index);
-        bool here=session.Busy&&session.ProfileId==current?.Id;
-        var hero=Hero(index,current,here);
+        var hero=Hero(index,current,session.Status);
         var add=ActionButton(AddNames[index],()=>AddProfile(index),"plus","soft");
         if(Wide)
         {
@@ -126,17 +125,19 @@ internal sealed partial class MainWindow
         var actions=V(profile,Gap(10),add).MarginOf(20,8,20,15);
         return Frame(hero,bottom:actions);
     }
-    private FrameworkElement Hero(int index,Profile? current,bool here)
+    private FrameworkElement Hero(int index,Profile? current,SessionStatus state)
     {
-        bool ready=here&&session.Stage==ConnectionStage.Running;
-        bool failed=here&&session.Stage==ConnectionStage.Repair;
+        bool here=state.Busy&&state.ProfileId==current?.Id;
+        bool ready=here&&state.Stage==ConnectionStage.Running;
+        bool failed=here&&state.Stage==ConnectionStage.Repair;
         bool busy=here&&!ready&&!failed;
-        string status=here?session.Caption:session.Busy?"Активен другой профиль":"Отключено";
+        string status=here?state.Caption:state.Busy?"Активен другой профиль":"Отключено";
         string color=ready?"Accent":failed?"Warn":"Muted";
         var dot=new Ellipse{Width=7,Height=7,Fill=Ink(ready?"Toggle":failed?"Warn":"Disabled")};
         var top=H(Card(dot,ready?"Tint":"Clear",8,4),Gap(3),Txt(status,13.2,color,true).Limit(284)).Centered();
         var button=Btn(Icon(busy?"refresh":"power",Wide?50:46,ready?"Over":"Accent"),
-            ()=>Power(index,current), "ghost",here?"Остановить подключение":current==null?"Добавить профиль":"Подключить профиль");
+            ()=>{if(state.Busy&&!here)JumpToActive();else Power(index,current);}, "ghost",
+            here?"Остановить подключение":state.Busy?"К активному профилю":current==null?"Добавить профиль":"Подключить профиль");
         button.Padding=new Thickness(0);button.VerticalAlignment=VerticalAlignment.Center;
         button.HorizontalAlignment=HorizontalAlignment.Center;button.MinHeight=0;
         var outer=new Grid();
@@ -159,12 +160,21 @@ internal sealed partial class MainWindow
         button.MouseEnter+=(_,_)=>Scale(1.045);button.MouseLeave+=(_,_)=>Scale(1);
         button.PreviewMouseLeftButtonDown+=(_,_)=>Scale(.96);
         button.PreviewMouseLeftButtonUp+=(_,_)=>Scale(1.045);
-        var action=here?busy?"Отменить":"Отключить":current==null?"Настроить":"Подключить";
+        var action=here?busy?"Отменить":"Отключить":state.Busy?"К активному профилю":current==null?"Настроить":"Подключить";
         var label=Txt(action,20,"Ink",true).Centered();
         var group=V(top,Gap(Wide?20:15),button,Gap(16),label);
         counters=null;
         if(ready){counters=Txt("00:00:00",12,"Muted").Centered();group.AddViews(Gap(6),counters);}
-        if(session.Busy&&!here)group.Children.Add(Btn("К активному профилю",JumpToActive,"text").Centered());
+        if(!state.Busy && current!=null)
+        {
+            var guard=Data.Policy(current).OnFailure;
+            string hint=current.Access switch{
+                AccessMode.Adapter=>"Адаптер  ·  "+(guard==FailPolicy.Off?"Без защиты при обрыве":Protection[(int)guard]),
+                AccessMode.SystemProxy=>"Прокси Windows  ·  127.0.0.1:"+Pref.LocalPort,
+                _=>"Локальный прокси  ·  127.0.0.1:"+Pref.LocalPort
+            };
+            group.AddViews(Gap(6),Txt(hint,12.5,"Muted").Centered());
+        }
         group.Centered();
         var g=new Grid{ClipToBounds=true};
         g.AddViews(new WaveField(ready),new Viewbox{Stretch=Stretch.Uniform,StretchDirection=StretchDirection.DownOnly,
@@ -189,6 +199,7 @@ internal sealed partial class MainWindow
     }
     private readonly string[] profileSearch=["","",""];
     private readonly bool[] favoritesOnly=new bool[3];
+    private Guid? filterSource;
     private FrameworkElement ProfileList(int index,bool compact=false)
     {
         var all=Data.Profiles.Where(p=>p.Tab==index&&!p.Archived).OrderByDescending(x=>Pref.ShowFavoritesFirst&&x.Favorite).ToList();
@@ -214,8 +225,35 @@ internal sealed partial class MainWindow
             filterIcon.Child=button;
         }
         DrawFavorites();
-        top.AddViews(all.Count>=5?Between(search,filterIcon.MarginOf(6,0,0,0)).MarginOf(0,9,0,0):null,pager);
-        void Filter(string query)
+        top.AddViews(all.Count>=5?Between(search,filterIcon.MarginOf(6,0,0,0)).MarginOf(0,9,0,0):null);
+        if(index==0)
+        {
+            var groups=all.GroupBy(p=>p.SubscriptionId??Guid.Empty).ToDictionary(g=>g.Key,g=>g.Count());
+            if(groups.Count<2 || !groups.ContainsKey(filterSource??Guid.Empty))filterSource=null;
+            if(groups.Count>=2)
+            {
+                var ids=new List<Guid?>{null};
+                var names=new List<string>{"Все источники  ·  "+all.Count};
+                foreach(var sub in Data.Subscriptions)
+                {
+                    if(!groups.TryGetValue(sub.Id,out int count))continue;
+                    ids.Add(sub.Id);names.Add(sub.Name+"  ·  "+count);
+                }
+                if(groups.TryGetValue(Guid.Empty,out int standalone))
+                {
+                    ids.Add(Guid.Empty);names.Add("Без подписки  ·  "+standalone);
+                }
+                var sources=Select(ids.IndexOf(filterSource),names.ToArray());
+                System.Windows.Automation.AutomationProperties.SetName(sources,"Источник профилей");
+                sources.SelectionChanged+=(_,_)=>{
+                    if(sources.SelectedIndex<0)return;
+                    filterSource=ids[sources.SelectedIndex];page=0;Filter(profileSearch[index]);
+                };
+                top.AddViews(sources.MarginOf(0,7,0,0));
+            }
+        }
+        top.AddViews(pager);
+        void Filter(string query,bool scrollToSelected=false)
         {
             profileSearch[index]=query;
             list.Children.Clear();pager.Child=null;
@@ -233,9 +271,12 @@ internal sealed partial class MainWindow
                 if(index<2)prompt.AddViews(Gap(13),ActionButton("Открыть файл",()=>ImportFile(index),"file","text").Centered());
                 list.Children.Add(prompt);return;
             }
-            var matches=all.Where(p=>(!favoritesOnly[index]||p.Favorite)&&
+            var matches=all.Where(p=>(index!=0||filterSource==null||(p.SubscriptionId??Guid.Empty)==filterSource)&&
+                (!favoritesOnly[index]||p.Favorite)&&
                 (query.Length==0||Friendly(p).Contains(query,StringComparison.OrdinalIgnoreCase)||
                 Summary(p).Contains(query,StringComparison.OrdinalIgnoreCase))).ToList();
+            if(scrollToSelected)page=Math.Max(0,matches.FindIndex(p=>p.Id==active))/pageSize;
+            page=Math.Clamp(page,0,Math.Max(0,(matches.Count-1)/pageSize));
             if(matches.Count>pageSize)
             {
                 var previous=IconButton("back","Предыдущая страница",()=>{page--;Filter(query);});
@@ -258,9 +299,7 @@ internal sealed partial class MainWindow
             }
             if(list.Children.Count==0)list.AddViews(Detail("По этому запросу профилей нет.").MarginOf(4,10));
         }
-        int initially=all.FindIndex(p=>p.Id==active);
-        if(initially>0&&profileSearch[index].Length==0&&!favoritesOnly[index])page=initially/pageSize;
-        Filter(profileSearch[index]);
+        Filter(profileSearch[index],true);
         return Frame(viewport,top.MarginOf(22,compact?9:20,19,12));
     }
     private Button ProfileButton(Profile p,bool chosen,Action click)
@@ -289,8 +328,9 @@ internal sealed partial class MainWindow
     }
     private void JumpToActive()
     {
-        if(Data.Profiles.FirstOrDefault(p=>p.Id==session.ProfileId) is {} p)
+        if(Data.Profiles.FirstOrDefault(p=>p.Id==session.ProfileId && !p.Archived) is {} p)
         {Data.Selected[p.Tab]=p.Id;Go(p.Tab);}
+        else if(session.Busy)Confirm("Завершить подключение?","Активный профиль недоступен в списке.","Отключить",Disconnect);
     }
 }
 

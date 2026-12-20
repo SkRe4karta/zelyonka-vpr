@@ -185,6 +185,11 @@ internal sealed partial class MainWindow
 
     private void Fetch(Subscription source)
     {
+        if(Data.Profiles.Any(p=>p.Id==session.ProfileId && p.SubscriptionId==source.Id))
+        {
+            Toast("Остановите подключение перед обновлением этой подписки.",true);
+            return;
+        }
         var copy=Data.Copy(source);
         int timeout=Pref.DownloadTimeout;
         Work("Получаю список серверов…",ct=>Subscriptions.FetchAsync(copy,timeout,ct),result=>
@@ -314,6 +319,11 @@ internal sealed partial class MainWindow
         var pane=PolicyChoices(form,offers,()=>affected);
         void Apply(bool yes)
         {
+            if(yes&&affected.Any(p=>p.Id==session.ProfileId))
+            {
+                Toast("Сначала отключите профиль этой подписки.",true);
+                return;
+            }
             var selected=pane.Read();
             if(yes&&!selected.Routes&&!selected.Dns&&!selected.Direct){Toast("Отметьте изменения или отклоните их.",true);return;}
             Commit(state=>Subscriptions.Review(state,state.Subscriptions.Single(s=>s.Id==id),yes?selected.Proposal:null,selected.Dns,selected.Routes,selected.Direct));
