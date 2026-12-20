@@ -16,9 +16,9 @@ internal sealed class WfpGuard : IDisposable
     private static readonly Guid LocalPort = new("0c1ba1af-5765-453f-af22-a8f791ac775b");
     private static readonly Guid RemotePort = new("c35a604d-d22b-4e1a-91b4-68f674ee674b");
     private static readonly Guid RemoteAddress = new("b235ae9a-1d64-49b8-a44c-5ff3d9095045");
-    private static readonly Guid AppId = new("d78e1e87-8644-4ea5-9437-d809ec6fc971");
+    private static readonly Guid AppId = new("d78e1e87-8644-4ea5-9437-d809ecefc971");
     private static readonly Guid LocalInterface = new("4cd62a49-59c3-4969-b7f3-bda5d32890a4");
-    private static readonly Guid NextHop = new("93ae8f5b-7f6f-4719-98c8-1429ef29ef04");
+    private static readonly Guid NextHop = new("93ae8f5b-7f6f-4719-98c8-14e97429ef04");
     private const uint Permit = 0x1002, Block = 0x1001, U8 = 1, U16 = 2, U64 = 4, BlobType = 12;
     private readonly Guid subLayer = Guid.NewGuid();
     private nint engine;

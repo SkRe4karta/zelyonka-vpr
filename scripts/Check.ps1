@@ -7,6 +7,7 @@ $repo = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 Push-Location -LiteralPath $repo
 try {
     if ($Loopback -and !$WithCores) { throw 'Use -Loopback with -WithCores.' }
+    & (Join-Path $PSScriptRoot 'Check-Wfp.ps1')
     $source = 'https://api.nuget.org/v3/index.json'
     $extra = @()
     if ($Offline) {
