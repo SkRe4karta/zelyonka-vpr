@@ -53,7 +53,7 @@ internal sealed partial class MainWindow
         var routes=Row("Маршрутизация",(p.CustomRules==null?"Общие правила":"Свои правила")+" · "+Modes[(int)policy.Mode],
             ()=>OpenRules(id),"routes","line");
         var network=V(Field("Режим подключения",access).MarginOf(0,0,0,5),description,Gap(13),
-            Row("DNS и параметры сети",p.Dns.Length==0?"По умолчанию":p.Dns,()=>Push(()=>NetworkPage(id)),"globe","line"),Gap(7),routes,
+            Row("DNS и параметры сети",p.DnsHttps!=""?"DNS over HTTPS":p.SplitDns!=""?"Раздельный DNS":p.Dns.Length==0?"По умолчанию":p.Dns,()=>Push(()=>NetworkPage(id)),"globe","line"),Gap(7),routes,
             Gap(7),Row(p.Engine switch{Engine.Xray=>"Параметры Xray",Engine.OlcRtc=>"Встреча и канал",_=>"Интерфейс и пиры"},
                 p.Engine switch{Engine.Xray=>"Транспорт, TLS, Mux и Keepalive",Engine.OlcRtc=>"Сервис, UDP, liveness и ICE",_=>"Endpoint, AllowedIPs и ключи"},
                 ()=>{if(p.Engine==Engine.OlcRtc)EditRtc(p);else Push(()=>p.Engine==Engine.Xray?XrayPage(id):WirePage(id));},TabIcons[p.Tab],"line"));
@@ -139,12 +139,22 @@ internal sealed partial class MainWindow
         var rule=Select(Array.IndexOf(Strategies,draft.DomainStrategy),"Без разрешения IP · AsIs","Если не совпало · IPIfNonMatch","По запросу · IPOnDemand");
         var query=Select(Array.IndexOf(DnsKinds,draft.QueryStrategy),"IPv4 и IPv6","Только IPv4","Только IPv6");
         var tcp=Switch("Запросы DNS по TCP",draft.UseTcpDns);
+        var noCache=Switch("Отключить кэш DNS ядра",draft.DisableDnsCache);
+        var timeout=Box(draft.DnsTimeout.ToString(),2);
+        var https=Box(draft.DnsHttps,1024);
+        var zones=Box(draft.SplitDns,20000,true);
+        var extra=Advanced(V(
+            Field("DNS over HTTPS",https,"Адрес вида https://dns.example.org/dns-query. Оставьте пустым для обычного DNS."),
+            Field("Раздельный DNS",zones,"Одна зона на строку, например corp.example.org = 10.77.0.1. Поддомены входят в зону. При ошибке другой сервер не используется."),
+            Field("Ожидание ответа DNS, с",timeout,"От 1 до 30 секунд."),noCache,Gap(10),
+            Note("В режиме адаптера DoH и раздельный DNS обрабатывают запросы A и AAAA на порту 53. Для остальных типов ответ пустой. В режиме прокси настройки действуют только на запросы ядра.")),
+            "DNS over HTTPS и раздельный DNS");
         var sniff=Switch("Распознавать HTTP, TLS и QUIC",draft.SniffRoutes);
         var routeOnly=Switch("Использовать имя только для правил",draft.RouteOnly);
         var quic=Switch("Блокировать UDP на порту 443",draft.BlockQuic);
         var form=V(Field("DNS профиля",dns,"Адреса через запятую. Если пусто, используется "+Pref.DefaultDns+"."),
             Field("MTU",mtu,"Пустое поле оставляет стандартное значение."),Field("Семейство адресов DNS",query),tcp,
-            Gap(14),Caption("Распознавание трафика"),Field("Поиск домена для IP-правил",rule),
+            Gap(8),extra,Gap(14),Caption("Распознавание трафика"),Field("Поиск домена для IP-правил",rule),
             sniff,Gap(6),routeOnly,Gap(6),quic,Gap(10),Note("При наличии доменных правил будет включено распознавание имён. Зашифрованные имена и программы с собственным DNS могут ограничивать точность."));
         void Apply()
         {
@@ -152,6 +162,9 @@ internal sealed partial class MainWindow
             draft.Mtu=string.IsNullOrWhiteSpace(mtu.Text)?null:Validate.Number(mtu.Text,"MTU",Pref.UseIPv6?1280:576,9000);
             draft.DomainStrategy=Strategies[rule.SelectedIndex];draft.QueryStrategy=DnsKinds[query.SelectedIndex];
             draft.UseTcpDns=tcp.IsChecked==true;draft.SniffRoutes=sniff.IsChecked==true;draft.RouteOnly=routeOnly.IsChecked==true;draft.BlockQuic=quic.IsChecked==true;
+            draft.DisableDnsCache=noCache.IsChecked==true;draft.DnsTimeout=Validate.Number(timeout.Text,"Ожидание DNS",1,30);
+            draft.DnsHttps=https.Text.Trim();draft.SplitDns=zones.Text.Trim();
+            DnsPlan.Check(draft,Pref);
             if(draft.Tab==1)
             {
                 var cfg=WireConfig.Parse(draft.Payload);

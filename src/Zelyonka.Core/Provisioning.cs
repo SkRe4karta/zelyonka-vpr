@@ -161,6 +161,8 @@ public sealed class ProvisionPlan
         if(missing.Any(s=>s is not ("iptables" or "wireguard-tools" or "python3-minimal")))
             throw new ClientException("Сервер запросил неизвестный пакет.");
         var notices=new List<string>();
+        if(Get("panel")=="yes")notices.Add("Активна панель x-ui. Её настройки и службы сохранятся.");
+        if(Get("filter")=="drop")notices.Add("Пересылка по умолчанию заблокирована. Более ранние правила могут ограничить работу VPN.");
         if(Get("docker")=="yes")notices.Add("Обнаружен Docker. Его цепочки могут ограничить пересылку.");
         if(Get("firewall")!="")notices.Add("На VPS работает файрвол. Его политика остаётся без изменений.");
         return new HostReport{Platform=Get("platform"),Forwarding=Get("forward")=="1",Packages=missing,Warnings=notices.ToArray()};

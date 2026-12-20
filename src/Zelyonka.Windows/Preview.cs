@@ -87,7 +87,9 @@ internal static class Preview
         var result=Task.Run(()=>SessionController.Exchange(new SessionRequest(target,sample.Settings,sample.Rules,true),
             _=>{},CancellationToken.None)).GetAwaiter().GetResult();
         if(result.Stage!=ConnectionStage.Checked)throw new InvalidOperationException("Audit helper failed: "+result.Problem);
-        File.WriteAllText(Path.Combine(folder,"audit.log"),"PASS CurrentUser DPAPI, backup rotation, integrity, WFP native layouts, named pipe IPC, broker validation-only mode");
+        var ui=MainWindow.AuditInterface();
+        File.WriteAllText(Path.Combine(folder,"audit.log"),"PASS CurrentUser DPAPI, backup rotation, integrity, WFP native layouts, named pipe IPC, broker validation-only mode\n"+
+            string.Join("\n",ui.Select(msg=>"PASS UI "+msg)));
     }
     private static void WriteIcon(string folder)
     {

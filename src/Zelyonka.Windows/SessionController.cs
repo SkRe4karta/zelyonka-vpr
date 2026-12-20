@@ -72,11 +72,12 @@ internal sealed class SessionController:IDisposable
         var name=Guid.NewGuid().ToString("N");
         using var pipe=new NamedPipeServerStream("zv-session-"+name,PipeDirection.InOut,1,PipeTransmissionMode.Byte,
             PipeOptions.Asynchronous|PipeOptions.CurrentUserOnly,8192,8192);
+        bool elevated=data.Profile.Access==AccessMode.Adapter&&!data.Audit;
         var start=new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory,"Zelyonka.exe")){
-            WorkingDirectory=AppContext.BaseDirectory,UseShellExecute=true,WindowStyle=ProcessWindowStyle.Hidden,
+            WorkingDirectory=AppContext.BaseDirectory,UseShellExecute=elevated,CreateNoWindow=!elevated,WindowStyle=ProcessWindowStyle.Hidden,
             ArgumentList={"--broker",name}
         };
-        if(data.Profile.Access==AccessMode.Adapter&&!data.Audit)start.Verb="runas";
+        if(elevated)start.Verb="runas";
         using var broker=Process.Start(start)??throw new ClientException("Помощник подключения недоступен.");
         using var handshake=CancellationTokenSource.CreateLinkedTokenSource(cancel);
         handshake.CancelAfter(TimeSpan.FromSeconds(20));

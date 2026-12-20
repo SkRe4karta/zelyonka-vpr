@@ -45,7 +45,8 @@ internal sealed partial class MainWindow
                     8=>Data.Profiles.Count(p=>p.Archived),_=>null};
                 var tail=H(n>0?Txt(n.ToString()!,12,tone):null,!Wide?Icon("next",15,"Hint").MarginOf(8,0,0,0):null);
                 var btn=Btn(Between(text,tail,Icon(info.Glyph,17,tone).MarginOf(0,0,11,0)),()=>OpenSettings(idx),active?"selected":"ghost");
-                btn.HorizontalContentAlignment=HorizontalAlignment.Stretch;btn.MinHeight=Wide?37:45;
+                System.Windows.Automation.AutomationProperties.SetName(btn,info.Name);
+                btn.HorizontalContentAlignment=HorizontalAlignment.Stretch;btn.MinHeight=Wide?32:45;
                 btn.Padding=new Thickness(10,6,9,6);menu.Children.Add(btn);
             }
             if(menu.Children.Count==0)menu.AddViews(Detail("Раздел не найден. Попробуйте другое слово.").MarginOf(9,8));
@@ -217,11 +218,31 @@ internal sealed partial class MainWindow
             Note("Прямой доступ к локальным сетям открывает путь к принтерам и файловым серверам. В недоверенной сети такой доступ лучше отключить."),
             Gap(11),Caption("Прокси"),NumericSetting("Порт HTTP и SOCKS5",Pref.LocalPort,1024,65535,n=>Pref.LocalPort=n),
             Detail("Локальный адрес 127.0.0.1. Работа системного прокси зависит от приложения. В этих режимах общесистемная защита при обрыве недоступна."));
-        if(Pref.Advanced)group.AddViews(Gap(12),Row("Проверить остаточные настройки","Восстановить прокси, если прежний сеанс завершился аварийно.",()=>{
+        if(Pref.Advanced)group.AddViews(Gap(12),Setting("Внешний интерфейс",Pref.UpstreamInterface=="auto"?"Автоматически":Pref.UpstreamInterface,ChooseInterface),
+            Detail("Выбор сетевого подключения Windows для выхода из адаптера. Если выбранный интерфейс недоступен, подключение остановится."),Gap(12),
+            Row("Проверить остаточные настройки","Восстановить прокси, если прежний сеанс завершился аварийно.",()=>{
             if(session.Busy)throw new ClientException("Остановите сеанс перед восстановлением.");
             Toast(session.RecoverProxy()?"Прежние настройки прокси восстановлены.":"Ожидающих изменений прокси нет.");
         },"refresh","line"));
         return group;
+    }
+
+    private void ChooseInterface()
+    {
+        var names=System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces()
+            .Where(n=>n.NetworkInterfaceType!=System.Net.NetworkInformation.NetworkInterfaceType.Loopback &&
+                n.OperationalStatus==System.Net.NetworkInformation.OperationalStatus.Up && n.Name!="auto" &&
+                !Data.Profiles.Any(p=>p.TunnelName==n.Name))
+            .Select(n=>n.Name).Distinct().Order().ToList();
+        if(Pref.UpstreamInterface!="auto"&&!names.Contains(Pref.UpstreamInterface))names.Add(Pref.UpstreamInterface);
+        var picker=Select(names.IndexOf(Pref.UpstreamInterface)+1,["Автоматически",..names]);
+        void Apply()
+        {
+            Pref.UpstreamInterface=picker.SelectedIndex==0?"auto":Validate.Text(names[picker.SelectedIndex-1],"Интерфейс",128);
+            Save();Dismiss();RenderBody();
+        }
+        PopUp(V(Caption("Внешний интерфейс"),picker,Gap(9),Detail("Изменения вступят в силу при следующем подключении."),Gap(16),
+            Pair(ActionButton("Отмена",Dismiss,style:"soft"),ActionButton("Сохранить",()=>Safe(Apply)))));
     }
 
     private FrameworkElement ServersSettings()

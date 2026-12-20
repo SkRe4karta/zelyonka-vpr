@@ -21,18 +21,18 @@ public static class XrayConfig
         bool udpLimited=rtc && p.Rtc?.Udp!=true;
         bool tcpDns=udpLimited || p.UseTcpDns;
         bool ipv6=settings.UseIPv6;
-        if(!ipv6 && p.QueryStrategy=="UseIPv6")throw new ClientException("Включите IPv6 или измените стратегию DNS.");
         if(policy.Items.Count>1024)throw new ClientException("Допустимо не более 1024 правил на профиль.");
         var selected=policy.Effective().ToArray();
         foreach(var rule in selected)rule.Normalize();
-        var dns=Validate.Dns(string.IsNullOrWhiteSpace(p.Dns)?settings.DefaultDns:p.Dns)
-            .Where(s=>ipv6 || !s.Contains(':')).ToArray();
-        if (dns.Length==0) throw new ClientException("Добавьте DNS-сервер IPv4.");
+        var dns=DnsPlan.Upstreams(p,settings);
+        var resolution=DnsPlan.Build(p,dns,tcpDns,ipv6);
         var outbound=Outbound(p,dns,bridge);
         outbound["tag"]="vpn";
         var direct=Node(new{protocol="freedom",tag="direct",settings=new{}});
         var block=Node(new{protocol="blackhole",tag="block",settings=new{}});
-        var outs=policy.Default==PathChoice.Direct?new JsonArray(direct,outbound,block):new JsonArray(outbound,direct,block);
+        bool guardedDefault=selected.Any(r=>NeedsEvidence(r,policy.Default));
+        var outs=guardedDefault?new JsonArray(block,outbound,direct):
+            policy.Default==PathChoice.Direct?new JsonArray(direct,outbound,block):new JsonArray(outbound,direct,block);
         bool hasDomains=selected.Any(x=>x.Kind is RuleKind.Domain or RuleKind.DomainTree);
         var sniff=new{enabled=p.SniffRoutes||hasDomains,destOverride=new[]{"http","tls","quic"},routeOnly=p.RouteOnly};
         var ins=new JsonArray();
@@ -45,7 +45,7 @@ public static class XrayConfig
                 [settings.AllowLan?"allexceptlan":"all","misconfigtun"];
             ins.Add(Node(new{tag="adapter",protocol="tun",settings=new{
                 name=p.TunnelName,desc="zelyonka vpr",mtu,gateway,dns,
-                autoSystemRoutingTable=routes,autoOutboundsInterface="auto",autoSystemWfpBlockLeak=guard
+                autoSystemRoutingTable=routes,autoOutboundsInterface=Validate.Text(settings.UpstreamInterface,"Интерфейс",128),autoSystemWfpBlockLeak=guard
             },sniffing=sniff}));
         }
         else
@@ -67,15 +67,42 @@ public static class XrayConfig
         if(!ipv6)rules.Add(Node(new{type="field",ip=new[]{"::/0"},outboundTag="block"}));
         if(adapter)
         {
-            if(tcpDns)
+            bool redirect=DnsPlan.Intercept(p);
+            if(redirect)
+                outs.Add(Node(new{tag="dns-resolver",protocol="dns",settings=new{}}));
+            else if(tcpDns)
             {
                 outs.Add(Node(new{tag="dns-tcp",protocol="dns",
                     settings=new{rewriteNetwork="tcp",rewriteAddress=dns[0],rewritePort=53,rules=new[]{new{action="direct"}}},
                     streamSettings=new{sockopt=new{dialerProxy="vpn"}}}));
             }
-            rules.Add(Node(new{type="field",port="53",network="udp,tcp",outboundTag=tcpDns?"dns-tcp":"vpn"}));
+            rules.Add(Node(new{type="field",port="53",network="udp,tcp",outboundTag=redirect?"dns-resolver":tcpDns?"dns-tcp":"vpn"}));
         }
         if(p.BlockQuic)rules.Add(Node(new{type="field",network="udp",port="443",outboundTag="block"}));
+        var prior=new List<RouteRule>();
+        static bool NeedsEvidence(RouteRule prior,PathChoice action)=>
+            action!=PathChoice.Block && (prior.Action==PathChoice.Block || prior.Action==PathChoice.Tunnel && action==PathChoice.Direct);
+        // A missing SNI, PID or destination must never turn a protected higher-priority
+        // match into direct access. Ask for the missing evidence, then fail closed.
+        void CheckedRule(JsonObject candidate,PathChoice action,RouteRule? trigger=null,bool last=false)
+        {
+            var proof=(JsonObject)candidate.DeepClone();
+            bool additional=false;
+            foreach(var earlier in prior)
+            {
+                if(!NeedsEvidence(earlier,action) || trigger!=null&&GuardRules.Disjoint(earlier,trigger))continue;
+                string key=earlier.Kind switch{RuleKind.Application=>"process",RuleKind.Network=>"ip",_=>"domain"};
+                if(proof.ContainsKey(key))continue;
+                additional=true;
+                proof[key]=key switch{
+                    "process"=>Node(Enumerable.Range('A',26).Select(n=>((char)n)+":/").ToArray()),
+                    "ip"=>new JsonArray("0.0.0.0/0","::/0"),
+                    _=>new JsonArray("regexp:^.+$")
+                };
+            }
+            rules.Add(proof);
+            if(additional&&!last){candidate["outboundTag"]="block";rules.Add(candidate);}
+        }
         foreach(var item in selected)
         {
             JsonObject Rule(string tag)
@@ -97,16 +124,18 @@ public static class XrayConfig
             {
                 var denied=Rule("block");denied["network"]="udp";rules.Add(denied);
             }
-            rules.Add(Rule(item.Action switch{PathChoice.Tunnel=>"vpn",PathChoice.Direct=>"direct",_=>"block"}));
+            CheckedRule(Rule(item.Action switch{PathChoice.Tunnel=>"vpn",PathChoice.Direct=>"direct",_=>"block"}),item.Action,item);
+            prior.Add(item);
         }
-        if(settings.AllowLan)rules.Add(Node(new{type="field",ip=PrivateNets,outboundTag="direct"}));
+        if(settings.AllowLan)CheckedRule(Node(new{type="field",ip=PrivateNets,outboundTag="direct"}).AsObject(),PathChoice.Direct);
         if(udpLimited && policy.Default==PathChoice.Tunnel)
             rules.Add(Node(new{type="field",network="udp",outboundTag="block"}));
+        if(guardedDefault)CheckedRule(Node(new{type="field",network="tcp,udp",
+                outboundTag=policy.Default==PathChoice.Direct?"direct":"vpn"}).AsObject(),policy.Default,last:true);
         return new JsonObject{
             ["log"]=Node(new{loglevel="none",access="none",error="none"}),
             ["inbounds"]=ins,["outbounds"]=outs,
-            ["dns"]=Node(new{tag="resolver",queryStrategy=ipv6?p.QueryStrategy:"UseIPv4",disableFallbackIfMatch=true,
-                servers=dns.Select(x=>tcpDns?"tcp://"+Validate.Endpoint(x,53):x).ToArray()}),
+            ["dns"]=resolution,
             ["routing"]=new JsonObject{["domainStrategy"]=p.DomainStrategy,["rules"]=rules}
         }.ToJsonString();
     }

@@ -28,7 +28,7 @@ internal sealed partial class MainWindow
         var group=V();
         var inherit=Note("Действует общий набор правил. Включите собственные правила, чтобы начать с его копии.","routes");
         var add=ActionButton("Добавить правило",()=>RuleForm(null),"plus","soft");
-        var preview=ActionButton("Проверить маршрут",()=>TestRoute(policy,profile),"routes","soft");
+        var preview=ActionButton("Проверить маршрут",()=>TestRoute(active?.IsChecked==false?Data.Rules:policy,profile),"routes","soft");
         void Enable()
         {
             bool yes=active?.IsChecked!=false;group.ShowIf(yes);inherit.ShowIf(!yes);
@@ -218,7 +218,7 @@ internal sealed partial class MainWindow
     private void TestRoute(RoutingPolicy policy,Profile? p)
     {
         var app=Box("",1024);var domain=Box();var address=Box();var protocol=Select(0,"TCP","UDP");var port=Box("443",5);
-        var lost=Switch("Связь с VPN потеряна",false);
+        var lost=Select(0,"Сеанс активен","Сервер недоступен","Ядро перезапускается");
         var result=new Border();
         void Test()
         {
@@ -226,13 +226,14 @@ internal sealed partial class MainWindow
             if(address.Text.Trim()!=""&&!IPAddress.TryParse(Validate.Host(address.Text),out ip))throw new ClientException("Проверьте IP.");
             string? host=domain.Text.Trim()!=""?Validate.Host(domain.Text):null;
             var traffic=new Traffic(app.Text.Trim(),host,ip,Protocols[protocol.SelectedIndex+1],Validate.Port(port.Text));
-            var answer=policy.Decide(traffic,lost.IsChecked==true,p?.Tab==1?WireConfig.Parse(p.Payload).Allowed:null);
+            var answer=lost.SelectedIndex==2?GuardRules.DuringRecovery(policy,traffic,Pref.AllowLan):
+                policy.Decide(traffic,lost.SelectedIndex==1,p?.Tab==1?WireConfig.Parse(p.Payload).Allowed:null);
             result.Child=Card(V(Txt(Destinations[(int)answer.Route],15,RouteTone(answer.Route),true),Gap(4),Detail(answer.Reason)),
                 answer.Route==PathChoice.Block?"DangerTint":"Tint").MarginOf(0,8);
         }
         PopUp(V(Caption("Проверить маршрут"),Detail("Локальная модель правил. Запросы в сеть не отправляются."),Gap(12),
             Field("Программа",Between(app,IconButton("folder","Выбрать файл",()=>PickExe(app),"Accent"))),
-            Field("Домен",domain),Field("IP-адрес",address),Pair(Field("Протокол",protocol),Field("Порт",port)),lost,result,Gap(10),
+            Field("Домен",domain),Field("IP-адрес",address),Pair(Field("Протокол",protocol),Field("Порт",port)),Field("Состояние",lost),result,Gap(10),
             Pair(ActionButton("Закрыть",Dismiss,style:"soft"),ActionButton("Проверить",()=>Safe(Test),"routes"))),520);
     }
 }

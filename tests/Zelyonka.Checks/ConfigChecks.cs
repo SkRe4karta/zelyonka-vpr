@@ -50,9 +50,12 @@ static partial class Checks
             var rules=root["routing"]!["rules"]!.AsArray();
             Expect(root["inbounds"]![0]!["protocol"]!.ToString()=="tun");
             Expect(root["inbounds"]![0]!["sniffing"]!["enabled"]!.GetValue<bool>());
-            Expect(rules[^3]!["process"]!=null && rules[^2]!["ip"]!=null && rules[^1]!["domain"]!=null);
+            Expect(rules[2]!["process"]!=null && rules[3]!["ip"]!=null && rules[4]!["domain"]!=null);
+            Expect(rules[4]!["process"]!=null && rules[4]!["ip"]!=null && rules[5]!["outboundTag"]!.ToString()=="block");
             policy.Mode=TrafficMode.Only;
-            Expect(JsonNode.Parse(XrayConfig.Build(first,settings,policy))!["outbounds"]![0]!["tag"]!.ToString()=="direct");
+            var guarded=JsonNode.Parse(XrayConfig.Build(first,settings,policy))!;
+            Expect(guarded["outbounds"]![0]!["tag"]!.ToString()=="block");
+            Expect(guarded["routing"]!["rules"]!.AsArray()[^1]!["outboundTag"]!.ToString()=="direct");
             policy.Mode=TrafficMode.Except;
         });
         Check("Disallow silent AmneziaWG downgrade, listener binding, provider ports",()=>

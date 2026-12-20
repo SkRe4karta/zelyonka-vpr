@@ -18,18 +18,35 @@ test "$(systemctl show -p LoadState --value "$unit.service" 2>/dev/null || true)
 [ "$(df -Pk /etc | awk 'END{print $4}')" -ge 180000 ] || exit 15
 command -v tar >/dev/null && command -v sha256sum >/dev/null && command -v flock >/dev/null || exit 16
 missing=''
+conflict() {
+    # Inspect only local listeners on this host. Never try connecting to a port.
+    candidate=$port
+    for step in 1 2 3 4 5 6 7 8 9 10 11 12; do
+        candidate=$((candidate+1))
+        if [ "$candidate" -gt 65535 ]; then candidate=51820; fi
+        occupied=$(ss -H "$1" "sport = :$candidate") || exit 17
+        if [ -z "$occupied" ]; then
+            printf 'suggest=%s\n' "$candidate"
+            break
+        fi
+    done
+    exit 18
+}
 need() {
     if ! command -v "$1" >/dev/null 2>&1; then missing="$missing $2"; fi
 }
 if [ "$kind" != rtc ]; then
     command -v ip >/dev/null && command -v ss >/dev/null || exit 17
     used=$(ss -H -lun "sport = :$port") || exit 17
-    test -z "$used" || exit 18
+    test -z "$used" || conflict -lun
     test -n "$(ip -4 route show default)" || exit 19
     printf 'forward=%s\n' "$(cat /proc/sys/net/ipv4/ip_forward)"
     ip -o -4 route show table all | awk '$1~/^[0-9]+\./{print "route="$1}'
     ip -o -4 addr show | awk '{print "route="$4}'
     need iptables iptables
+    if command -v iptables >/dev/null; then
+        iptables -w 4 -S FORWARD 2>/dev/null | grep -q '^-P FORWARD DROP' && echo 'filter=drop' || true
+    fi
     if [ "$kind" = awg ]; then
         test -c /dev/net/tun || exit 20
         need python3 python3-minimal
@@ -39,10 +56,11 @@ if [ "$kind" != rtc ]; then
 elif [ "$port" -ne 0 ]; then
     command -v ss >/dev/null || exit 17
     used=$(ss -H -ltn "sport = :$port") || exit 17
-    test -z "$used" || exit 18
+    test -z "$used" || conflict -ltn
 fi
 printf 'packages=%s\n' "$missing"
 if command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q '^Status: active'; then echo 'firewall=ufw'; fi
 if systemctl is-active --quiet firewalld; then echo 'firewall=firewalld'; fi
 if systemctl is-active --quiet docker; then echo 'docker=yes'; fi
+if systemctl is-active --quiet x-ui || systemctl is-active --quiet 3x-ui; then echo 'panel=yes'; fi
 echo 'zv=checked'

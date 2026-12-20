@@ -108,7 +108,7 @@ public static class RemoteHost
             15=>"На разделе /etc недостаточно свободного места.",
             16=>"Не найдены системные утилиты tar, sha256sum или flock.",
             17=>"Для безопасной проверки портов и сетей установите iproute2 на VPS.",
-            18=>"Порт на VPS занят. Выберите другой.",
+            18=>SuggestPort(cmd.Result),
             19=>"На VPS нет маршрута IPv4 по умолчанию.",
             20=>"На VPS недоступен /dev/net/tun.",
             21=>"На VPS уже выполняется другая установка.",
@@ -122,6 +122,12 @@ public static class RemoteHost
         });
         if(cmd.Result.Length>524288)throw new ClientException("Слишком большой ответ VPS.");
         return cmd.Result.Trim();
+    }
+    internal static string SuggestPort(string result)
+    {
+        var m=Regex.Match(result,@"(?m)^suggest=([0-9]{4,5})\r?$");
+        return m.Success && int.TryParse(m.Groups[1].Value,out int port) && port is >=1024 and <=65535?
+            $"Порт занят. Вернитесь к параметрам установки и попробуйте свободный порт {port}.":"Порт на VPS занят. Выберите другой.";
     }
     public static Task<HostReport> PreflightAsync(Server server,string secret,int timeout,ProvisionPlan plan,CancellationToken cancel)=>
         WithSession(server,secret,timeout,cancel,async client=>plan.Review(await Run(client,plan.CheckCommand(),cancel)));

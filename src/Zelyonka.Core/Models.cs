@@ -53,6 +53,7 @@ public sealed class Preferences
     public int DownloadTimeout { get; set; } = 20;
     public int LocalPort { get; set; } = 10808;
     public string DefaultDns { get; set; } = "1.1.1.1, 1.0.0.1";
+    public string UpstreamInterface { get; set; } = "auto";
     public string YandexClientId { get; set; } = "";
     public AccessMode DefaultAccess { get; set; }
     public ServiceKind DefaultService { get; set; }
@@ -113,6 +114,10 @@ public sealed class Profile
     public bool BlockQuic { get; set; }
     public bool RouteOnly { get; set; } = true;
     public bool UseTcpDns { get; set; }
+    public bool DisableDnsCache { get; set; }
+    public int DnsTimeout { get; set; } = 5;
+    public string DnsHttps { get; set; } = "";
+    public string SplitDns { get; set; } = "";
     public string QueryStrategy { get; set; } = "UseIP";
     public bool SniffRoutes { get; set; }
     public string DomainStrategy { get; set; } = "AsIs";

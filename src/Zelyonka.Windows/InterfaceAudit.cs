@@ -1,0 +1,91 @@
+using System.Windows.Automation;
+using System.Windows.Controls.Primitives;
+using System.Windows.Interop;
+
+namespace Zelyonka.Windows;
+
+internal sealed partial class MainWindow
+{
+    // Executed exclusively in --audit with no real vault, notification icon or network access.
+    internal static IReadOnlyList<string> AuditInterface()
+    {
+        var passed=new List<string>();
+        var app=new MainWindow(new ClientState(),null){ShowActivated=false,ShowInTaskbar=false};
+        var view=(FrameworkElement)app.Content;
+        new WindowInteropHelper(app).EnsureHandle();
+        void Arrange()
+        {
+            var size=new Size(app.Width,app.Height);
+            view.Measure(size);view.Arrange(new Rect(size));view.UpdateLayout();
+        }
+        static IEnumerable<T> Walk<T>(DependencyObject root) where T:DependencyObject
+        {
+            if(root is UIElement {Visibility:not Visibility.Visible})yield break;
+            if(root is T control)yield return control;
+            for(int i=0;i<VisualTreeHelper.GetChildrenCount(root);i++)
+                foreach(var e in Walk<T>(VisualTreeHelper.GetChild(root,i)))yield return e;
+        }
+        T Find<T>(Func<T,bool> match) where T:DependencyObject
+        {
+            Arrange();var scope=app.modal.Visibility==Visibility.Visible?app.modal:app.body;
+            return Walk<T>(scope).FirstOrDefault(match)??throw new InvalidOperationException("Missing UI control "+typeof(T).Name+" after "+string.Join(", ",passed));
+        }
+        void Click(string name)
+        {
+            var b=Find<Button>(v=>AutomationProperties.GetName(v)==name || (v.Content is string title && title==name));
+            if(!b.IsEnabled)throw new InvalidOperationException("Button disabled: "+name);
+            b.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent,b));Arrange();
+        }
+        void Expect(string title,bool condition)
+        {
+            if(!condition)throw new InvalidOperationException("UI: "+title);
+            passed.Add(title);
+        }
+        app.Go(0);
+        Click("Добавить подписку");
+        Find<TextBox>(box=>box.MaxLength==XrayImport.Limit).Text=
+            "vless://12345678-9abc-4def-b123-123456789abc@xray.example.org:443?security=tls&type=ws#Local%20sample";
+        Click("Продолжить");
+        Click("Добавить выбранные");
+        var first=app.Data.Pick(0)!;
+        Expect("Xray import and selection",first.Title=="Local sample" && app.Data.Profiles.Count==1);
+        app.ToggleWindow();Arrange();
+        Expect("same selection in wide view",app.Wide && app.Data.Pick(0)?.Id==first.Id);
+        app.EditProfile(first);Click("Профиль");
+        var alias=Find<TextBox>(v=>v.Text==first.Title);alias.Text="Edited sample";
+        var fav=Find<CheckBox>(v=>AutomationProperties.GetName(v)=="Избранное");fav.IsChecked=true;
+        Click("Сохранить");
+        Expect("edit and favorite",app.Data.Pick(0) is {Title:"Edited sample",Favorite:true});
+        app.Go(3);app.OpenSettings(5);Click("Настроить приоритет");Click("Добавить правило");
+        Find<TextBox>(v=>v.AcceptsReturn).Text="*.example.org\napi.example.net";
+        Click("Готово");Click("Понизить приоритет");
+        Click("Сохранить правила");Click("Применить");
+        Expect("multiple routes, priority and approval",app.Data.Rules.Mode==TrafficMode.Except &&
+            app.Data.Rules.Items.Count==2 && app.Data.Rules.Items[0].Value=="api.example.net");
+        app.Go(1);app.AddProfile(1);Click("Вставить текст");
+        static string Key()=>Convert.ToBase64String(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
+        Find<TextBox>(v=>v.AcceptsReturn).Text=$"[Interface]\nPrivateKey = {Key()}\nAddress = 10.77.0.2/32\n[Peer]\nPublicKey = {Key()}\nAllowedIPs=0.0.0.0/0\nEndpoint=203.0.113.1:51820";
+        Click("Проверить");Click("Добавить выбранные");
+        Expect("WireGuard import",app.Data.Pick(1)?.Engine==Engine.WireGuard);
+        app.Go(2);app.NewRtc();
+        var provider=Find<ComboBox>(v=>v.Items.Count==3);
+        Expect("Telemost is first",provider.SelectedIndex==0 && provider.Items[0]?.ToString()=="Яндекс Телемост");
+        var room=Find<TextBox>(v=>v.MaxLength==1024);
+        room.Text="https://telemost.yandex.ru/j/12345678901234";
+        Find<ComboBox>(v=>v.Items.Count==2).SelectedIndex=1;
+        Find<PasswordBox>(_=>true).Password=RtcConfig.NewKey();
+        Click("Сохранить профиль");
+        Expect("existing meeting, no login",app.Data.Pick(2)?.Rtc?.Room=="12345678901234" && !app.session.Busy);
+        app.OpenSettings(9);Click("Тёмная");
+        Expect("theme change",Dark);
+        app.ToggleWindow();Arrange();app.Go(3);
+        var search=Find<TextBox>(b=>AutomationProperties.GetName(b)=="Поиск настроек");
+        search.Text="DNS";
+        Click("DNS и сеть");
+        Expect("compact settings search",app.settingsSelected && app.settingsIndex==6);
+        app.Go(2);app.NewRtc(true);app.Back();
+        Expect("cancelled creation leaves data intact",app.Data.Profiles.Count==3 && !app.session.Busy);
+        app.CleanUp();
+        return passed;
+    }
+}

@@ -20,7 +20,17 @@ public static class GuardRules
         }
     }
 
-    private static bool Disjoint(RouteRule a,RouteRule b)
+    public static RouteDecision DuringRecovery(RoutingPolicy policy,Traffic flow,bool allowLan)
+    {
+        if(policy.OnFailure==FailPolicy.Off)return policy.Decide(flow,true);
+        if(policy.OnFailure==FailPolicy.Strict || flow.Port is 53 or 853)
+            return new(PathChoice.Block,"Защита не разрешает этот запрос вне адаптера.");
+        var exception=ProvenBypass(policy,allowLan).FirstOrDefault(x=>x.Matches(flow)==true);
+        if(exception!=null)return new(PathChoice.Direct,"Прямое исключение WFP · "+exception.Value);
+        return new(PathChoice.Block,"При остановке ядра нет подтверждённого исключения для этого приложения или IP.");
+    }
+
+    internal static bool Disjoint(RouteRule a,RouteRule b)
     {
         if(a.Transport!="" && b.Transport!="" && a.Transport!=b.Transport)return true;
         if(a.PortRange!="" && b.PortRange!="")

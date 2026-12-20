@@ -86,6 +86,7 @@ internal sealed partial class MainWindow
                 "Ключ должен совпадать с сервером. Введите 64 символа в шестнадцатеричном формате.";
             next.Content=install?"Далее  ·  Выбрать VPS":old?.Managed==true?"Обновить встречу на VPS":"Сохранить профиль";
             if(tm&&auto)next.Content="Сначала создайте встречу";
+            System.Windows.Automation.AutomationProperties.SetName(next,(string)next.Content);
             next.IsEnabled=!tm||!auto;
         }
         var last=service.SelectedIndex;

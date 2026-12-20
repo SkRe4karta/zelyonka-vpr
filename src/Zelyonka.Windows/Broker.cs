@@ -105,6 +105,9 @@ internal static class Broker
         if(adapter&&!new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator))
             throw new ClientException("Для создания адаптера нужны права администратора.");
         if(!adapter)TransportHost.RequirePort(settings.LocalPort);
+        if(adapter && settings.UpstreamInterface!="auto" && (settings.UpstreamInterface==p.TunnelName ||
+            TransportHost.FindAdapter(settings.UpstreamInterface)?.OperationalStatus!=System.Net.NetworkInformation.OperationalStatus.Up))
+            throw new ClientException("Выбранный сетевой интерфейс Windows недоступен. Проверьте раздел «DNS и сеть».");
         if(adapter && TransportHost.FindAdapter(p.TunnelName)!=null)
             throw new ClientException("Сетевой интерфейс уже существует.");
         int tries=settings.AutoReconnect?Math.Clamp(settings.ReconnectLimit,1,10):0;
