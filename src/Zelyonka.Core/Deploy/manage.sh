@@ -5,9 +5,21 @@ unit=$1
 owner=$2
 action=$3
 folder=/etc/zelyonka-vpr/$unit
+umask 077
+exec 8>/run/zelyonka-vpr-install.lock
+flock -n 8 || exit 21
+test ! -L /etc/zelyonka-vpr && test "$(stat -c '%u:%a' /etc/zelyonka-vpr)" = "0:700" || exit 25
 test ! -L "$folder" && test -d "$folder" && test "$(stat -c '%u:%a' "$folder")" = "0:700" || exit 25
+for file in owner unit unit.sha256 config; do
+    test ! -L "$folder/$file" && test -f "$folder/$file" || exit 25
+done
 [ "$(cat "$folder/owner")" = "$owner" ] || exit 25
+sha256sum -c "$folder/unit.sha256" >/dev/null 2>&1 || exit 25
+test ! -L "/etc/systemd/system/$unit.service" && test -f "/etc/systemd/system/$unit.service" || exit 25
 cmp -s "$folder/unit" "/etc/systemd/system/$unit.service" || exit 25
+fragment=$(systemctl show -p FragmentPath --value "$unit.service") || exit 25
+overrides=$(systemctl show -p DropInPaths --value "$unit.service") || exit 25
+test "$fragment" = "/etc/systemd/system/$unit.service" && test -z "$overrides" || exit 25
 case "$action" in
     status)
         if systemctl is-active --quiet "$unit.service"; then echo 'zv=running'; else echo 'zv=stopped'; fi
@@ -18,9 +30,6 @@ case "$action" in
         echo 'zv=running'
         ;;
     meeting)
-        umask 077
-        exec 8>/run/zelyonka-vpr-install.lock
-        flock -n 8 || exit 21
         grep -q '^DynamicUser=yes$' "$folder/unit" || exit 25
         tmp=$(mktemp "$folder/new.XXXXXXXX")
         trap 'if [ -f "$tmp" ]; then unlink "$tmp"; fi' EXIT

@@ -26,6 +26,17 @@ rule() {
     fi
 }
 op=$1
+if [ "$op" = check ]; then
+    [ ! -e "/sys/class/net/$unit" ] && [ ! -e "/run/$unit.wan" ] || exit 14
+    used=$(ss -H -uan "sport = :$port") || exit 17
+    [ -z "$used" ] || exit 18
+    test -n "$(route)" || exit 19
+    routes=$(ip -o -4 route show table all) || exit 17
+    addresses=$(ip -o -4 addr show) || exit 17
+    printf '%s\n%s\n' "$routes" "$addresses" | awk -v net="$net" '@NETCHECK@' || exit 28
+    if [ "$(cat /proc/sys/net/ipv4/ip_forward)" != 1 ] && [ "$allow_forward" != 1 ]; then exit 29; fi
+    exit 0
+fi
 if [ "$op" = up ]; then
     test -n "$(route)"
     if [ "$kind" = wg ]; then
@@ -40,6 +51,7 @@ if [ "$op" = up ]; then
     if [ "$(cat /proc/sys/net/ipv4/ip_forward)" != 1 ]; then
         [ "$allow_forward" = 1 ] || exit 1
         sysctl -q -w net.ipv4.ip_forward=1
+        if [ -f "$folder/installing" ]; then touch "/run/$unit.forward"; fi
     fi
     wan=$(route)
     printf '%s\n' "$wan" > "/run/$unit.wan"

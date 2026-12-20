@@ -16,6 +16,9 @@ static partial class Checks
             Expect(plan.Review(output).Packages.Length==2);
             Reject(()=>plan.Review(output.Replace("10.10.1.4","10.77.0.2")));
             Reject(()=>plan.Review(output.Replace("iptables","iptables;id")));
+            Reject(()=>plan.Review(output.Replace("forward=0","")));
+            Reject(()=>plan.Review(output.Replace("forward=0","forward=0\nforward=1")));
+            Reject(()=>plan.Review(output.Replace("packages=","unknown=")));
             Reject(()=>plan.Review("platform=debian 12"));
             Reject(()=>RemoteHost.Script("check.sh","untrusted;id"));
             input.Subnet="192.0.2.0/24";Reject(()=>ProvisionPlan.Prepare(host,input));
@@ -56,6 +59,9 @@ static partial class Checks
                 string key=cfg.Interface["PrivateKey"];
                 Expect(!files["config"].Contains(key) && !cmd.Contains(key) && !System.Text.RegularExpressions.Regex.IsMatch(files["network"],"@[A-Z]+@"));
                 Expect(!files["network"].Contains("iptables -F") && files["network"].Contains("10.77.0.0/24"));
+                Expect(files["network"].Contains("awk -v net=") && files["unit"].Contains("network check"));
+                Expect(!ProvisionPlan.Resource("net-check.awk").Contains('\''));
+                Expect(cmd.Contains("unit.sha256") && cmd.Contains("DropInPaths") && cmd.Contains("/network\" check"));
                 var clientPublic=new Org.BouncyCastle.Crypto.Parameters.X25519PrivateKeyParameters(Convert.FromBase64String(key),0).GeneratePublicKey().GetEncoded();
                 Expect(files["config"].Contains(engine==Engine.WireGuard?Convert.ToBase64String(clientPublic):Convert.ToHexStringLower(clientPublic)));
                 if(engine==Engine.AmneziaWG)

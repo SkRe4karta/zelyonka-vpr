@@ -150,6 +150,8 @@ public sealed class ProvisionPlan
             throw new ClientException("Проверка VPS не вернула подтверждение.");
         if(Kind!="rtc")
         {
+            if(Get("forward") is not ("0" or "1") || rows.Count(l=>l.StartsWith("forward="))!=1)
+                throw new ClientException("VPS не подтвердил режим пересылки IPv4. Установка остановлена.");
             var net=Networks.Parse(Profile.Network);
             foreach(string route in rows.Where(l=>l.StartsWith("route=")))
             {
@@ -157,6 +159,8 @@ public sealed class ProvisionPlan
                 if(other.PrefixLength!=0 && Networks.Intersects(net,other))throw new ClientException("Подсеть пересекается с сетью VPS. Укажите другую подсеть.");
             }
         }
+        if(rows.Count(l=>l.StartsWith("packages="))!=1)
+            throw new ClientException("Отсутствует список пакетов VPS.");
         var missing=Validate.List(Get("packages")).Distinct().ToArray();
         if(missing.Any(s=>s is not ("iptables" or "wireguard-tools" or "python3-minimal")))
             throw new ClientException("Сервер запросил неизвестный пакет.");
@@ -187,7 +191,7 @@ public sealed class ProvisionPlan
                 """,
             "awg"=>$"""
                 Type=simple
-                ExecStartPre=/usr/bin/test ! -e /sys/class/net/{id}
+                ExecStartPre=/bin/sh {dir}/network check
                 ExecStart={dir}/engine -f {id}
                 ExecStartPost=/bin/sh {dir}/network up
                 ExecStopPost=/bin/sh {dir}/network down
@@ -197,6 +201,7 @@ public sealed class ProvisionPlan
             _=>$"""
                 Type=oneshot
                 RemainAfterExit=yes
+                ExecStartPre=/bin/sh {dir}/network check
                 ExecStart=/bin/sh {dir}/network up
                 ExecStopPost=/bin/sh {dir}/network down
                 """
@@ -246,6 +251,7 @@ public sealed class ProvisionPlan
             {
                 var network=Networks.Parse(Profile.Network,true);
                 var script=Resource("network.sh").Replace("@UNIT@",id).Replace("@NET@",network.ToString())
+                    .Replace("@NETCHECK@",Resource("net-check.awk").Trim())
                     .Replace("@GATEWAY@",network.BaseAddress.ToString()[..^1]+"1")
                     .Replace("@PORT@",Validate.Port(Port.ToString()).ToString()).Replace("@MTU@",Profile.Mtu!.Value.ToString())
                     .Replace("@KIND@",Kind).Replace("@FORWARD@",report.Forwarding?"0":"1");
@@ -259,5 +265,5 @@ public sealed class ProvisionPlan
 
     internal string CheckCommand() => RemoteHost.Script("check.sh",Profile.TunnelName,Kind,Port.ToString());
     internal string InstallCommand(byte[] data,HostReport approved) => RemoteHost.Script("install.sh",[Profile.TunnelName,Kind,
-        Convert.ToHexStringLower(SHA256.HashData(data)),approved.Forwarding?"0":"1",..approved.Packages]);
+        Convert.ToHexStringLower(SHA256.HashData(data)),approved.Forwarding?"0":"1",Port.ToString(),..approved.Packages]);
 }

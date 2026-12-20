@@ -37,12 +37,14 @@ need() {
 }
 if [ "$kind" != rtc ]; then
     command -v ip >/dev/null && command -v ss >/dev/null || exit 17
-    used=$(ss -H -lun "sport = :$port") || exit 17
-    test -z "$used" || conflict -lun
+    used=$(ss -H -uan "sport = :$port") || exit 17
+    test -z "$used" || conflict -uan
     test -n "$(ip -4 route show default)" || exit 19
     printf 'forward=%s\n' "$(cat /proc/sys/net/ipv4/ip_forward)"
-    ip -o -4 route show table all | awk '$1~/^[0-9]+\./{print "route="$1}'
-    ip -o -4 addr show | awk '{print "route="$4}'
+    routes=$(ip -o -4 route show table all) || exit 17
+    addresses=$(ip -o -4 addr show) || exit 17
+    printf '%s\n' "$routes" | awk '$1~/^[0-9]+\./{print "route="$1} $1~/^(local|broadcast|blackhole|unreachable|prohibit|throw|anycast|unicast|multicast)$/ && $2~/^[0-9]+\./{print "route="$2}'
+    printf '%s\n' "$addresses" | awk '$3=="inet"{print "route="$4}'
     need iptables iptables
     if command -v iptables >/dev/null; then
         iptables -w 4 -S FORWARD 2>/dev/null | grep -q '^-P FORWARD DROP' && echo 'filter=drop' || true

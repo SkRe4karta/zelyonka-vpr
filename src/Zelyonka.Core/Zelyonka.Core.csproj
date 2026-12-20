@@ -3,6 +3,7 @@
     <InternalsVisibleTo Include="Zelyonka.Checks"/>
     <EmbeddedResource Include="Deploy/*.sh"/>
     <EmbeddedResource Include="Deploy/*.py"/>
+    <EmbeddedResource Include="Deploy/*.awk"/>
     <PackageReference Include="BouncyCastle.Cryptography" Version="2.7.0" />
     <PackageReference Include="SSH.NET" Version="2026.0.1" />
     <PackageReference Include="YamlDotNet" Version="18.1.1" />

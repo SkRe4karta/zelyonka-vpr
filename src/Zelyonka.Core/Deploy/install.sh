@@ -6,7 +6,8 @@ unit=$1
 kind=$2
 digest=$3
 allow_forward=$4
-shift 4
+port=$5
+shift 5
 dest=/etc/zelyonka-vpr/$unit
 service=/etc/systemd/system/$unit.service
 exec 8>/run/zelyonka-vpr-install.lock
@@ -27,13 +28,14 @@ cleanup() {
             systemctl daemon-reload
         fi
         if [ "$created" = 1 ]; then
-            if [ -f "$dest/network" ]; then /bin/sh "$dest/network" down; fi
-            for name in unit owner engine network config apply.py; do
+            if [ "$linked" = 1 ] && [ -f "$dest/network" ]; then /bin/sh "$dest/network" down; fi
+            for name in unit unit.sha256 owner engine network config apply.py installing; do
                 if [ -f "$dest/$name" ]; then unlink "$dest/$name"; fi
             done
             rmdir "$dest"
-            if [ "$kind" != rtc ] && [ "$before" = 0 ] && [ "$allow_forward" = 1 ]; then
+            if [ "$kind" != rtc ] && [ "$before" = 0 ] && [ "$allow_forward" = 1 ] && [ -f "/run/$unit.forward" ]; then
                 sysctl -q -w net.ipv4.ip_forward=0
+                unlink "/run/$unit.forward"
             fi
         fi
     fi
@@ -65,13 +67,32 @@ for name in unit owner config engine network apply.py; do
     if [ -f "$tmp/$name" ]; then install -m 600 "$tmp/$name" "$dest/$name"; fi
 done
 if [ -f "$dest/engine" ]; then chmod 755 "$dest/engine"; fi
+# The package operation can take minutes. Repeat the checks under the lock
+# before linking the service in case something else has taken these resources.
+if [ "$kind" = rtc ]; then
+    if [ "$port" -ne 0 ]; then
+        used=$(ss -H -ltn "sport = :$port") || exit 17
+        [ -z "$used" ] || exit 18
+    fi
+else
+    [ ! -e "/run/$unit.forward" ] || exit 14
+    /bin/sh "$dest/network" check
+    touch "$dest/installing"
+fi
+test ! -e "$service" && test ! -L "$service" && test ! -d "$service.d" || exit 14
+sha256sum "$dest/unit" > "$dest/unit.sha256"
 # A hard link fails closed if a file already occupies this service name.
 ln "$dest/unit" "$service" || exit 14
 linked=1
 chmod 644 "$service"
 systemctl daemon-reload
+fragment=$(systemctl show -p FragmentPath --value "$unit.service") || exit 14
+overrides=$(systemctl show -p DropInPaths --value "$unit.service") || exit 14
+test "$fragment" = "$service" && test -z "$overrides" || exit 14
 systemctl enable --now "$unit.service" >/dev/null 2>&1 || exit 24
 sleep 2
 systemctl is-active --quiet "$unit.service" || exit 24
 done=1
+if [ "$kind" != rtc ]; then unlink "$dest/installing"; fi
+if [ "$kind" != rtc ] && [ -f "/run/$unit.forward" ]; then unlink "/run/$unit.forward"; fi
 echo 'zv=installed'

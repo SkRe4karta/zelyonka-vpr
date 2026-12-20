@@ -82,7 +82,7 @@ static partial class Checks
             foreach(var line in new[]{"suggest=123","suggest=65536","suggest=1234&&bad","suggest=one"})
                 Expect(!RemoteHost.SuggestPort(line).Any(char.IsDigit));
             var plan=ProvisionPlan.Prepare(new Server{Address="203.0.113.1"},new DeployChoice{Engine=Engine.WireGuard,Name="demo"});
-            var report=plan.Review("platform=debian 13\nforward=0\ndocker=yes\npanel=yes\nfilter=drop\nfirewall=ufw\nzv=checked");
+            var report=plan.Review("platform=debian 13\nforward=0\npackages=\ndocker=yes\npanel=yes\nfilter=drop\nfirewall=ufw\nzv=checked");
             Expect(report.Warnings.Length==4 && !report.Forwarding);
         });
     }

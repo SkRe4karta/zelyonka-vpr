@@ -24,6 +24,7 @@ try {
     }
     dotnet run --project tests/Zelyonka.Checks --no-build --no-restore -- @flags
     if ($WithCores) {
+        & (Join-Path $PSScriptRoot 'Check-Deploy.ps1')
         & (Join-Path $PSScriptRoot 'Check-Desktop.ps1') -Executable "$repo/src/Zelyonka.Windows/bin/Debug/net10.0-windows/Zelyonka.exe"
     }
 } finally { Pop-Location }
