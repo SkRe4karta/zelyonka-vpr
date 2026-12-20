@@ -49,6 +49,7 @@ static partial class Checks
     public static int Main(string[] args)
     {
         Imports();
+        CheckForeignFormats(args);
         Wire();
         Routing();
         More(args);

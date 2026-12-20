@@ -46,6 +46,7 @@ internal sealed partial class MainWindow
             else parts.Add(p.TypeLabel);
         }
         else parts.Add(p.TypeLabel);
+        if(p.NodeTcpOnly)parts.Add("Только TCP");
         if(Region(p) is {Length:>0} key)parts.Add(Regions[key]);
         if(!Pref.MaskHosts && p.Host!="")parts.Add(Validate.Endpoint(p.Host,p.Port));
         if(parts.Count<2)parts.Add(p.Access switch{AccessMode.Adapter=>"Адаптер",AccessMode.SystemProxy=>"Прокси Windows",_=>"Локальный прокси"});
@@ -119,7 +120,7 @@ internal sealed partial class MainWindow
             return Columns(left,new Border{BorderBrush=Ink("Line"),BorderThickness=new Thickness(1,0,0,0),Child=right});
         }
         var profile=current==null?Row(index<2?"Открыть файл":"Создать встречу",index switch{
-            0=>"JSON, TXT или список в Base64",1=>"Конфигурация .conf или архив ZIP",_=>"Яндекс Телемост через Яндекс ID"},
+            0=>"JSON, YAML, TXT или список в Base64",1=>"Конфигурация .conf или архив ZIP",_=>"Яндекс Телемост через Яндекс ID"},
             ()=>{if(index<2)ImportFile(index);else NewRtc(true);},index<2?"file":"rtc","line"):ProfileButton(current,false,()=>Push(()=>ProfilePicker(index)));
         profile.MinHeight=72;
         var actions=V(profile,Gap(10),add).MarginOf(20,8,20,15);

@@ -18,7 +18,7 @@ public static class XrayConfig
             throw new ClientException("Проверьте стратегию DNS.");
         bool adapter=p.Access==AccessMode.Adapter;
         bool rtc=p.Engine==Engine.OlcRtc;
-        bool udpLimited=rtc && p.Rtc?.Udp!=true;
+        bool udpLimited=p.NodeTcpOnly || rtc && p.Rtc?.Udp!=true;
         bool tcpDns=udpLimited || p.UseTcpDns;
         bool ipv6=settings.UseIPv6;
         if(policy.Items.Count>1024)throw new ClientException("Допустимо не более 1024 правил на профиль.");

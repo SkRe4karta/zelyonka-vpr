@@ -10,6 +10,7 @@
 | [olcRTC](https://github.com/ghostlane-project/olcrtc/tree/8e99b6fc6fe2d7ac4a57c82471a0ff6eb0060ec9) | v0.18.0, Apache 2.0 | Самостоятельные процессы Windows и Linux. NOTICE приложен к сборке |
 | [SSH.NET](https://github.com/sshnet/SSH.NET/tree/eaa52dba9555ca1ce57972557277c46733987dc5) | 2026.0.1, MIT | SSH. Архив конфигурации передаётся по стандартному вводу команды |
 | [Bouncy Castle](https://github.com/bcgit/bc-csharp) | 2.7.0 | Стандартная генерация ключевых пар X25519 для WireGuard и AmneziaWG |
+| [YamlDotNet](https://github.com/aaubry/YamlDotNet/tree/2ed3325a9869c5b7109b7dda0cb17fe4294abbaa) | 18.1.1, MIT | Чтение событий YAML. Привязка произвольных типов отключена |
 
 **Изменённая версия Xray** собирается только для AmneziaWG. Изменения опубликованы в [xray-awg.patch](scripts/xray-awg.patch) на условиях MPL 2.0. В этом варианте используется API amneziawg-go/v3. Добавлены параметры amnezia и keepAliveRange для передачи проверенных полей в UAPI, сохранение полного заголовка пакета и совместимые импорты интерфейса TUN. Обычная версия Xray из архива остаётся без изменений. Для воспроизведения исходного кода примените патч через git apply к указанному коммиту Xray-core. Лицензия исходных файлов и уведомления авторов сохраняются. У распространяемого изменённого бинарного файла должен быть доступный получателям соответствующий исходный код.
 
@@ -19,3 +20,4 @@
 - [WireGuard для Windows](https://git.zx2c4.com/wireguard-windows/about/), [AmneziaWG Windows](https://github.com/amnezia-vpn/amneziawg-windows-client), [Amnezia VPN](https://github.com/amnezia-vpn/amnezia-client).
 - [olcRTC](https://github.com/ghostlane-project/olcrtc/blob/v0.18.0/docs/configuration.ru.md), [создание встречи Телемоста](https://yandex.ru/dev/yandex-360/telemost/ru/conferences/conference-create), [OAuth с PKCE](https://yandex.ru/dev/id/doc/ru/codes/code-url).
 - [Выборочная маршрутизация Proton VPN](https://github.com/ProtonVPN/win-app), [модель защиты Mullvad](https://github.com/mullvad/mullvadvpn-app/blob/main/docs/security.md).
+- [Поля исходящих узлов sing-box](https://github.com/SagerNet/sing-box/tree/cabe4b2386ce26fac20e9309bc1e59d45e84170d/option), [описание формата Mihomo](https://wiki.metacubex.one/en/config/proxies/vless/), [параметры TLS Mihomo](https://wiki.metacubex.one/en/config/proxies/tls/).

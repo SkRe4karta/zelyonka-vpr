@@ -111,8 +111,9 @@ public static class Subscriptions
             if(match!=null)
             {
                 remaining.Remove(match.Id);
-                if (match.Payload!=incoming.Payload || match.Name!=incoming.Name || match.Archived) updated++;
+                if (match.Payload!=incoming.Payload || match.Name!=incoming.Name || match.NodeTcpOnly!=incoming.NodeTcpOnly || match.Archived) updated++;
                 match.Payload=incoming.Payload;
+                match.NodeTcpOnly=incoming.NodeTcpOnly;
                 match.SourceId=incoming.SourceId;
                 match.Name=incoming.Name;
                 match.Host=incoming.Host;match.Port=incoming.Port;

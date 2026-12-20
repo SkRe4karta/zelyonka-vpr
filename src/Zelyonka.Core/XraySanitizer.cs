@@ -104,7 +104,8 @@ public static partial class XrayImport
         {
             string key=security+"Settings";
             var sec=src[key] as JsonObject ?? new();
-            if (Str(sec,"allowInsecure").ToLowerInvariant() is "true" or "1" || sec["certificates"]!=null ||
+            if (Str(sec,"allowInsecure").ToLowerInvariant() is "true" or "1" or "yes" || sec["certificates"]!=null ||
+                Str(sec,"echConfigList").Length>0 || sec["echForceQuery"]!=null ||
                 sec["pinnedPeerCertificateChainSha256"]!=null || sec["pinnedPeerCertSha256"]!=null || sec["verifyPeerCertByName"]!=null)
                 throw new ClientException("Подписка требует изменения доверия TLS. Импорт узла остановлен.");
             var tls=new JsonObject();
@@ -117,6 +118,12 @@ public static partial class XrayImport
                     sid.Length>16 || sid.Length%2!=0 || !sid.All(char.IsAsciiHexDigit))
                     throw new ClientException("Неверные параметры REALITY.");
                 tls["password"]=pk; tls["shortId"]=sid;
+                if(Str(sec,"mldsa65Verify") is {Length:>0} verify)
+                {
+                    if(verify.Length!=2603 || verify.Any(c=>!char.IsAsciiLetterOrDigit(c) && c is not ('-' or '_')))
+                        throw new ClientException("Проверьте дополнительный ключ подтверждения REALITY.");
+                    tls["mldsa65Verify"]=verify;
+                }
                 if (Str(sec,"spiderX") is {Length:>0} spider) tls["spiderX"]=Validate.Text(spider,"spiderX",2048);
             }
             else

@@ -231,6 +231,7 @@ internal sealed partial class MainWindow
             {
                 Property(sec,"password","Публичный ключ REALITY",true);
                 Property(sec,"shortId","Short ID",true);Property(sec,"spiderX","SpiderX");
+                Property(sec,"mldsa65Verify","Дополнительная проверка REALITY · ML-DSA-65",true);
             }
             if(secure=="tls")
             {

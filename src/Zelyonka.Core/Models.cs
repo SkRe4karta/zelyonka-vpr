@@ -112,6 +112,7 @@ public sealed class Profile
     public int MuxConcurrency { get; set; } = 8;
     public int TcpKeepAlive { get; set; }
     public bool BlockQuic { get; set; }
+    public bool NodeTcpOnly { get; set; }
     public bool RouteOnly { get; set; } = true;
     public bool UseTcpDns { get; set; }
     public bool DisableDnsCache { get; set; }

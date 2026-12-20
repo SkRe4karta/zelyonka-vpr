@@ -44,8 +44,10 @@ public static partial class XrayImport
         string raw = input.Trim().TrimStart('\uFEFF').TrimStart();
         if (raw.Length == 0) throw new ClientException("Добавьте ссылку, список серверов или JSON.");
         if (raw[0] == '<') throw new ClientException("Сервер вернул веб-страницу. Нужна подписка с конфигурацией.");
-        if (raw[0] is not ('{' or '[') && !raw.Contains("://") && !raw.Contains("proxies:"))
+        static bool Yaml(string s)=>System.Text.RegularExpressions.Regex.IsMatch(s,@"(?m)^[ \t]*proxies[ \t]*:");
+        if (raw[0] is not ('{' or '[') && !raw.Contains("://") && !Yaml(raw))
             raw = Validate.Decode64(raw).Trim().TrimStart('\uFEFF');
+        if(raw.Length==0) throw new ClientException("Список серверов пуст.");
         var result = new ImportResult();
         var seen = new HashSet<string>();
         int count = 0;
@@ -56,6 +58,8 @@ public static partial class XrayImport
             {
                 var profile = make();
                 if (seen.Add(Digest(profile.Payload))) result.Profiles.Add(profile);
+                else if (profile.NodeTcpOnly)
+                    result.Profiles.First(p=>p.Payload==profile.Payload).NodeTcpOnly=true;
             }
             catch (ClientException err) { result.Warn($"Узел {count}. {err.Message}"); }
             catch (Exception e) when (e is ArgumentException or FormatException or InvalidOperationException or JsonException or OverflowException)
@@ -63,30 +67,46 @@ public static partial class XrayImport
         }
         try
         {
-            if (raw.StartsWith('{') || raw.StartsWith('['))
+            bool yaml=raw[0] is not ('{' or '[')&&Yaml(raw);
+            if (raw.StartsWith('{') || raw.StartsWith('[') || yaml)
             {
-                var root = JsonNode.Parse(raw, documentOptions:Options);
+                var root = yaml ? SubscriptionYaml.Read(raw) : JsonNode.Parse(raw, documentOptions:Options);
                 IEnumerable<JsonNode?> entries = root is JsonArray many ? many : [root];
                 foreach (var item in entries)
                 {
                     if (item is JsonValue v && v.TryGetValue<string>(out string? share))
                     { Node(() => FromUri(share)); continue; }
                     if (item is not JsonObject cfg) continue;
-                    if (cfg["outbounds"] is JsonArray outs)
+                    if (cfg["proxies"] is JsonArray proxies)
                     {
-                        ReadProposal(cfg, result);
+                        foreach(var node in proxies.OfType<JsonObject>())Node(()=>CompatibleNode(node,true));
+                        if(cfg["rules"]!=null||cfg["dns"]!=null||cfg["proxy-groups"]!=null)
+                            result.Warn("Группы, DNS и правила Clash/Mihomo пропущены. Проверьте собственные правила.");
+                    }
+                    else if (cfg["outbounds"] is JsonArray outs)
+                    {
+                        bool sing=outs.OfType<JsonObject>().Any(x=>x["type"]!=null&&x["protocol"]==null);
+                        if(!sing)ReadProposal(cfg, result);
+                        else if(cfg["route"]!=null||cfg["dns"]!=null)
+                            result.Warn("Маршруты и DNS sing-box пропущены. Проверьте собственные правила.");
                         if (cfg["inbounds"] != null || cfg["api"] != null || cfg["log"] != null)
                             result.Warn("Внешние входящие порты, API и параметры журнала исключены.");
                         foreach (var outbound in outs.OfType<JsonObject>())
                         {
                             if (Str(outbound,"protocol") is "freedom" or "blackhole" or "dns") continue;
-                            Node(() => FromJson(outbound, Str(cfg, "remarks", Str(cfg,"name"))));
+                            if(outbound["protocol"]==null&&outbound["type"]!=null)
+                            {
+                                if(Str(outbound,"type") is "selector" or "urltest" or "direct" or "block" or "dns")continue;
+                                Node(()=>CompatibleNode(outbound,false));
+                            }
+                            else Node(() => FromJson(outbound, Str(cfg, "remarks", Str(cfg,"name"))));
                         }
                     }
                     else if (cfg["servers"] is JsonArray servers && cfg["protocol"] == null)
                     {
                         foreach (var server in servers.OfType<JsonObject>()) Node(() => Sip008(server));
                     }
+                    else if (cfg["type"]!=null && cfg["server"]!=null) Node(()=>CompatibleNode(cfg,cfg["server_port"]==null));
                     else if (cfg["server_port"] != null) Node(() => Sip008(cfg));
                     else Node(() => FromJson(cfg, Str(cfg,"remarks")));
                 }
@@ -224,12 +244,17 @@ public static partial class XrayImport
         }
         if (new[] {"allowInsecure","insecure","skip-cert-verify"}.Any(k=>Get(k).ToLowerInvariant() is "true" or "1" or "yes"))
             throw new ClientException("Ссылка отключает проверку сертификата.");
+        if(new[]{"pcs","vcn","pinnedPeerCertSha256","verifyPeerCertByName","pinSHA256","ech","echConfigList","echForceQuery"}.Any(k=>Get(k)!=""))
+            throw new ClientException("Не удалось перенести особые условия проверки TLS.");
+        if(Get("headerType") is not ("" or "none") || Get("seed")!="" || Get("extra") is not ("" or "{}"))
+            throw new ClientException("Нужна отдельная проверка расширенных параметров транспорта.");
         string net=Get("type","tcp").ToLowerInvariant(),security=Get("security",type=="trojan"?"tls":"none").ToLowerInvariant();
+        if(net=="splithttp")net="xhttp";
         stream["network"]=net;stream["security"]=security;
         if (security is "reality" or "tls")
         {
             var sec=new JsonObject { ["serverName"]=Get("sni"),["fingerprint"]=Get("fp",security=="reality"?"chrome":"") };
-            if (security=="reality"){sec["password"]=Get("pbk");sec["shortId"]=Get("sid");sec["spiderX"]=Get("spx");}
+            if (security=="reality"){sec["password"]=Get("pbk");sec["shortId"]=Get("sid");sec["spiderX"]=Get("spx");sec["mldsa65Verify"]=Get("pqv",Get("mldsa65Verify"));}
             else if(Get("alpn").Length>0) sec["alpn"]=JsonSerializer.SerializeToNode(Validate.List(Get("alpn")));
             stream[security+"Settings"]=sec;
         }

@@ -22,6 +22,7 @@ static partial class Checks
             Reject(()=>RemoteHost.ValidateServer(new Server{Name="test",Address="test.example",Username="x;id"}));
             Reject(()=>RemoteHost.ValidateServer(new Server{Name="test",Address="test.example",KeyPath=@"\\remote\key"}));
         });
+        Further(args);
         if(args.Length<2||args[0]!="--cores")return;
         var kit=new CoreKit(args[1]);
         foreach(var engine in new[]{Engine.WireGuard,Engine.AmneziaWG,Engine.OlcRtc})
@@ -63,7 +64,6 @@ static partial class Checks
             string json=XrayConfig.Build(plan.Profile,new Preferences(),new RoutingPolicy(),LocalBridge.Ephemeral(18084),kit.Location(CoreKit.Rtc));
             kit.ValidateAsync(engine,json,CancellationToken.None).GetAwaiter().GetResult();
         });
-        Further(args);
     }
     static partial void Further(string[] args);
 }

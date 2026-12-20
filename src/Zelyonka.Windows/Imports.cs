@@ -16,7 +16,7 @@ internal sealed partial class MainWindow
     private void ImportFile(int index)
     {
         var dialog=new OpenFileDialog{Title=index==1?"Выберите конфигурацию WireGuard":"Открыть конфигурацию Xray",
-            Filter=index==1?"Конфигурации и архивы|*.conf;*.zip;*.txt|Все файлы|*.*":"Подписки и конфигурации|*.json;*.txt;*.url;*.b64|Все файлы|*.*",
+            Filter=index==1?"Конфигурации и архивы|*.conf;*.zip;*.txt|Все файлы|*.*":"Подписки и конфигурации|*.json;*.txt;*.url;*.b64;*.yaml;*.yml|Все файлы|*.*",
             CheckFileExists=true,Multiselect=false};
         if(dialog.ShowDialog(this)!=true)return;
         var path=dialog.FileName;
@@ -61,7 +61,7 @@ internal sealed partial class MainWindow
             Advanced(advanced,"Параметры загрузки"));
         bool Url()=>raw.Text.TrimStart().StartsWith("https://",StringComparison.OrdinalIgnoreCase);
         options.ShowIf(Url());raw.TextChanged+=(_,_)=>options.ShowIf(Url());
-        var fields=V(Field("Ссылка подписки или конфигурация",raw,"HTTPS, JSON Xray, Base64, VLESS, VMess, Trojan или Shadowsocks."),
+        var fields=V(Field("Ссылка подписки или конфигурация",raw,"HTTPS, JSON Xray, Base64, VLESS, VMess, Trojan или Shadowsocks. Также совместимые узлы sing-box и Clash/Mihomo."),
             Pair(paste,open),options,Gap(14),Note("Серверы обновляются отдельно. DNS и маршруты из подписки появятся в списке предложений и потребуют подтверждения.","lock"));
         void Proceed()
         {
