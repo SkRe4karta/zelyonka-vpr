@@ -72,7 +72,8 @@ public static partial class XrayImport
     {
         string kind = Str(node,"type").ToLowerInvariant();
         if (kind == "ss") kind = "shadowsocks";
-        if (!Types.Contains(kind)) throw new ClientException("Нет совместимого протокола Xray для этого узла.");
+        if(kind is "hysteria2" or "hy2")return ForeignHysteria(node,mihomo);
+        if (kind=="hysteria"||!Types.Contains(kind)) throw new ClientException("Нет совместимого протокола Xray для этого узла.");
         string name = Str(node, mihomo ? "name" : "tag");
         var transport = mihomo ? new JsonObject() : Map(node,"transport");
         string net = mihomo ? Str(node,"network","tcp") : Str(transport,"type","tcp");

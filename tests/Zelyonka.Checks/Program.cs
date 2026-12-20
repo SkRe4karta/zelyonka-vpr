@@ -50,6 +50,7 @@ static partial class Checks
     {
         Imports();
         CheckForeignFormats(args);
+        CheckHysteria(args);
         CheckHttp();
         Wire();
         Routing();

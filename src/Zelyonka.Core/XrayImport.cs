@@ -33,7 +33,7 @@ public sealed class PolicyProposal
 public static partial class XrayImport
 {
     public const int Limit = 2 * 1024 * 1024;
-    private static readonly string[] Types = ["vless","vmess","shadowsocks","trojan"];
+    private static readonly string[] Types = ["vless","vmess","shadowsocks","trojan","hysteria"];
     private static readonly JsonDocumentOptions Options = new() { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip, MaxDepth = 40, AllowDuplicateProperties = false };
     internal static string Str(JsonNode? n, string key, string fallback = "") =>
         n is JsonObject obj && obj[key] is JsonValue value ? value.ToString() : fallback;
@@ -190,7 +190,9 @@ public static partial class XrayImport
         if (pair.Length != 2) throw new ClientException("Неизвестный формат ссылки.");
         string type = pair[0].ToLowerInvariant();
         if (type=="ss") type="shadowsocks";
-        if (!Types.Contains(type)) throw new ClientException("Поддерживаются VLESS, VMess, Trojan и Shadowsocks.");
+        bool hysteria=type is "hy2" or "hysteria2";
+        if (!hysteria && (type=="hysteria" || !Types.Contains(type)))
+            throw new ClientException("Поддерживаются VLESS, VMess, Trojan, Shadowsocks и Hysteria 2.");
         string[] data = pair[1].Split('#',2);
         string name = data.Length == 2 ? Decode(data[1]) : "";
         var stream = new JsonObject();
@@ -223,6 +225,7 @@ public static partial class XrayImport
             }
             if (Get("plugin").Length>0) throw new ClientException("Внешние плагины запрещены.");
             string authority = parts[0].TrimEnd('/');
+            if(hysteria)return HysteriaLink(authority,opts,name);
             if (type=="shadowsocks" && !authority.Contains('@')) authority=Validate.Decode64(authority,65536);
             int sep = authority.LastIndexOf('@');
             if (sep <= 0) throw new ClientException("Нет данных авторизации узла.");

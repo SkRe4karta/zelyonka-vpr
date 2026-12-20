@@ -8,7 +8,7 @@ internal sealed partial class MainWindow
     private static readonly (string Name,string Glyph,string Keys)[] Sections=
     [
         ("olcRTC / WebRTC","rtc","телемост яндекс встреча jitsi wb stream канал vp8 ice udp ключ liveness сеанс создание yandex"),
-        ("Xray","xray","vless vmess trojan shadowsocks транспорт tls reality mux quic ws grpc xhttp sniffing серверы"),
+        ("Xray","xray","vless vmess trojan shadowsocks hysteria 2 hy2 транспорт tls reality mux quic ws grpc xhttp sniffing серверы"),
         ("Подписки Xray","link","ссылка json base64 обновление user agent фильтр remnawave 3x-ui срок трафик"),
         ("WireGuard","wg","пиры конфигурация zip conf ключ psk keepalive endpoint allowedips mtu импорт"),
         ("AmneziaWG 3.1","awg","awg амнезия jc jmin jmax headerprotectionkey mtu keepalive интерфейс"),

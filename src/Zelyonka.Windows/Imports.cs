@@ -61,7 +61,7 @@ internal sealed partial class MainWindow
             Advanced(advanced,"Параметры загрузки"));
         bool Url()=>raw.Text.TrimStart().StartsWith("https://",StringComparison.OrdinalIgnoreCase);
         options.ShowIf(Url());raw.TextChanged+=(_,_)=>options.ShowIf(Url());
-        var fields=V(Field("Ссылка подписки или конфигурация",ProtectedImport(raw),"HTTPS, JSON Xray, Base64, VLESS, VMess, Trojan или Shadowsocks. Также совместимые узлы sing-box и Clash/Mihomo."),
+        var fields=V(Field("Ссылка подписки или конфигурация",ProtectedImport(raw),"HTTPS, JSON Xray, Base64, VLESS, VMess, Trojan, Shadowsocks, Hysteria 2. Совместимые узлы sing-box и Clash/Mihomo."),
             Pair(paste,open),options,Gap(14),Note("Серверы обновляются отдельно. DNS и маршруты из подписки появятся в списке предложений и потребуют подтверждения.","lock"));
         void Proceed()
         {

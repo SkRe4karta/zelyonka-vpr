@@ -240,7 +240,8 @@ internal sealed partial class MainWindow
         if(p.Protocol=="vless")Property(settings,"flow","Flow");
         if(stream[secure+"Settings"] is JsonObject sec)
         {
-            Property(sec,"serverName","Имя сервера · SNI");Property(sec,"fingerprint","Отпечаток TLS");
+            Property(sec,"serverName","Имя сервера · SNI");
+            if(network!="hysteria")Property(sec,"fingerprint","Отпечаток TLS");
             if(secure=="reality")
             {
                 Property(sec,"password","Публичный ключ REALITY",true);
@@ -259,11 +260,19 @@ internal sealed partial class MainWindow
             if(network is "ws" or "xhttp" or "httpupgrade"){Property(transport,"path","Путь");Property(transport,"host","Host");}
             if(network=="grpc"){Property(transport,"serviceName","Сервис gRPC");Property(transport,"authority","Authority");}
             if(network=="xhttp")Property(transport,"mode","Режим XHTTP");
+            if(network=="hysteria")
+            {
+                Property(transport,"auth","Пароль Hysteria 2",true);
+                var idle=Box(transport["udpIdleTimeout"]?.ToString()??"0",3);
+                main.AddViews(Field("Таймаут UDP, с",idle,"2–600 секунд. Значение 0 оставляет настройку ядра."));
+                edits.Add(()=>transport["udpIdleTimeout"]=Validate.Number(idle.Text,"Таймаут UDP",0,600));
+            }
         }
         main.IsEnabled=editable;
         var concurrency=Box(p.MuxConcurrency.ToString(),3);var keep=Box(p.TcpKeepAlive.ToString(),4);
         var mux=Switch("Объединять потоки · Mux",p.Mux);
-        fields.AddViews(main,Caption("Транспорт"),mux,Gap(10),Field("Одновременные потоки",concurrency,"1–128. Для Vision Mux следует отключить."),
+        if(network=="hysteria")fields.AddViews(main,Note("Hysteria 2 использует QUIC поверх UDP. Серверу нужна поддержка TLS 1.3 и HTTP/3."));
+        else fields.AddViews(main,Caption("Транспорт"),mux,Gap(10),Field("Одновременные потоки",concurrency,"1–128. Для Vision Mux следует отключить."),
             Field("TCP Keepalive, с",keep,"0 — использовать настройки ядра."));
         void SaveXray()
         {

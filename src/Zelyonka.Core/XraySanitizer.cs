@@ -21,7 +21,13 @@ public static partial class XrayImport
         var settings = new JsonObject { ["address"] = host, ["port"] = port };
         var stream = SafeStream(input["streamSettings"] as JsonObject, proto);
         var security = Str(stream,"security");
-        if (proto is "vless" or "vmess")
+        if(proto=="hysteria")
+        {
+            Only(cfg,"version","address","port");
+            if(Str(cfg,"version")!="2")throw new ClientException("Поддерживается только Hysteria 2.");
+            settings["version"]=2;
+        }
+        else if (proto is "vless" or "vmess")
         {
             string id = Validate.Text(Str(user, "id"), "ID", 64);
             if (!Guid.TryParseExact(id, "D", out _) && Encoding.UTF8.GetByteCount(id) > 30)
@@ -91,10 +97,22 @@ public static partial class XrayImport
         src ??= new JsonObject();
         string net=Str(src,"network","tcp").ToLowerInvariant() switch
         { "" or "raw" or "tcp" => "tcp", "splithttp" => "xhttp", var n=>n };
-        if (net is not ("tcp" or "ws" or "xhttp" or "grpc" or "httpupgrade" or "kcp"))
+        if (net is not ("tcp" or "ws" or "xhttp" or "grpc" or "httpupgrade" or "kcp" or "hysteria"))
             throw new ClientException("Неподдерживаемый транспорт Xray.");
         string security=Str(src,"security",proto=="trojan"?"tls":"none").ToLowerInvariant();
         if (security=="") security="none";
+        if(proto=="hysteria" || net=="hysteria")
+        {
+            if(net!="hysteria" || proto!="hysteria" || security!="tls")
+                throw new ClientException("Hysteria 2 требует транспорт Hysteria и TLS.");
+            Only(src,"network","security","hysteriaSettings","tlsSettings");
+            var tls=Map(src,"tlsSettings");
+            Only(tls,"serverName","allowInsecure","alpn","minVersion","maxVersion");
+            if(Flag(tls,"allowInsecure") || Str(tls,"maxVersion") is not ("" or "1.3"))
+                throw new ClientException("Hysteria 2 требует проверку сертификата и TLS 1.3.");
+            if(tls["alpn"]!=null && (tls["alpn"] is not JsonArray list || list.Any(a=>a?.ToString()!="h3")))
+                throw new ClientException("Для Hysteria 2 требуется ALPN h3.");
+        }
         if (security is not ("tls" or "reality" or "none") || (security=="reality" && net is not ("tcp" or "grpc" or "xhttp")))
             throw new ClientException("Проверьте совместимость транспорта и защиты.");
         if (src["sockopt"] is JsonObject sock && sock["dialerProxy"] != null)
@@ -134,6 +152,11 @@ public static partial class XrayImport
                     if (Str(sec,field) is "1.2" or "1.3") tls[field]=Str(sec,field);
             }
             stream[key]=tls;
+        }
+        if(net=="hysteria")
+        {
+            stream["hysteriaSettings"]=HysteriaTransport(Map(src,"hysteriaSettings"));
+            return stream;
         }
         if (net=="tcp" && (src["tcpSettings"]?["header"]?["type"]?.ToString()??"none")!="none")
             throw new ClientException("Заголовок TCP этой конфигурации не поддерживается.");

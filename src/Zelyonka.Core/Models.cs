@@ -141,7 +141,7 @@ public sealed class Profile
     [JsonIgnore] public string TunnelName => "zv" + Id.ToString("N")[..13];
     [JsonIgnore] public string TypeLabel => Engine switch
     {
-        Engine.Xray => Protocol.ToUpperInvariant(),
+        Engine.Xray => Protocol=="hysteria"?"Hysteria 2":Protocol.ToUpperInvariant(),
         Engine.OlcRtc => Rtc?.ProviderLabel ?? "olcRTC",
         Engine.AmneziaWG => "AmneziaWG 3.1",
         _ => "WireGuard"

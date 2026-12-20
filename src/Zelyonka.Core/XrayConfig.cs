@@ -172,6 +172,8 @@ public static class XrayConfig
                 var parsed=XrayImport.Parse(p.Payload);
                 if(parsed.Profiles.Count!=1 || parsed.Warnings.Count>0)throw new ClientException("Нужен один проверенный исходящий узел.");
                 var node=JsonNode.Parse(parsed.Profiles[0].Payload)!.AsObject();
+                if(parsed.Profiles[0].Protocol=="hysteria"&&(p.Mux||p.TcpKeepAlive>0))
+                    throw new ClientException("Отключите TCP Keepalive и Mux для Hysteria 2.");
                 if (p.Mux)
                 {
                     if (!string.IsNullOrEmpty(node["settings"]?["flow"]?.ToString()))throw new ClientException("Отключите Mux для Vision.");
