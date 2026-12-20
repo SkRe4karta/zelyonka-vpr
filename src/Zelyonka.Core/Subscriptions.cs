@@ -70,8 +70,14 @@ public static class Subscriptions
                     throw new ClientException("Источник перенаправляет на другой сервер. Проверьте адрес у провайдера.");
                 url=next;continue;
             }
-            if (response.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.Unauthorized or HttpStatusCode.Gone)
-                throw new ClientException("Провайдер отклонил запрос. Проверьте доступ и лимит устройств.");
+            if (response.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.Unauthorized)
+                throw new ProviderException(RefreshStatus.Denied,"Провайдер отклонил запрос. Проверьте доступ и лимит устройств.");
+            if (response.StatusCode is HttpStatusCode.Gone)
+                throw new ProviderException(RefreshStatus.Gone,"Ссылка больше не действует. Уточните адрес у провайдера.");
+            if (response.StatusCode is HttpStatusCode.TooManyRequests)
+                throw new ProviderException(RefreshStatus.Limited,"Источник ограничил частоту запросов. Повторите позже.");
+            if ((int)response.StatusCode>=500)
+                throw new ProviderException(RefreshStatus.Network,"Источник временно недоступен. Повторите позже.");
             if (!response.IsSuccessStatusCode) throw new ClientException($"Ошибка подписки HTTP {(int)response.StatusCode}.");
             if (response.Content.Headers.ContentLength > XrayImport.Limit)
                 throw new ClientException("Размер ответа больше 2 МБ.");
@@ -116,7 +122,7 @@ public static class Subscriptions
         return XrayImport.Digest((profile.Name==fallback?"":profile.Name)+"\n"+node.ToJsonString());
     }
 
-    public static UpdateStats Merge(ClientState model, Subscription sub, ImportResult input, bool allowReplaceMissing=true)
+    public static UpdateStats Merge(ClientState model, Subscription sub, ImportResult input, bool allowReplaceMissing=true, bool automatic=false)
     {
         var nodes=input.Profiles.Where(p=>p.Name.Contains(sub.Filter,StringComparison.OrdinalIgnoreCase)).ToList();
         if (nodes.Count==0) throw new ClientException("После фильтрации не осталось узлов. Прежняя версия сохранена.");
@@ -170,7 +176,8 @@ public static class Subscriptions
             }
         string? pending=input.Proposals.Count!=0?JsonSerializer.Serialize(input.Proposals):null;
         sub.PendingPolicy=pending!=null && XrayImport.Digest(pending)!=sub.ReviewedDigest?pending:null;
-        sub.LastSuccess=DateTimeOffset.UtcNow;
+        var stats=new UpdateStats(added,updated,archived,input.Warnings.Count);
+        RefreshHistory.Record(sub,automatic,stats,input.RejectedNodes);
         int i=model.Subscriptions.FindIndex(x=>x.Id==sub.Id);
         if(i>=0)model.Subscriptions[i]=sub;else model.Subscriptions.Add(sub);
         if (!model.Selected.TryGetValue(0,out var selected) || !model.Profiles.Any(x=>x.Id==selected&&!x.Archived))
@@ -178,7 +185,7 @@ public static class Subscriptions
             model.Selected.Remove(0);
             if(model.Pick(0) is {} next) model.Selected[0]=next.Id;
         }
-        return new(added,updated,archived,input.Warnings.Count);
+        return stats;
     }
 
     public static void Review(ClientState state,Subscription source,PolicyProposal? choice,bool dns,bool routes,bool direct)

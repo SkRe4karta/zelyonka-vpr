@@ -59,6 +59,7 @@ static partial class Checks
         CheckHysteria(args);
         CheckXhttp();
         CheckHttp();
+        CheckRefresh();
         Wire();
         Routing();
         CheckRoutePreview();

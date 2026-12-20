@@ -181,6 +181,9 @@ internal sealed partial class MainWindow
             if(sub.Expires is DateTimeOffset expires)stats+="  ·  до "+expires.LocalDateTime.ToString("dd.MM.yyyy");
             group.AddViews(Between(Row(sub.Name,stats,()=>Push(()=>EditSource(sub.Id)),"link"),
                 IconButton("refresh","Обновить источник",()=>Fetch(sub),"Accent",18)));
+            if(sub.History.FirstOrDefault() is {} last && (last.Status!=RefreshStatus.Success || last.Rejected>0 || last.Archived>0))
+                group.AddViews(Row(last.Status!=RefreshStatus.Success?"Не удалось обновить":"Изменился состав подписки",
+                    RefreshDescription(last),()=>Push(()=>RefreshLog(sub.Id)),"info","line").MarginOf(0,0,0,8));
             if(sub.PendingPolicy!=null)group.AddViews(Row("Рассмотреть изменения","Предложения DNS и маршрутов",()=>Push(()=>ReviewPolicy(sub.Id)),"routes","selected"));
             group.AddViews(Line());
         }
@@ -190,6 +193,34 @@ internal sealed partial class MainWindow
             NumericSetting("Таймаут HTTPS, с",Pref.DownloadTimeout,5,90,n=>Pref.DownloadTimeout=n),Gap(10),
             Note("Серверы обновляются автоматически, когда это включено. Правила и DNS требуют отдельного подтверждения. Ссылки хранятся зашифрованными.","lock"));
         return group;
+    }
+    private static string RefreshDescription(RefreshEntry entry)=>entry.Status switch
+    {
+        RefreshStatus.Success=>$"Добавлено {entry.Added} · изменено {entry.Updated} · в архив {entry.Archived}"+
+            (entry.Rejected>0?$"\nПропущено {entry.Rejected}. Прежние узлы оставлены в списке.":"")+
+            (entry.Warnings>0?$"\nЗамечаний при импорте — {entry.Warnings}.":""),
+        RefreshStatus.Gone=>"Срок действия ссылки истёк или провайдер отозвал доступ. Нужна действующая ссылка.",
+        RefreshStatus.Denied=>"Доступ отклонён. Проверьте ссылку и лимит устройств, затем обновите вручную.",
+        RefreshStatus.Limited=>"Источник ограничил частоту запросов.",
+        RefreshStatus.Timeout=>"Время ожидания истекло.",
+        RefreshStatus.Network=>"Источник недоступен. Проверьте сеть и сертификат.",
+        RefreshStatus.Incompatible=>"Не удалось применить данные. Проверьте формат и фильтр.",
+        _=>"Не удалось завершить обновление."
+    };
+    private FrameworkElement RefreshLog(Guid id)
+    {
+        var source=Data.Subscriptions.Single(x=>x.Id==id);
+        var group=V(Detail("До 12 записей на этом устройстве. После ошибки сохраняется последняя рабочая версия."),Gap(12));
+        if(source.History.Count==0)group.AddViews(Detail("Записей пока нет."));
+        if(source.AutoUpdate && source.History.FirstOrDefault()?.Status is RefreshStatus.Gone or RefreshStatus.Denied)
+            group.AddViews(Note("Автообновление приостановлено до успешной ручной проверки или смены ссылки.","info","Warn","WarnTint"),Gap(12));
+        foreach(var entry in source.History)
+        {
+            bool ok=entry.Status==RefreshStatus.Success;
+            group.AddViews(Card(V(Between(Txt(entry.Time.LocalDateTime.ToString("dd MMM yyyy · HH:mm"),13.5,"Ink",true),
+                Badge(entry.Automatic?"Авто":"Вручную")),Gap(7),Detail(RefreshDescription(entry),ok?"Muted":"Warn"))),Gap(9));
+        }
+        return Editor("История обновлений",group,ActionButton("Обновить сейчас",()=>Fetch(source),"refresh"),source.Name);
     }
     private FrameworkElement PolicySettings()
     {

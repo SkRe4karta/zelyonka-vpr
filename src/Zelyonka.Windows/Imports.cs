@@ -223,34 +223,47 @@ internal sealed partial class MainWindow
             else if(result.Warnings.Count>0)PopUp(V(Caption("Обновление с замечаниями"),Detail(string.Join("\n",result.Warnings)),
                 Gap(12),ActionButton("Готово",Dismiss)));
             else Toast(events[0][11..]);
-        });
+        },failed:error=>FailedRefresh(source,false,error));
+    }
+
+    private void FailedRefresh(Subscription request,bool automatic,Exception error)
+    {
+        var stored=Data.Subscriptions.SingleOrDefault(x=>x.Id==request.Id);
+        if(stored==null||stored.Url!=request.Url||stored.UserAgent!=request.UserAgent||stored.Filter!=request.Filter)return;
+        if(error is System.Security.Cryptography.CryptographicException or UnauthorizedAccessException)return;
+        RefreshHistory.Failure(stored,automatic,error);
+        Safe(Save);
+        if(pages.Count==0&&tab==3&&settingsIndex==2)RenderBody();
     }
 
     private async void MaybeUpdate()
     {
-        if(Previewing || updating || operation!=null || pages.Count>0 || modal.IsVisible || session.Busy || lifetime.IsCancellationRequested)return;
+        if(Previewing || backgroundSync!=null || operation!=null || pages.Count>0 || modal.IsVisible || session.Busy || lifetime.IsCancellationRequested)return;
         var now=DateTimeOffset.UtcNow;
-        var item=Data.Subscriptions.FirstOrDefault(s=>s.AutoUpdate && (s.LastSuccess==null||s.LastSuccess.Value.AddHours(s.RefreshHours)<=now)
-            && failedUpdates.GetValueOrDefault(s.Id).AddMinutes(30)<now);
+        var item=Data.Subscriptions.FirstOrDefault(s=>RefreshHistory.Due(s,now));
         if(item==null)return;
-        updating=true;
+        using var cts=CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+        backgroundSync=cts;
         var source=Data.Copy(item);
         try
         {
-            var input=await Subscriptions.FetchAsync(source,Pref.DownloadTimeout,lifetime.Token);
-            if(lifetime.IsCancellationRequested || pages.Count!=0 || operation!=null || modal.IsVisible || session.Busy ||
+            var input=await Subscriptions.FetchAsync(source,Pref.DownloadTimeout,cts.Token);
+            if(cts.IsCancellationRequested || pages.Count!=0 || operation!=null || modal.IsVisible || session.Busy ||
                 !Data.Subscriptions.Any(s=>ReferenceEquals(s,item)&&s.AutoUpdate))return;
-            Commit(state=>Subscriptions.Merge(state,source,input));
+            Commit(state=>Subscriptions.Merge(state,source,input,automatic:true));
             Log("Узлы подписки обновлены."+ (source.PendingPolicy!=null?" Настройки ожидают подтверждения.":""));
-            RenderBody();
+            if(tab==0||tab==3&&settingsIndex==2)RenderBody();
             if(source.PendingPolicy!=null)Toast("Есть предложения по DNS и маршрутам. Откройте раздел подписок.");
         }
         catch(Exception ex)
         {
-            failedUpdates[item.Id]=now;
-            Log("Автообновление остановлено. "+Feedback.Explain(ex));
+            if(cts.IsCancellationRequested||!Data.Subscriptions.Contains(item))return;
+            FailedRefresh(item,true,ex);
+            Log("Сохранена предыдущая версия подписки. "+Feedback.Explain(ex));
+            if(item.History.FirstOrDefault()?.Status is RefreshStatus.Denied or RefreshStatus.Gone)
+                Toast("Доступ к подписке отклонён. Проверьте адрес и обновите её вручную.",true);
         }
-        finally{updating=false;}
+        finally{backgroundSync=null;}
     }
     private FrameworkElement EditSource(Guid id)
     {
@@ -264,6 +277,7 @@ internal sealed partial class MainWindow
                 (sub.SuggestedRefreshHours is {} h?$" Провайдер рекомендует интервал {h} ч.":"")),
             Field("Фильтр названий",filter),AgentChoice(agent),
             sub.PendingPolicy==null?null:Row("Рассмотреть изменения","DNS и правила от поставщика",()=>Push(()=>ReviewPolicy(id)),"routes","selected"),
+            Row("История обновлений","Последние попытки и изменения узлов",()=>Push(()=>RefreshLog(id)),"refresh","line"),
             Caption("Управление"),ActionButton("Удалить подписку",()=>RemoveSource(id),"remove","danger"));
         void SaveSource(bool refresh)
         {
@@ -271,7 +285,7 @@ internal sealed partial class MainWindow
             string newUrl=Subscriptions.CheckUrl(url.Password).AbsoluteUri;
             if(Data.Subscriptions.Any(s=>s.Id!=id&&s.Url==newUrl))throw new ClientException("Подписка с этой ссылкой уже есть.");
             if(newUrl!=sub.Url)
-            {sub.ReviewedDigest=null;sub.PendingPolicy=null;sub.UsedBytes=null;sub.TotalBytes=null;sub.Expires=null;sub.LastSuccess=null;sub.SuggestedRefreshHours=null;}
+            {sub.ReviewedDigest=null;sub.PendingPolicy=null;sub.UsedBytes=null;sub.TotalBytes=null;sub.Expires=null;sub.LastSuccess=null;sub.SuggestedRefreshHours=null;sub.History.Clear();}
             sub.Url=newUrl;sub.AutoUpdate=auto.IsChecked==true;
             sub.RefreshHours=Validate.Number(delay.Text,"Интервал",1,168);sub.Filter=filter.Text.Trim();sub.UserAgent=Validate.Text(agent.Text,"User-Agent");
             if(refresh)Fetch(sub);

@@ -31,8 +31,7 @@ internal sealed partial class MainWindow : Window
     private static readonly string[] TabIcons=["xray","wg","rtc","settings"];
     private static readonly string[] AddNames=["Добавить подписку","Добавить туннель","Настроить olcRTC"];
     private readonly List<string> events=[];
-    private readonly Dictionary<Guid,DateTimeOffset> failedUpdates=[];
-    private bool updating;
+    private CancellationTokenSource? backgroundSync;
     private bool layoutWide;
 
     private readonly bool demo;
@@ -210,6 +209,7 @@ internal sealed partial class MainWindow : Window
     }
     private void Push(Func<FrameworkElement> screen)
     {
+        backgroundSync?.Cancel();
         pages.Push(screen);RenderBody();
     }
     private void Keep(Func<FrameworkElement> build)
@@ -312,6 +312,7 @@ internal sealed partial class MainWindow : Window
     }
     private void PopUp(UIElement content,double max=436)
     {
+        backgroundSync?.Cancel();
         var panel=Card(content,"Surface",17,21,"Line");panel.MaxWidth=max;
         panel.VerticalAlignment=VerticalAlignment.Center;
         panel.Margin=new Thickness(20,25,20,25);
@@ -343,7 +344,7 @@ internal sealed partial class MainWindow : Window
         toastTimer.Stop();toastTimer.Start();
     }
     private void HideToast(){snack.Visibility=Visibility.Collapsed;toastTimer.Stop();}
-    private async void Work<T>(string message,Func<CancellationToken,Task<T>> job,Action<T> success,bool local=false)
+    private async void Work<T>(string message,Func<CancellationToken,Task<T>> job,Action<T> success,bool local=false,Action<Exception>? failed=null)
     {
         if(operation!=null)return;
         if(Previewing&&!local){Toast("Для демо сеть и системные изменения отключены.");return;}
@@ -361,7 +362,11 @@ internal sealed partial class MainWindow : Window
         catch(Exception e)
         {
             operation=null;Dismiss();
-            if(!lifetime.IsCancellationRequested)Toast(Feedback.Explain(e),true);
+            if(!lifetime.IsCancellationRequested)
+            {
+                if(!cts.IsCancellationRequested)failed?.Invoke(e);
+                Toast(Feedback.Explain(e),true);
+            }
         }
     }
     private void Log(string message)

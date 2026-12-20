@@ -161,6 +161,7 @@ public sealed class Subscription
     public string? PendingPolicy { get; set; }
     public string? ReviewedDigest { get; set; }
     public DateTimeOffset? LastSuccess { get; set; }
+    public List<RefreshEntry> History { get; set; } = [];
     public DateTimeOffset? Expires { get; set; }
     public long? UsedBytes { get; set; }
     public long? TotalBytes { get; set; }
@@ -209,7 +210,7 @@ public sealed class RtcOptions
     };
 }
 
-public sealed class ClientException(string message,bool canRetry=true) : Exception(message)
+public class ClientException(string message,bool canRetry=true) : Exception(message)
 {
     public bool CanRetry { get; }=canRetry;
 }

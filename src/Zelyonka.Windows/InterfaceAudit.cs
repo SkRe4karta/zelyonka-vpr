@@ -157,6 +157,14 @@ internal sealed partial class MainWindow
         app.Go(0);
         app.Fetch(app.Data.Subscriptions.Single());
         Expect("demo subscription review without a network request",app.operation==null&&app.pages.Count==1&&app.Data.Subscriptions.Single().PendingPolicy!=null);
+        app.Go(0);
+        var feed=app.Data.Subscriptions.Single();
+        app.FailedRefresh(feed,true,new TimeoutException("NOT_FOR_HISTORY"));
+        app.Push(()=>app.RefreshLog(feed.Id));
+        Arrange();
+        Expect("failed sync shows a redacted history and keeps the selected profile",
+            Walk<TextBlock>(app.body).Any(v=>v.Text=="Время ожидания истекло.")&&
+            Walk<TextBlock>(app.body).All(v=>!v.Text.Contains("NOT_FOR_HISTORY"))&&app.Data.Pick(0)!=null);
         app.Go(0);Click("Добавить подписку");Click("Вставить пример");Click("Продолжить");Click("Добавить выбранные");
         Expect("demo paste uses a fixture",app.Data.Profiles.Any(p=>p.Host=="sample.example.org"));
         var limits=Uri.EscapeDataString("""{"xmux":{"maxConnections":"2-4"},"scMaxBufferedPosts":8}""");
