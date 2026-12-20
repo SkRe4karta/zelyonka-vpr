@@ -15,7 +15,7 @@ internal sealed partial class MainWindow
             else Disconnect();
             return;
         }
-        if(p.PendingInstall){Toast("Откройте настройки профиля и проверьте статус установки на VPS.",true);return;}
+        if(p.PendingInstall || p.PendingMeeting!=null){Toast("Откройте настройки профиля и проверьте статус службы на VPS.",true);return;}
         var copy=Data.Copy(p);
         var settings=Data.Copy(Pref);
         if(p.Access!=AccessMode.LocalProxy||!settings.ProxyAuthentication)settings.ProxyPassword="";
@@ -36,6 +36,8 @@ internal sealed partial class MainWindow
         string fail=protectedAdapter?Protection[(int)policy.OnFailure]+". При остановке ядра блокировка сохраняется, пока работает помощник. Для снятия нажмите «Отключить».":
             "Общесистемная защита при обрыве выключена.";
         if(settings.AllowLan)fail+=" Разрешён доступ к локальной сети.";
+        if(p.Managed && p.ServiceLastChecked.HasValue && !p.ServiceRunning)
+            fail+=" При последней проверке служба VPS была остановлена. Запуск доступен в профиле.";
         if(RoutePreview.CoverageWarning(p,settings) is {} warning)fail+="\n"+warning;
         string rules=Modes[(int)policy.Mode]+". Прямых правил — "+directCount+".";
         var text=Friendly(p)+" · "+p.TypeLabel+"\n\n"+coverage+"\n\n"+rules+"\n"+fail+

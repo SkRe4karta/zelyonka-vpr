@@ -92,7 +92,7 @@ internal static class Broker
         var settings=request.Settings;
         var policy=request.Rules;
         bool adapter=p.Access==AccessMode.Adapter;
-        if(!request.Audit && p.PendingInstall)throw new ClientException("Сначала проверьте статус установки сервера.");
+        if(!request.Audit && (p.PendingInstall||p.PendingMeeting!=null))throw new ClientException("Сначала проверьте статус службы на VPS.");
         var kit=new CoreKit(Path.Combine(AppContext.BaseDirectory,"cores"));
         using var core=kit.OpenVerified(CoreKit.EngineFile(p.Engine));
         using var dll=adapter?kit.OpenVerified(CoreKit.Wintun):null;

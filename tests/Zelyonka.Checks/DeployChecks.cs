@@ -25,6 +25,60 @@ static partial class Checks
             Reject(()=>RemoteHost.ValidateServer(new Server{Name="test",Address="test.example",Username="x;id"}));
             Reject(()=>RemoteHost.ValidateServer(new Server{Name="test",Address="test.example",KeyPath=@"\\remote\key"}));
         });
+        Profile Deployed()
+        {
+            var plan=ProvisionPlan.Prepare(host,new DeployChoice{Engine=Engine.OlcRtc,Name="RTC",
+                Meeting=new RtcOptions{Room="12345678901234",Key=RtcConfig.NewKey()}});
+            var item=plan.Profile;
+            ManagedService.Reconcile(item,new ServiceReport(true,item.ServiceDigest));
+            return item;
+        }
+        void StageMeeting(Profile profile)
+        {
+            var next=new ClientState().Copy(profile);
+            next.Rtc!.Room="12345678901235";
+            next.Rtc.Key=RtcConfig.NewKey();next.Alias="Next";
+            ManagedService.Stage(profile,next);
+        }
+        Check("A dropped SSH reply keeps both meeting keys until status proves the update",()=>
+        {
+            var item=Deployed();string prior=item.ServiceDigest;
+            StageMeeting(item);
+            var state=new ClientState().Copy(item);
+            var proposal=state.PendingMeeting!;
+            var cmd=ManagedService.Command(state,HostAction.ReplaceMeeting);
+            Expect(!cmd.Contains(proposal.Settings.Key)&&!cmd.Contains(proposal.Settings.Room)&&cmd.Contains(prior));
+            Expect(state.Rtc!.Room=="12345678901234" && state.ServiceDigest==prior);
+            Reject(()=>StageMeeting(state));
+            var report=ServiceReport.Parse("zv=running\ndigest="+proposal.Digest);
+            Expect(ManagedService.Reconcile(state,report));
+            Expect(state.ServiceDigest==proposal.Digest&&state.Alias=="Next"&&state.Rtc.Key==proposal.Settings.Key&&state.PendingMeeting==null);
+        });
+        Check("Unrelated server config cannot replace either meeting",()=>
+        {
+            var item=Deployed();string prior=item.ServiceDigest;
+            StageMeeting(item);
+            Reject(()=>ManagedService.Reconcile(item,new ServiceReport(true,new string('a',64))));
+            Expect(item.PendingMeeting!=null&&item.ServiceDigest==prior);
+            Expect(!ManagedService.Reconcile(item,new ServiceReport(false,prior)));
+            Expect(item.Rtc!.Room=="12345678901234"&&item.PendingMeeting==null&&!item.ServiceRunning);
+        });
+        Check("Only owned services allow explicit start, stop and restart",()=>
+        {
+            var item=Deployed();
+            foreach(var verb in new[]{HostAction.Start,HostAction.Stop,HostAction.Restart,HostAction.Status})
+            {
+                var cmd=ManagedService.Command(item,verb);
+                Expect(cmd.EndsWith(item.ServiceDigest)&&cmd.Contains(" "+verb.ToString().ToLowerInvariant()+" none "));
+                Expect(cmd.Contains("DropInPaths") && cmd.Contains("unit.sha256") && cmd.Contains("transition"));
+                Expect(!cmd.Contains(item.Rtc!.Key)&&!cmd.Contains(item.Rtc.Room));
+            }
+            Reject(()=>ManagedService.Command(item,HostAction.ReplaceMeeting));
+            Reject(()=>ServiceReport.Parse("zv=running"));
+            Reject(()=>ServiceReport.Parse("zv=running\ndigest="+item.ServiceDigest+"\nother"));
+            item.Managed=false;
+            Reject(()=>ManagedService.Command(item,HostAction.Stop));
+        });
         Further(args);
         if(args.Length<2||args[0]!="--cores")return;
         var kit=new CoreKit(args[1]);
@@ -48,6 +102,7 @@ static partial class Checks
             }
             Expect(files["unit"].Contains(plan.Profile.TunnelName) && files["owner"].Trim()==plan.Profile.Id.ToString("N"));
             Expect(!files["unit"].Contains(opt.Name) && !files["config"].Contains('\r'));
+            Expect(ManagedService.Digest(files["config"])==plan.Profile.ServiceDigest);
             if(engine==Engine.OlcRtc)
             {
                 Expect(files["config"].Contains(opt.Meeting.Key)&&files.ContainsKey("engine")&& !files.ContainsKey("network"));

@@ -6,7 +6,7 @@ using Renci.SshNet.Common;
 
 namespace Zelyonka.Core;
 
-public enum HostAction { Status, Restart, ReplaceMeeting }
+public enum HostAction { Status, Start, Stop, Restart, ReplaceMeeting }
 
 public static class RemoteHost
 {
@@ -120,6 +120,9 @@ public static class RemoteHost
             27=>"Служба не приняла новую встречу. Восстановлены предыдущие параметры.",
             28=>"Обнаружено пересечение сети или изменились маршруты VPS. Проверьте подсеть и повторите проверку.",
             29=>"Режим пересылки IPv4 изменился. Для включения нужна новая проверка VPS.",
+            30=>"Конфигурация на VPS была изменена извне. Управление остановлено, файлы сохранены.",
+            31=>"Смена встречи прервалась. Перезапустите службу из профиля для сверки настроек.",
+            32=>"Служба не подтвердила остановку. Проверьте статус.",
             _=>"Удалённая операция не завершилась. Проверьте статус на VPS."
         });
         if(cmd.Result.Length>524288)throw new ClientException("Слишком большой ответ VPS.");
@@ -150,22 +153,21 @@ public static class RemoteHost
             finally{CryptographicOperations.ZeroMemory(data);}
         });
 
-    public static Task<bool> ManageAsync(Server server,string secret,int timeout,Profile profile,HostAction action,CancellationToken cancel)=>
+    public static Task<ServiceReport> ManageAsync(Server server,string secret,int timeout,Profile profile,HostAction action,CancellationToken cancel)=>
         WithSession(server,secret,timeout,cancel,async client=>
         {
-            if(!profile.Managed || profile.ServerId!=server.Id)throw new ClientException("Эта служба не принадлежит выбранному VPS.");
-            string verb=action switch{HostAction.Status=>"status",HostAction.Restart=>"restart",HostAction.ReplaceMeeting=>"meeting",_=>throw new ClientException("Неизвестная операция.")};
+            if(profile.ServerId!=server.Id)throw new ClientException("Эта служба не принадлежит выбранному VPS.");
+            string command=ManagedService.Command(profile,action);
             byte[]? body=null;
-            string hash="none";
-            if(action==HostAction.ReplaceMeeting)
-            {
-                if(profile.Engine!=Engine.OlcRtc || profile.Rtc==null)throw new ClientException("Выберите профиль olcRTC.");
-                body=Encoding.UTF8.GetBytes(RtcConfig.Build(profile.Rtc));hash=Convert.ToHexStringLower(SHA256.HashData(body));
-            }
             try
             {
-                var response=await Run(client,Script("manage.sh",profile.TunnelName,profile.Id.ToString("N"),verb,hash),cancel,body);
-                return response is "zv=running" or "zv=updated";
+                if(action==HostAction.ReplaceMeeting)
+                {
+                    var meeting=profile.PendingMeeting!;
+                    body=Encoding.UTF8.GetBytes(ManagedService.Config(meeting.Settings));
+                    if(ManagedService.Hash(body)!=meeting.Digest)throw new ClientException("Параметры встречи изменились.");
+                }
+                return ServiceReport.Parse(await Run(client,command,cancel,body));
             }
             finally{if(body!=null)CryptographicOperations.ZeroMemory(body);}
         });

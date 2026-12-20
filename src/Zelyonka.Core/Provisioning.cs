@@ -53,6 +53,7 @@ public sealed class ProvisionPlan
     {
         Profile=client;serverConfig=config.Replace("\r\n","\n");
         Profile.Managed=true;Profile.PendingInstall=true;
+        Profile.ServiceDigest=ManagedService.Digest(serverConfig);
     }
 
     private static (string Private,string Public) MakePair()

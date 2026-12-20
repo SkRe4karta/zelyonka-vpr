@@ -134,6 +134,18 @@ internal sealed partial class MainWindow
         Click("Очистить поиск");Click("Только избранные");
         Click("Edited sample");
         Expect("favorites selection",app.Data.Pick(0)?.Favorite==true);
+        var host=new Server{Name="Local test",Address="203.0.113.1",Login=LoginKind.Password};
+        app.Data.Servers.Add(host);
+        var managed=ProvisionPlan.Prepare(host,new DeployChoice{Engine=Engine.OlcRtc,Name="Synthetic",
+            Meeting=new RtcOptions{Room="12345678901234",Key=RtcConfig.NewKey()}}).Profile;
+        app.Data.Add(managed);app.Go(2);
+        app.EditProfile(managed);Click("Статус");Click("Продолжить");
+        Expect("service controls require credentials before SSH",managed.PendingInstall && app.operation==null);
+        app.Back();Click("Остановить");
+        Expect("stop targets only the selected installation",Find<TextBlock>(v=>v.Text.Contains(managed.TunnelName)).Text.Contains(".service"));
+        app.Back();app.Back();
+        Click("Подключить профиль");
+        Expect("pending deployment cannot start a session",!app.session.Busy && app.modal.Visibility!=Visibility.Visible);
         app.CleanUp();
         return passed;
     }

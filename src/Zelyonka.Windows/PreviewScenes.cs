@@ -5,6 +5,13 @@ internal sealed partial class MainWindow
     internal static IEnumerable<(string Name,bool Wide,bool Dark,int Tab,Action<MainWindow> Show)> Scenes()
     {
         yield return ("import",false,false,0,w=>w.AddProfile(0));
+        yield return ("proxy",false,true,3,w=>w.Push(w.ProxySettings));
+        yield return ("sources",true,true,0,w=>{w.PreviewSubscription();w.Go(0);});
+        yield return ("service",true,false,2,w=>{
+            var profile=w.Data.Pick(2)!;
+            profile.Managed=true;
+            w.Manage(profile,HostAction.Status);
+        });
         yield return ("new-wire",false,true,1,w=>w.AddProfile(1));
         yield return ("meeting",true,false,2,w=>w.NewRtc());
         yield return ("telemost",false,true,2,w=>w.NewRtc(true));

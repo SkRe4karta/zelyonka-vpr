@@ -104,6 +104,10 @@ public sealed class Profile
     public bool UseServerAddress { get; set; }
     public bool Managed { get; set; }
     public bool PendingInstall { get; set; }
+    public string ServiceDigest { get; set; } = "";
+    public MeetingChange? PendingMeeting { get; set; }
+    public bool ServiceRunning { get; set; }
+    public DateTimeOffset? ServiceLastChecked { get; set; }
     public string Network { get; set; } = "";
     public Guid? ServerId { get; set; }
     public Guid? SubscriptionId { get; set; }

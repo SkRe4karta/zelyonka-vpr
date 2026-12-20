@@ -76,8 +76,17 @@ internal sealed partial class MainWindow
         if(p.ServerId is {} serverId && Data.Servers.FirstOrDefault(x=>x.Id==serverId) is {} host)
         {
             network.AddViews(Gap(7),Row("VPS · "+host.Name,"Отпечаток SSH, смена адреса",()=>Keep(()=>HostForm(host)),"node","line"));
-            if(p.Managed)network.AddViews(Gap(8),Pair(ActionButton("Статус",()=>Manage(p,HostAction.Status),"info","soft"),
-                ActionButton("Перезапуск",()=>Manage(p,HostAction.Restart),"refresh","soft")));
+            if(p.Managed)
+            {
+                string last=p.ServiceLastChecked is {} when?
+                    (p.ServiceRunning?"Работала":"Была остановлена")+"  ·  "+when.ToLocalTime().ToString("dd.MM.yyyy HH:mm"):
+                    "Статус ещё не проверяли";
+                network.AddViews(Gap(13),Caption("Служба на VPS"),Detail(last),Gap(8),
+                    Pair(ActionButton("Статус",()=>Manage(p,HostAction.Status),"info","soft"),
+                        ActionButton("Перезапуск",()=>Manage(p,HostAction.Restart),"refresh","soft")),Gap(7),
+                    Pair(ActionButton("Запустить",()=>Manage(p,HostAction.Start),"power","soft"),
+                        ActionButton("Остановить",()=>Manage(p,HostAction.Stop),style:"danger")));
+            }
         }
         var actions=V(Row("Проверить конфигурацию","Локальная проверка ядром без подключения",()=>CheckProfile(p),"check","line"),Gap(7),
             Row("Создать копию","Отдельный профиль без привязки к службе на VPS и подписке",()=>Clone(p),"copy","line"));
@@ -110,7 +119,8 @@ internal sealed partial class MainWindow
             draft.Region=Regions.Keys.ElementAt(region.SelectedIndex);draft.Notes=notes.Text.Trim();
             draft.Access=(AccessMode)access.SelectedIndex;Replace(draft);
         }
-        var fields=V(p.PendingInstall?Note("Статус установки не подтверждён. Проверьте службу на VPS.","info","Warn","WarnTint").MarginOf(0,0,0,10):null,
+        var fields=V(p.PendingMeeting!=null?Note("Смена встречи не подтверждена. Нажмите «Статус», чтобы сверить конфигурацию с VPS.","info","Warn","WarnTint").MarginOf(0,0,0,10):null,
+            p.PendingInstall?Note("Статус установки не подтверждён. Проверьте службу на VPS.","info","Warn","WarnTint").MarginOf(0,0,0,10):null,
             Card(summary),Gap(14),segment,Gap(14),content);
         return Editor("Профиль",fields,ActionButton("Сохранить",()=>Safe(SaveForm),"check"));
     }
@@ -119,6 +129,7 @@ internal sealed partial class MainWindow
         var copy=Data.Copy(p);copy.Id=Guid.NewGuid();copy.Alias=Friendly(p)+" · копия";
         copy.ServerId=copy.SubscriptionId=null;copy.Managed=copy.PendingInstall=copy.UseServerAddress=copy.ArchivedByUser=copy.Archived=copy.Favorite=false;
         copy.Created=DateTimeOffset.UtcNow;copy.SourceId="";
+        copy.ServiceDigest="";copy.PendingMeeting=null;copy.ServiceLastChecked=null;copy.ServiceRunning=false;
         Commit(s=>s.Add(copy));Go(copy.Tab);EditProfile(copy);
     }
     private void DeleteProfile(Profile p)=>Confirm("Удалить профиль?",p.Managed?

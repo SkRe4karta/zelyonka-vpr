@@ -52,6 +52,8 @@ internal sealed partial class MainWindow
     private void Manage(Profile p,HostAction action)
     {
         if(!p.Managed || p.ServerId==null)throw new ClientException("Служба не привязана к этому профилю.");
+        if(action==HostAction.ReplaceMeeting && (p.PendingInstall||p.PendingMeeting!=null))
+            throw new ClientException("Проверьте статус службы перед сменой встречи.");
         var host=Data.Servers.SingleOrDefault(x=>x.Id==p.ServerId)??throw new ClientException("Не найден выбранный VPS.");
         Keep(()=>HostForm(host,null,p,action));
     }
@@ -105,7 +107,8 @@ internal sealed partial class MainWindow
         }
         fields.AddViews(Gap(12),Note(auth?"До подтверждения установки выполняется проверка без записи файлов. Для входа потребуется доступ к указанному серверу.":
             "При сохранении клиент запросит только открытый ключ SSH. Данные входа для этой проверки не нужны.","lock"));
-        string caption=manage?action switch{HostAction.Status=>"Проверить службу",HostAction.Restart=>"Перезапустить",_=>"Изменить встречу"}:
+        string caption=manage?action switch{HostAction.Status=>"Проверить службу",HostAction.Start=>"Запустить службу",
+            HostAction.Stop=>"Остановить службу",HostAction.Restart=>"Перезапустить",_=>"Изменить встречу"}:
             deploy==null?current==null?"Добавить VPS":"Изменить VPS":"Доступ к VPS";
         var proceed=ActionButton(auth?manage?"Продолжить":"Проверить VPS":"Сверить отпечаток",()=>Safe(Verify),"lock");
         void Verify()
@@ -150,22 +153,26 @@ internal sealed partial class MainWindow
                     {
                         void RunManage()
                         {
-                            Work("Обращаюсь к службе на VPS…",ct=>RemoteHost.ManageAsync(host,password,seconds,target,action,ct),ok=>
+                            if(action==HostAction.ReplaceMeeting)
+                                Commit(s=>ManagedService.Stage(s.Profiles.Single(p=>p.Id==target.Id),target));
+                            var stored=Data.Copy(Data.Profiles.Single(p=>p.Id==target.Id));
+                            Work("Обращаюсь к службе на VPS…",ct=>RemoteHost.ManageAsync(host,password,seconds,stored,action,ct),report=>
                             {
-                                if(ok)Commit(s=>{
-                                    var p=s.Profiles.Single(p=>p.Id==target.Id);
-                                    p.PendingInstall=false;
-                                    if(action==HostAction.ReplaceMeeting){p.Rtc=target.Rtc;p.Alias=target.Alias;}
-                                });
-                                if(action==HostAction.ReplaceMeeting)Go(2);else Back();
-                                string result=ok?action==HostAction.ReplaceMeeting?"Клиент и служба получили новые параметры.":"Служба запущена на VPS.":"Служба остановлена.";
-                                Log(result);Toast(result,!ok);
+                                bool changed=false;
+                                Commit(s=>changed=ManagedService.Reconcile(s.Profiles.Single(p=>p.Id==target.Id),report));
+                                if(action==HostAction.ReplaceMeeting || changed)Go(2);else Back();
+                                string result=report.Running?"Служба запущена на VPS.":"Служба остановлена.";
+                                if(stored.PendingMeeting!=null)result+=changed?" Встреча обновлена.":" Сохранена прежняя встреча.";
+                                Log(result);Toast(result,!report.Running&&action!=HostAction.Stop);
                             });
                         }
                         if(action==HostAction.Status)RunManage();
-                        else Confirm(caption+"?",action==HostAction.ReplaceMeeting?
-                            "Перед заменой параметров будет сохранена предыдущая конфигурация сервера. Текущий сеанс прервётся. Другие клиенты нужно обновить отдельно.":
-                            "Текущие соединения этой службы прервутся.",caption,RunManage);
+                        else Confirm(caption+"?",action switch{
+                            HostAction.ReplaceMeeting=>"Будет сохранена предыдущая конфигурация и перезапущена служба. Другие клиенты нужно обновить отдельно.",
+                            HostAction.Start=>"Служба начнёт работу на VPS. Подключение на этом компьютере запускается отдельно.",
+                            HostAction.Stop=>"Текущие соединения службы прервутся. Автозапуск при перезагрузке VPS сохранится.",
+                            _=>"Текущие соединения этой службы прервутся."
+                        },caption,RunManage,action==HostAction.Stop);
                     }
                     else {OpenSettings(7);Toast(current==null?"Отпечаток VPS сохранён.":"Проверено. Связанные адреса обновлены.");}
                 }
@@ -195,7 +202,12 @@ internal sealed partial class MainWindow
                 ct=>RemoteHost.InstallAsync(host,password,seconds,plan,report,kit,ct),ok=>
                 {
                     if(!ok)throw new ClientException("Сервер не подтвердил установку. Проверьте статус службы в профиле.");
-                    Commit(s=>s.Profiles.Single(x=>x.Id==plan.Profile.Id).PendingInstall=false);
+                    Commit(s=>{
+                        var current=s.Profiles.Single(x=>x.Id==plan.Profile.Id);
+                        current.PendingInstall=false;
+                        current.ServiceRunning=true;
+                        current.ServiceLastChecked=DateTimeOffset.UtcNow;
+                    });
                     Log("Служба активна на VPS. VPN не запускался.");
                     RenderBody();Toast("Служба установлена. Профиль готов к подключению.");
                 });
