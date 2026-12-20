@@ -489,7 +489,7 @@ internal sealed partial class MainWindow
             Line(), Row(demo ? "О деморежиме" : "Открыть демо", "Вымышленные профили в отдельном окне без подключения", DemoInfo, "monitor"),
             Caption("Соединение"), ReconnectOptions(), Gap(9),
             Note("Ctrl+1…4 — вкладки   ·   Ctrl+M — размер окна\nCtrl+N — добавить   ·   Ctrl+O — открыть файл\nEsc — назад   ·   Ctrl+Q — выход", "monitor"),
-            Gap(15), Detail("zelyonka vpr  ·  0.1.0  ·  Windows x64"));
+            Gap(15), Detail($"zelyonka vpr  ·  {typeof(App).Assembly.GetName().Version!.ToString(3)}  ·  Windows x64"));
     }
     private FrameworkElement ComponentsSettings()
     {

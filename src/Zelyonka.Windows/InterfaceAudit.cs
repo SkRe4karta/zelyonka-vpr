@@ -298,6 +298,16 @@ internal sealed partial class MainWindow
         Expect("local report verifies all cores and excludes user data",
             coreStates.Count == 6 && coreStates.Values.All(x => x == ComponentState.Verified) &&
             !report.Contains("SENSITIVE_EXAMPLE") && !report.Contains("example.org") && !report.Contains("203.0.113"));
+        var issue = new WfpProblem(0x80320002, WfpStep.Attach, 6);
+        var reply = new SessionReply(ConnectionStage.Repair, "SENSITIVE_EXAMPLE", "SENSITIVE_EXAMPLE", issue);
+        var incoming = System.Text.Json.JsonSerializer.Deserialize<SessionReply>(System.Text.Json.JsonSerializer.Serialize(reply))!;
+        var withIssue = ComponentInfo.Describe(app.Data, lastStatus with
+        {
+            FilterError = incoming.FilterError
+        }, true, coreStates);
+        Expect("WFP diagnostic survives broker serialization with no raw messages",
+            incoming.FilterError == issue && withIssue.Contains("IPv6 · привязка адаптера") &&
+            withIssue.Contains("0x80320002") && !withIssue.Contains("SENSITIVE_EXAMPLE"));
         app.OpenDiagnostics(coreStates);
         Click("Готово");
         app.CleanUp();

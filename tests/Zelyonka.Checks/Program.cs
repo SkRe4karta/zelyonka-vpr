@@ -71,6 +71,7 @@ static partial class Checks
             return failed == 0 ? 0 : 1;
         }
         Imports();
+        WfpChecks();
         CheckForeignFormats(args);
         CheckHysteria(args);
         CheckXhttp();

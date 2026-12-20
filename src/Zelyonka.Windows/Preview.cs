@@ -107,6 +107,7 @@ internal static class Preview
     {
         if (!WfpGuard.LayoutValid)
             throw new InvalidOperationException("WFP structure sizes");
+        WfpGuard.AuditBindings(new CoreKit(Path.Combine(AppContext.BaseDirectory, "cores")));
         using (var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0))
         {
             listener.Start(1);
@@ -198,6 +199,7 @@ internal static class Preview
             throw new InvalidOperationException("Audit helper failed: " + result.Problem);
         var ui = MainWindow.AuditInterface(restored);
         File.WriteAllText(Path.Combine(folder, "audit.log"), "PASS CurrentUser DPAPI, backup rotation, integrity, WFP native layouts, named pipe IPC, broker validation-only mode\n" +
+            "PASS Native WFP application identifiers for all three Windows cores and loopback interface LUID\n" +
             "PASS Port ownership and rejection of foreign listeners\nPASS Meeting reconnect, refusal and conference end handling\n" +
             string.Join("\n", ui.Select(msg => "PASS UI " + msg)));
     }

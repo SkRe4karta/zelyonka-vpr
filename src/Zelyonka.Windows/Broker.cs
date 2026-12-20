@@ -11,7 +11,7 @@ using Microsoft.Win32.SafeHandles;
 namespace Zelyonka.Windows;
 
 internal sealed record SessionRequest(Profile Profile, Preferences Settings, RoutingPolicy Rules, bool Audit);
-internal sealed record SessionReply(ConnectionStage Stage, string Caption, string? Problem = null);
+internal sealed record SessionReply(ConnectionStage Stage, string Caption, string? Problem = null, WfpProblem? FilterError = null);
 internal enum ConnectionStage
 {
     Idle, Starting, Running, Repair, Stopping, Checked, Failed
@@ -37,6 +37,7 @@ internal static class ChannelIdentity
 
 internal static class Broker
 {
+    private delegate Task ReportStatus(ConnectionStage stage, string caption, string? problem, WfpProblem? filterError = null);
     private static readonly UTF8Encoding Utf8 = new(false, true);
     internal static int Run(string name)
     {
@@ -68,8 +69,8 @@ internal static class Broker
         using var shutdown = new CancellationTokenSource();
         var cancel = shutdown.Token;
         using var output = new StreamWriter(channel, Utf8, 4096, true) { AutoFlush = true };
-        async Task Report(ConnectionStage stage, string caption, string? problem = null) =>
-            await output.WriteLineAsync(JsonSerializer.Serialize(new SessionReply(stage, caption, problem)));
+        async Task Report(ConnectionStage stage, string caption, string? problem = null, WfpProblem? filterError = null) =>
+            await output.WriteLineAsync(JsonSerializer.Serialize(new SessionReply(stage, caption, problem, filterError)));
         async Task Watch()
         {
             try
@@ -95,13 +96,13 @@ internal static class Broker
         catch (Exception ex)
         {
             if (channel.IsConnected)
-                await Report(ConnectionStage.Failed, "Ошибка", Feedback.Explain(ex));
+                await Report(ConnectionStage.Failed, "Ошибка", Feedback.Explain(ex), (ex as WfpException)?.Problem);
             return 6;
         }
         finally { shutdown.Cancel(); await stop; }
     }
 
-    private static async Task RunSession(SessionRequest request, Func<ConnectionStage, string, string?, Task> report, CancellationToken cancel)
+    private static async Task RunSession(SessionRequest request, ReportStatus report, CancellationToken cancel)
     {
         var p = request.Profile;
         var settings = request.Settings;
@@ -135,7 +136,11 @@ internal static class Broker
         if (adapter && TransportHost.FindAdapter(p.TunnelName) != null)
             throw new ClientException("Сетевой интерфейс уже существует.");
         int tries = settings.AutoReconnect ? Math.Clamp(settings.ReconnectLimit, 1, 10) : 0;
-        using var guard = adapter && policy.OnFailure != FailPolicy.Off ? new WfpGuard(kit, p, policy, settings) : null;
+        bool protect = adapter && policy.OnFailure != FailPolicy.Off;
+        if (protect)
+            await report(ConnectionStage.Starting, "Настройка защиты Windows", null);
+        cancel.ThrowIfCancellationRequested();
+        using var guard = protect ? new WfpGuard(kit, p, policy, settings) : null;
         SystemProxy? lease = null;
         try
         {
@@ -180,10 +185,10 @@ internal static class Broker
                     {
                         if (guard == null)
                             throw;
-                        await report(ConnectionStage.Repair, "Защита активна · сеть ограничена", Feedback.Explain(ex) + " Отключите сеанс, чтобы снять защиту.");
+                        await report(ConnectionStage.Repair, "Защита активна · сеть ограничена", Feedback.Explain(ex) + " Отключите сеанс, чтобы снять защиту.", (ex as WfpException)?.Problem);
                         await Task.Delay(Timeout.Infinite, cancel);
                     }
-                    await report(ConnectionStage.Repair, $"Повтор {attempt} из {tries}", Feedback.Explain(ex));
+                    await report(ConnectionStage.Repair, $"Повтор {attempt} из {tries}", Feedback.Explain(ex), (ex as WfpException)?.Problem);
                     await Task.Delay(TimeSpan.FromSeconds(Math.Min(1 << attempt, 30)), cancel);
                 }
             }

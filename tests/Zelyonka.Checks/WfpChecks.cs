@@ -1,0 +1,102 @@
+using Zelyonka.Windows;
+
+static partial class Checks
+{
+    static void WfpChecks()
+    {
+        static WfpException Failure(Action action)
+        {
+            try
+            {
+                action();
+            }
+            catch (WfpException e) { return e; }
+            throw new InvalidOperationException("The failing filter was accepted");
+        }
+
+        // Pin these two fields independently of the builder. Both were
+        // mistyped in 0.1.0, first on the core rule and then on attach.
+        Guid program = new("d78e1e87-8644-4ea5-9437-d809ecefc971");
+        Guid local = new("4cd62a49-59c3-4969-b7f3-bda5d32890a4");
+        Guid next = new("93ae8f5b-7f6f-4719-98c8-14e97429ef04");
+        foreach (var engine in Enum.GetValues<Engine>())
+        {
+            Check($"WFP offline {engine} uses SDK application and interface IDs on both families", () =>
+            {
+                var state = new WfpGuard.Model();
+                using (var guard = WfpGuard.Create(state, new Profile { Engine = engine }, new(), new()))
+                {
+                    int baseline = state.Active.Count;
+                    guard.Attach("test");
+                    foreach (int family in new[] { 4, 6 })
+                    {
+                        var rules = state.Active.Values.Where(x => x.Family == family).ToArray();
+                        Expect(rules.Single(r => r.Weight == 0).Action == 0x1001);
+                        Expect(rules.Count(r => r.Weight == 14 && r.Action == 0x1002 && r.Fields.SequenceEqual([program])) ==
+                            (engine == Engine.OlcRtc ? 2 : 1));
+                        Expect(rules.Single(r => r.Weight == 13 && r.Action == 0x1002).Fields.SequenceEqual([local, next]));
+                    }
+                    guard.Detach();
+                    guard.Detach();
+                    Expect(state.Active.Count == baseline && state.Deletes == 2);
+                    guard.Attach("test");
+                    Expect(state.Active.Count == baseline + 2);
+                }
+                Expect(state.Opens == 1 && state.Closes == 1 && state.Active.Count == 0);
+            });
+        }
+        Check("WFP core condition refusal aborts activation and closes the dynamic session", () =>
+        {
+            var state = new WfpGuard.Model { Reject = entry => entry.Fields.Contains(program) };
+            var ex = Failure(() => WfpGuard.Create(state, new Profile(), new(), new()));
+            Expect(ex.Problem == new WfpProblem(0x80320002, WfpStep.Core, 4) && !ex.CanRetry);
+            Expect(ex.Message.Contains("IPv4") && ex.Message.Contains("0x80320002") && !ex.Message.Contains("xray.exe"));
+            Expect(state.Aborts == 1 && state.Active.Count == 0 && state.Closes == 1 && state.AppHandles == 0);
+        });
+        foreach (bool onCommit in new[] { false, true })
+        {
+            Check("WFP rolls back the full adapter pair after " + (onCommit ? "commit failure" : "IPv6 failure"), () =>
+            {
+                var state = new WfpGuard.Model();
+                using var guard = WfpGuard.Create(state, new Profile(), new(), new());
+                var baseline = state.Active.Keys.ToArray();
+                state.RejectCommit = onCommit;
+                state.Reject = entry => !onCommit && entry.Family == 6 && entry.Fields.Contains(next);
+                var ex = Failure(() => guard.Attach("test"));
+                Expect(ex.Problem == (onCommit ? new WfpProblem(5, WfpStep.Commit, 0) : new WfpProblem(0x80320002, WfpStep.Attach, 6)));
+                guard.Detach();
+                Expect(state.Aborts == 1 && state.Deletes == 0 && baseline.SequenceEqual(state.Active.Keys));
+                state.RejectCommit = false;
+                state.Reject = null;
+                guard.Attach("test");
+                guard.Detach();
+                Expect(state.Deletes == 2 && baseline.SequenceEqual(state.Active.Keys));
+            });
+        }
+        Check("Selective WFP exceptions respect IPv6 and vanish in strict mode", () =>
+        {
+            var rules = new RoutingPolicy
+            {
+                Mode = TrafficMode.Except,
+                Items = [
+                    new() { Kind = RuleKind.Network, Value = "192.0.2.0/24", Action = PathChoice.Direct, Transport = "tcp", PortRange = "80-90" },
+                    new() { Kind = RuleKind.Network, Value = "2001:db8::/32", Action = PathChoice.Direct, Transport = "udp", PortRange = "443" },
+                    new() { Kind = RuleKind.Application, Value = Environment.ProcessPath!, Action = PathChoice.Direct },
+                    new() { Kind = RuleKind.Domain, Value = "test.example.org", Action = PathChoice.Direct }
+                ]
+            };
+            var state = new WfpGuard.Model();
+            var profile = new Profile { BlockQuic = true };
+            using (WfpGuard.Create(state, profile, rules, new Preferences()))
+            {
+                Expect(state.Active.Values.Count(r => r.Weight == 6) == 4);
+                Expect(state.Active.Values.Count(r => r.Weight == 6 && r.Fields.Contains(program)) == 2);
+            }
+            using (WfpGuard.Create(state, profile, rules, new Preferences { UseIPv6 = false }))
+                Expect(state.Active.Values.Where(r => r.Weight == 6).All(r => r.Family == 4));
+            rules.OnFailure = FailPolicy.Strict;
+            using (WfpGuard.Create(state, profile, rules, new Preferences { AllowLan = true }))
+                Expect(state.Active.Values.All(r => r.Weight != 6));
+        });
+    }
+}

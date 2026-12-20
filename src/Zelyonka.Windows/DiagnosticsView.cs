@@ -73,6 +73,8 @@ internal sealed record ComponentInfo(string File, string Name, string Version)
         }
         report.AppendLine();
         report.AppendLine("Состояние сеанса — " + session.Stage);
+        if (session.FilterError is { } problem)
+            report.AppendLine(problem.Summary());
         if (session.Busy)
             report.AppendLine("Режим — " + session.Access);
         report.AppendLine($"IPv6 — {state.Settings.UseIPv6} · LAN — {state.Settings.AllowLan}");

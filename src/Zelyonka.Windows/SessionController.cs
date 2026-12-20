@@ -8,7 +8,7 @@ using System.Text.Json;
 namespace Zelyonka.Windows;
 
 internal sealed record SessionStatus(ConnectionStage Stage, string Caption, string? Error = null, Guid? ProfileId = null,
-    AccessMode Access = AccessMode.Adapter, int Port = 0, DateTimeOffset? Since = null)
+    AccessMode Access = AccessMode.Adapter, int Port = 0, DateTimeOffset? Since = null, WfpProblem? FilterError = null)
 {
     internal bool Busy => ProfileId.HasValue;
 }
@@ -44,10 +44,12 @@ internal sealed class SessionController : IDisposable
     private async Task Run(SessionRequest request, CancellationToken token)
     {
         string? problem = null;
+        WfpProblem? filterError = null;
         try
         {
             var final = await Exchange(request, Update, token);
             problem = final.Problem;
+            filterError = final.FilterError;
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception ex) { problem = Feedback.Explain(ex); }
@@ -57,7 +59,8 @@ internal sealed class SessionController : IDisposable
             {
                 active?.Dispose();
                 active = null;
-                current = new(problem == null ? ConnectionStage.Idle : ConnectionStage.Failed, "Отключено", problem);
+                current = new(problem == null ? ConnectionStage.Idle : ConnectionStage.Failed, "Отключено", problem,
+                    FilterError: filterError ?? current.FilterError);
             }
             Changed?.Invoke();
         }
@@ -74,6 +77,7 @@ internal sealed class SessionController : IDisposable
                 Stage = message.Stage,
                 Caption = message.Caption,
                 Error = message.Problem,
+                FilterError = message.FilterError,
                 Since = message.Stage == ConnectionStage.Running ? current.Since ?? DateTimeOffset.UtcNow : null
             };
         }

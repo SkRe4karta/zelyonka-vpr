@@ -7,7 +7,7 @@ namespace Zelyonka.Windows;
 
 // fwpmtypes.h and fwpmu.h. One dynamic, outbound-only WFP sublayer per broker.
 // Permits do not set CLEAR_ACTION_RIGHT and therefore respect other firewall providers.
-internal sealed class WfpGuard : IDisposable
+internal sealed partial class WfpGuard : IDisposable
 {
     private static readonly Guid Connect4 = new("c38d57d1-05a7-4c33-904f-7fbceee60e82");
     private static readonly Guid Connect6 = new("4a72393b-319f-44bc-84c3-ba54dcb3b6b4");
@@ -28,7 +28,12 @@ internal sealed class WfpGuard : IDisposable
 
     internal static bool LayoutValid => Environment.Is64BitProcess && Marshal.SizeOf<Session>() == 72 &&
         Marshal.SizeOf<Sublayer>() == 72 && Marshal.SizeOf<Filter>() == 200 && Marshal.SizeOf<Condition>() == 40 &&
-        Marshal.OffsetOf<Filter>(nameof(Filter.Conditions)).ToInt64() == 120 && Marshal.SizeOf<Value>() == 16;
+        Marshal.OffsetOf<Filter>(nameof(Filter.Conditions)).ToInt64() == 120 && Marshal.SizeOf<Value>() == 16 &&
+        Marshal.OffsetOf<Filter>(nameof(Filter.Layer)).ToInt64() == 64 &&
+        Marshal.OffsetOf<Filter>(nameof(Filter.ActionType)).ToInt64() == 128 &&
+        Marshal.OffsetOf<Condition>(nameof(Condition.Value)).ToInt64() == 24 &&
+        Marshal.OffsetOf<Value>(nameof(Value.Data)).ToInt64() == 8 &&
+        Marshal.SizeOf<DataBlob>() == 16 && Marshal.SizeOf<PortSpan>() == 32 && Marshal.SizeOf<Prefix4>() == 8;
 
     internal WfpGuard(CoreKit kit, Profile profile, RoutingPolicy policy, Preferences settings)
     {
@@ -37,32 +42,32 @@ internal sealed class WfpGuard : IDisposable
             if (!LayoutValid || !OperatingSystem.IsWindowsVersionAtLeast(10))
                 throw new ClientException("Нужна 64-разрядная Windows 10 или 11.");
             var session = new Session { Display = new Display { Name = label }, Flags = 1, Timeout = 4000 };
-            Check(FwpmEngineOpen0(0, 10, 0, ref session, out engine));
+            Check(FwpmEngineOpen0(0, 10, 0, ref session, out engine), WfpStep.Open);
             Transaction(() =>
             {
                 var layer = new Sublayer { Key = subLayer, Display = new Display { Name = label }, Weight = 0x7000 };
-                Check(FwpmSubLayerAdd0(engine, ref layer, 0));
+                Check(FwpmSubLayerAdd0(engine, ref layer, 0), WfpStep.Sublayer);
                 var bypass = GuardRules.ProvenBypass(policy, settings.AllowLan).Take(2049).ToArray();
                 if (bypass.Length > 2048)
                     throw new ClientException("Слишком много исключений для защиты при обрыве. Объедините диапазоны портов.");
                 foreach (var family in new[] { Connect4, Connect6 })
                 {
                     bool v6 = family == Connect6;
-                    Add(family, Block, 0);
+                    Add(family, Block, 0, WfpStep.DefaultBlock);
                     // Loopback, DHCP and IPv6 neighbor discovery.
-                    Add(family, Permit, 15, new Condition(Flags, 3, 1, 6));
-                    Add(family, Permit, 15, new Condition(Protocol, U8, 17), new Condition(LocalPort, U16, v6 ? 546 : 68), new Condition(RemotePort, U16, v6 ? 547 : 67));
+                    Add(family, Permit, 15, WfpStep.Loopback, new Condition(Flags, 3, 1, 6));
+                    Add(family, Permit, 15, WfpStep.Dhcp, new Condition(Protocol, U8, 17), new Condition(LocalPort, U16, v6 ? 546 : 68), new Condition(RemotePort, U16, v6 ? 547 : 67));
                     if (v6)
                         foreach (int type in new[] { 130, 131, 132, 133, 134, 135, 136, 143 })
-                            Add(family, Permit, 15, new Condition(Protocol, U8, 58), new Condition(LocalPort, U16, type));
-                    AllowApp(family, kit.Location(CoreKit.EngineFile(profile.Engine)), 14, []);
+                            Add(family, Permit, 15, WfpStep.Discovery, new Condition(Protocol, U8, 58), new Condition(LocalPort, U16, type));
+                    AllowApp(family, kit.Location(CoreKit.EngineFile(profile.Engine)), 14, WfpStep.Core, []);
                     if (profile.Engine == Engine.OlcRtc)
-                        AllowApp(family, kit.Location(CoreKit.Rtc), 14, []);
+                        AllowApp(family, kit.Location(CoreKit.Rtc), 14, WfpStep.Conference, []);
                     // No raw DNS fallback to the physical network through a direct exception.
                     foreach (int port in new[] { 53, 853 })
-                        Add(family, Block, 10, new Condition(RemotePort, U16, port));
+                        Add(family, Block, 10, WfpStep.Dns, new Condition(RemotePort, U16, port));
                     if (profile.BlockQuic)
-                        Add(family, Block, 10, new Condition(Protocol, U8, 17), new Condition(RemotePort, U16, 443));
+                        Add(family, Block, 10, WfpStep.Quic, new Condition(Protocol, U8, 17), new Condition(RemotePort, U16, 443));
                     if (!v6 || settings.UseIPv6)
                         foreach (var rule in bypass)
                             AllowRule(family, rule);
@@ -74,20 +79,24 @@ internal sealed class WfpGuard : IDisposable
 
     internal void Attach(string alias)
     {
-        Check(ConvertInterfaceAliasToLuid(alias, out ulong luid));
+        Check(ConvertInterfaceAliasToLuid(alias, out ulong luid), WfpStep.ResolveAdapter);
         using var buffer = new Memory();
         var ptr = buffer.Store(luid);
+        // IDs from an aborted WFP transaction no longer identify live filters.
+        // Publish the pair only after both families and the commit succeed.
+        var staged = new List<ulong>(2);
         Transaction(() =>
         {
             foreach (var family in new[] { Connect4, Connect6 })
-                adapterIds.Add(Add(family, Permit, 13, new Condition(LocalInterface, U64, ptr), new Condition(NextHop, U64, ptr)));
+                staged.Add(Add(family, Permit, 13, WfpStep.Attach, new Condition(LocalInterface, U64, ptr), new Condition(NextHop, U64, ptr)));
         });
+        adapterIds.AddRange(staged);
     }
     internal void Detach()
     {
         if (adapterIds.Count == 0)
             return;
-        Transaction(() => { foreach (ulong id in adapterIds) Check(FwpmFilterDeleteById0(engine, id)); });
+        Transaction(() => { foreach (ulong id in adapterIds) Check(FwpmFilterDeleteById0(engine, id), WfpStep.Detach); });
         adapterIds.Clear();
     }
 
@@ -111,7 +120,7 @@ internal sealed class WfpGuard : IDisposable
         if (rule.Kind == RuleKind.Application)
         {
             if (File.Exists(rule.Value))
-                AllowApp(family, rule.Value, 6, conditions);
+                AllowApp(family, rule.Value, 6, WfpStep.ExcludedApp, conditions);
             return;
         }
         IPNetwork net = Networks.Parse(rule.Value);
@@ -135,18 +144,18 @@ internal sealed class WfpGuard : IDisposable
             };
             conditions.Add(new Condition(RemoteAddress, 0x100, memory.Store(addr)));
         }
-        Add(family, Permit, 6, conditions.ToArray());
+        Add(family, Permit, 6, WfpStep.ExcludedNetwork, conditions.ToArray());
     }
-    private void AllowApp(Guid layer, string path, int weight, List<Condition> other)
+    private void AllowApp(Guid layer, string path, int weight, WfpStep purpose, List<Condition> other)
     {
-        Check(FwpmGetAppIdFromFileName0(path, out var id));
+        Check(FwpmGetAppIdFromFileName0(path, out var id), WfpStep.AppPath, layer);
         try
         {
-            Add(layer, Permit, weight, [new Condition(AppId, BlobType, id), .. other]);
+            Add(layer, Permit, weight, purpose, [new Condition(AppId, BlobType, id), .. other]);
         }
         finally { FwpmFreeMemory0(ref id); }
     }
-    private ulong Add(Guid layer, uint action, int weight, params Condition[] conditions)
+    private ulong Add(Guid layer, uint action, int weight, WfpStep purpose, params Condition[] conditions)
     {
         using var memory = new Memory();
         int n = Marshal.SizeOf<Condition>();
@@ -164,23 +173,23 @@ internal sealed class WfpGuard : IDisposable
             Conditions = ptr,
             ActionType = action
         };
-        Check(FwpmFilterAdd0(engine, ref filter, 0, out var id));
+        Check(FwpmFilterAdd0(engine, ref filter, 0, out var id), purpose, layer);
         return id;
     }
     private void Transaction(Action build)
     {
-        Check(FwpmTransactionBegin0(engine, 0));
+        Check(FwpmTransactionBegin0(engine, 0), WfpStep.Begin);
         try
         {
             build();
-            Check(FwpmTransactionCommit0(engine));
+            Check(FwpmTransactionCommit0(engine), WfpStep.Commit);
         }
         catch { FwpmTransactionAbort0(engine); throw; }
     }
-    private static void Check(uint code)
+    private static void Check(uint code, WfpStep step, Guid layer = default)
     {
         if (code != 0)
-            throw new ClientException($"Не удалось применить защиту Windows WFP (0x{code:X8}).");
+            throw new WfpException(new WfpProblem(code, step, layer == Connect4 ? 4 : layer == Connect6 ? 6 : 0));
     }
     public void Dispose()
     {
@@ -264,17 +273,4 @@ internal sealed class WfpGuard : IDisposable
         public uint ActionType; public Guid FilterType; public uint Align; public Guid Context; public nint Reserved;
         public ulong FilterId; public Value EffectiveWeight;
     }
-
-    private const string Lib = "fwpuclnt.dll";
-    [DllImport(Lib)] private static extern uint FwpmEngineOpen0(nint server, uint auth, nint identity, ref Session session, out nint handle);
-    [DllImport(Lib)] private static extern uint FwpmEngineClose0(nint handle);
-    [DllImport(Lib)] private static extern uint FwpmTransactionBegin0(nint handle, uint flags);
-    [DllImport(Lib)] private static extern uint FwpmTransactionCommit0(nint handle);
-    [DllImport(Lib)] private static extern uint FwpmTransactionAbort0(nint handle);
-    [DllImport(Lib)] private static extern uint FwpmSubLayerAdd0(nint handle, ref Sublayer sublayer, nint descriptor);
-    [DllImport(Lib)] private static extern uint FwpmFilterAdd0(nint handle, ref Filter filter, nint descriptor, out ulong id);
-    [DllImport(Lib)] private static extern uint FwpmFilterDeleteById0(nint handle, ulong id);
-    [DllImport(Lib, CharSet = CharSet.Unicode, ExactSpelling = true)] private static extern uint FwpmGetAppIdFromFileName0(string path, out nint id);
-    [DllImport(Lib)] private static extern void FwpmFreeMemory0(ref nint ptr);
-    [DllImport("iphlpapi.dll", CharSet = CharSet.Unicode, ExactSpelling = true)] private static extern uint ConvertInterfaceAliasToLuid(string alias, out ulong luid);
 }
