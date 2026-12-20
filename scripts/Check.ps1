@@ -20,7 +20,11 @@ try {
         if ((Get-FileHash -LiteralPath $helper).Hash -ne 'EDABB61EE2883B513F50E434C51AAE2CDAE754197671D9D8B1080B29866F9E83') {
             throw 'Unexpected olcRTC validator. Build with the pinned Go toolchain.'
         }
-        $flags = @('--cores', (Join-Path $repo 'artifacts/cores'), $helper)
+        $pair = Join-Path $repo 'artifacts/zv-pair.exe'
+        if ((Get-FileHash -LiteralPath $pair).Hash -ne '39A652DDC85E507FC4E7BD2C7125BB8255254CAE87DB4DE81AA652BF97E40FC2') {
+            throw 'Unexpected WireGuard test helper. Build with the pinned Go toolchain.'
+        }
+        $flags = @('--cores', (Join-Path $repo 'artifacts/cores'), $helper, $pair)
     }
     dotnet run --project tests/Zelyonka.Checks --no-build --no-restore -- @flags
     if ($WithCores) {

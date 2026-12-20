@@ -6,7 +6,8 @@
 | --- | --- | --- |
 | [Xray-core](https://github.com/XTLS/Xray-core/tree/676eaf66f8f05d4d558ee7a74b4736623d3feeb9) | v26.11.9, MPL 2.0 | Официальная Windows-сборка для Xray, WireGuard и локального моста olcRTC |
 | [Wintun](https://www.wintun.net/) | Из того же архива Xray, условия в LICENSE-Wintun | Только режим адаптера |
-| [amneziawg-go](https://github.com/amnezia-vpn/amneziawg-go/tree/1b86b2ae0e493e7ea93f8c1a0f0cb6735b1551f1) | v3.1.20260814, MIT | Движок AmneziaWG для клиента и сервера |
+| [amneziawg-go](https://github.com/amnezia-vpn/amneziawg-go/tree/08fe3d33bbb116be09a6183d02609311b8b0c9e8) | v3.1.20261116, MIT | Движок AmneziaWG для клиента и сервера |
+| [wireguard-go](https://git.zx2c4.com/wireguard-go/) | Ревизия f333402bd9cb, MIT | Входит в Xray. Проверка пар использует тестовые каналы обоих проектов |
 | [olcRTC](https://github.com/ghostlane-project/olcrtc/tree/8e99b6fc6fe2d7ac4a57c82471a0ff6eb0060ec9) | v0.18.0, Apache 2.0 | Самостоятельные процессы Windows и Linux. NOTICE приложен к сборке |
 | [SSH.NET](https://github.com/sshnet/SSH.NET/tree/eaa52dba9555ca1ce57972557277c46733987dc5) | 2026.0.1, MIT | SSH. Архив конфигурации передаётся по стандартному вводу команды |
 | [Bouncy Castle](https://github.com/bcgit/bc-csharp) | 2.7.0 | Стандартная генерация ключевых пар X25519 для WireGuard и AmneziaWG |

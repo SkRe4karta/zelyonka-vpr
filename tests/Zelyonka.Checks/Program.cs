@@ -48,6 +48,12 @@ static partial class Checks
     }
     public static int Main(string[] args)
     {
+        if(args is ["--pairs",string dir,string helper])
+        {
+            CheckWirePair(new CoreKit(dir),helper);
+            Console.WriteLine($"{ok} passed, {failed} failed");
+            return failed==0?0:1;
+        }
         Imports();
         CheckForeignFormats(args);
         CheckHysteria(args);
@@ -56,6 +62,7 @@ static partial class Checks
         Routing();
         CheckRoutePreview();
         More(args);
+        if(args.Length==4&&args[0]=="--cores")CheckWirePair(new CoreKit(args[1]),args[3]);
         Console.WriteLine($"{ok} passed, {failed} failed");
         return failed == 0 ? 0 : 1;
     }

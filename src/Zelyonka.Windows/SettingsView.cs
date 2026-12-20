@@ -363,7 +363,7 @@ internal sealed partial class MainWindow
     private FrameworkElement ComponentsSettings()
     {
         var list=V(Caption("Ядра подключения"));
-        foreach(var (file,name,version) in new[]{(CoreKit.Xray,"Xray-core","26.11.9"),(CoreKit.Awg,"AmneziaWG","3.1.20260814"),
+        foreach(var (file,name,version) in new[]{(CoreKit.Xray,"Xray-core","26.11.9"),(CoreKit.Awg,"AmneziaWG","3.1.20261116"),
             (CoreKit.Rtc,"olcRTC","0.18.0"),(CoreKit.Wintun,"Wintun","Windows x64"),(CoreKit.RtcServer,"olcRTC · VPS","Linux x64"),(CoreKit.AwgServer,"amneziawg-go · VPS","Linux x64")})
         {
             bool exists=File.Exists(kit.Location(file));

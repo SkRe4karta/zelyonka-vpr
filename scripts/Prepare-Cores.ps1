@@ -22,7 +22,7 @@ function Get-PinnedSource([string]$Repo,[string]$Name,[string]$Tag,[string]$Revi
     if ((git -C $target rev-parse HEAD) -cne $Revision) { throw "Unexpected commit for $Repo" }
 }
 Get-PinnedSource 'ghostlane-project/olcrtc' 'olcrtc' 'v0.18.0' '8e99b6fc6fe2d7ac4a57c82471a0ff6eb0060ec9' 'true'
-Get-PinnedSource 'amnezia-vpn/amneziawg-go' 'amneziawg-go' 'v3.1.20260814' '1b86b2ae0e493e7ea93f8c1a0f0cb6735b1551f1' 'true'
+Get-PinnedSource 'amnezia-vpn/amneziawg-go' 'amneziawg-go' 'v3.1.20261116' '08fe3d33bbb116be09a6183d02609311b8b0c9e8' 'true'
 Get-PinnedSource 'XTLS/Xray-core' 'xray' 'v26.11.9' '676eaf66f8f05d4d558ee7a74b4736623d3feeb9' 'false'
 $archive = Join-Path $path 'xray.zip'
 Invoke-WebRequest -Uri 'https://github.com/XTLS/Xray-core/releases/download/v26.11.9/Xray-windows-64.zip' -OutFile $archive
@@ -41,6 +41,7 @@ function Build-Transport([string]$Folder,[string]$Package,[string]$Target) {
     go build -C "$path\$Folder" '-mod=readonly' -trimpath '-buildvcs=false' -ldflags '-s -w' -o $Target $Package
 }
 Build-Transport 'xray' './main' "$stage\zv-awg.exe"
+Build-Transport 'xray' "$PSScriptRoot\verify-wire.go" "$path\zv-pair.exe"
 Build-Transport 'olcrtc' './cmd/olcrtc' "$stage\olcrtc.exe"
 Build-Transport 'olcrtc' './cmd/zv-verify' "$path\zv-verify.exe"
 $env:GOOS = 'linux'
@@ -58,4 +59,5 @@ foreach ($id in $expected.Keys) {
 & "$PSScriptRoot\Collect-GoNotices.ps1" -Cores $stage
 Copy-Item -Path "$stage\*" -Destination $Output -Force
 Copy-Item -LiteralPath "$path\zv-verify.exe" -Destination (Join-Path $Output '..\zv-verify.exe') -Force
+Copy-Item -LiteralPath "$path\zv-pair.exe" -Destination (Join-Path $Output '..\zv-pair.exe') -Force
 Write-Host "Verified Windows amd64 and Linux amd64 transports in $Output"
