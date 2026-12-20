@@ -77,10 +77,15 @@ public sealed class Profile
     public bool Favorite { get; set; }
     public bool Archived { get; set; }
     public bool UseServerAddress { get; set; }
+    public bool Managed { get; set; }
+    public bool PendingInstall { get; set; }
+    public string Network { get; set; } = "";
     public Guid? ServerId { get; set; }
     public Guid? SubscriptionId { get; set; }
     public string SourceId { get; set; } = "";
     public string Alias { get; set; } = "";
+    public string Region { get; set; } = "";
+    public string City { get; set; } = "";
     public string Notes { get; set; } = "";
     public string Dns { get; set; } = "";
     public int? Mtu { get; set; }
@@ -99,7 +104,7 @@ public sealed class Profile
     public DateTimeOffset Created { get; set; } = DateTimeOffset.UtcNow;
     [JsonIgnore] public int Tab => Engine switch { Engine.Xray => 0, Engine.OlcRtc => 2, _ => 1 };
     [JsonIgnore] public string Title => string.IsNullOrWhiteSpace(Alias) ? Name : Alias;
-    [JsonIgnore] public string TunnelName => "zv" + Id.ToString("N")[..14];
+    [JsonIgnore] public string TunnelName => "zv" + Id.ToString("N")[..13];
     [JsonIgnore] public string TypeLabel => Engine switch
     {
         Engine.Xray => Protocol.ToUpperInvariant(),

@@ -37,9 +37,9 @@ static partial class Checks
         try { test(); ok++; Console.WriteLine($"PASS  {name}"); }
         catch (Exception e) { failed++; Console.Error.WriteLine($"FAIL  {name}  {e.GetType().Name} {(e is ClientException ? e.Message : "")} {e.StackTrace?.Split('\n').FirstOrDefault()}"); }
     }
-    static void Expect(bool value)
+    static void Expect(bool value,[System.Runtime.CompilerServices.CallerArgumentExpression(nameof(value))]string? expression=null)
     {
-        if (!value) throw new InvalidOperationException();
+        if (!value) throw new ClientException("Assertion failed: "+expression);
     }
     static void Reject(Action action)
     {

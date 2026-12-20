@@ -32,6 +32,7 @@
       "zelyonka.core": {
         "type": "Project",
         "dependencies": {
+          "BouncyCastle.Cryptography": "[2.7.0, )",
           "SSH.NET": "[2026.0.1, )"
         }
       }
