@@ -1,0 +1,161 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace Zelyonka.Core;
+
+public enum Engine { Xray, WireGuard, AmneziaWG, OlcRtc }
+public enum TrafficMode { All, Except, Only }
+public enum FailPolicy { Selective, Strict, Off }
+public enum PathChoice { Tunnel, Direct, Block }
+public enum RuleKind { Application, Domain, DomainTree, Network }
+public enum AccessMode { Adapter, SystemProxy, LocalProxy }
+public enum ServiceKind { Telemost, Jitsi, WbStream }
+public enum LoginKind { Key, Password }
+public enum Theme { System, Light, Dark }
+
+public sealed class ClientState
+{
+    public int Version { get; set; } = 1;
+    public List<Profile> Profiles { get; set; } = [];
+    public List<Subscription> Subscriptions { get; set; } = [];
+    public List<Server> Servers { get; set; } = [];
+    public RoutingPolicy Rules { get; set; } = new();
+    public Preferences Settings { get; set; } = new();
+    public Dictionary<int, Guid> Selected { get; set; } = [];
+    public Profile? Pick(int tab)
+    {
+        var list = Profiles.Where(p => p.Tab == tab && !p.Archived);
+        return list.FirstOrDefault(p => p.Id == Selected.GetValueOrDefault(tab)) ??
+            list.OrderByDescending(p => p.Favorite).FirstOrDefault();
+    }
+    public void Add(Profile profile)
+    {
+        Profiles.Add(profile);
+        Selected[profile.Tab] = profile.Id;
+    }
+    public RoutingPolicy Policy(Profile p) => p.CustomRules ?? Rules;
+    public T Copy<T>(T obj) => JsonSerializer.Deserialize<T>(JsonSerializer.SerializeToUtf8Bytes(obj))!;
+}
+
+public sealed class Preferences
+{
+    public bool Expanded { get; set; }
+    public Theme Theme { get; set; }
+    public bool Advanced { get; set; }
+    public bool TrayOnClose { get; set; } = true;
+    public bool ShowNotifications { get; set; } = true;
+    public bool AutoReconnect { get; set; } = true;
+    public bool AllowLan { get; set; }
+    public bool UseIPv6 { get; set; } = true;
+    public int ReconnectLimit { get; set; } = 3;
+    public int SshTimeout { get; set; } = 15;
+    public int DownloadTimeout { get; set; } = 20;
+    public int LocalPort { get; set; } = 10808;
+    public string DefaultDns { get; set; } = "1.1.1.1, 1.0.0.1";
+    public string YandexClientId { get; set; } = "";
+    public string XrayPath { get; set; } = "";
+    public string OlcPath { get; set; } = "";
+    public string WgPath { get; set; } = "";
+    public string AwgPath { get; set; } = "";
+    public bool MaskHosts { get; set; } = true;
+    public bool ShowFavoritesFirst { get; set; } = true;
+    public bool MinimizeOnConnect { get; set; }
+    public int LastTab { get; set; }
+}
+
+public sealed class Profile
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public Engine Engine { get; set; }
+    public string Name { get; set; } = "";
+    public string Host { get; set; } = "";
+    public int Port { get; set; }
+    public string Protocol { get; set; } = "";
+    // Canonical sanitized outbound JSON or validated native tunnel configuration.
+    public string Payload { get; set; } = "";
+    public bool Favorite { get; set; }
+    public bool Archived { get; set; }
+    public bool UseServerAddress { get; set; }
+    public Guid? ServerId { get; set; }
+    public Guid? SubscriptionId { get; set; }
+    public string SourceId { get; set; } = "";
+    public string Alias { get; set; } = "";
+    public string Notes { get; set; } = "";
+    public string Dns { get; set; } = "";
+    public int? Mtu { get; set; }
+    public AccessMode Access { get; set; } = AccessMode.Adapter;
+    public bool Mux { get; set; }
+    public bool SniffRoutes { get; set; }
+    public string DomainStrategy { get; set; } = "AsIs";
+    public RtcOptions? Rtc { get; set; }
+    public RoutingPolicy? CustomRules { get; set; }
+    public DateTimeOffset Created { get; set; } = DateTimeOffset.UtcNow;
+    [JsonIgnore] public int Tab => Engine switch { Engine.Xray => 0, Engine.OlcRtc => 2, _ => 1 };
+    [JsonIgnore] public string Title => string.IsNullOrWhiteSpace(Alias) ? Name : Alias;
+    [JsonIgnore] public string TunnelName => "zv" + Id.ToString("N")[..14];
+    [JsonIgnore] public string TypeLabel => Engine switch
+    {
+        Engine.Xray => Protocol.ToUpperInvariant(),
+        Engine.OlcRtc => Rtc?.ProviderLabel ?? "olcRTC",
+        Engine.AmneziaWG => "AmneziaWG 3.1",
+        _ => "WireGuard"
+    };
+}
+
+public sealed class Subscription
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public string Name { get; set; } = "";
+    public string Url { get; set; } = "";
+    public int RefreshHours { get; set; } = 24;
+    public bool AutoUpdate { get; set; }
+    public string UserAgent { get; set; } = "zelyonka-vpr/0.1";
+    public string Filter { get; set; } = "";
+    public string? PendingPolicy { get; set; }
+    public string? ReviewedDigest { get; set; }
+    public DateTimeOffset? LastSuccess { get; set; }
+    public DateTimeOffset? Expires { get; set; }
+    public long? UsedBytes { get; set; }
+    public long? TotalBytes { get; set; }
+}
+
+public sealed class Server
+{
+    public Guid Id { get; set; } = Guid.NewGuid();
+    public string Name { get; set; } = "";
+    public string Address { get; set; } = "";
+    public string EndpointOverride { get; set; } = "";
+    public int Port { get; set; } = 22;
+    public string Username { get; set; } = "root";
+    public LoginKind Login { get; set; }
+    public string KeyPath { get; set; } = "";
+    public string Fingerprint { get; set; } = "";
+    public string LastPlatform { get; set; } = "";
+    public DateTimeOffset? VerifiedAt { get; set; }
+    [JsonIgnore] public string Endpoint => string.IsNullOrEmpty(EndpointOverride) ? Address : EndpointOverride;
+}
+
+public sealed class RtcOptions
+{
+    public ServiceKind Service { get; set; } = ServiceKind.Telemost;
+    public string Room { get; set; } = "";
+    public string Key { get; set; } = "";
+    public bool Udp { get; set; }
+    public int UdpFlows { get; set; } = 1024;
+    public int PingInterval { get; set; } = 10;
+    public int Timeout { get; set; } = 15;
+    public int Failures { get; set; } = 4;
+    public string Resolver { get; set; } = "1.1.1.1:53";
+    public int SessionMinutes { get; set; }
+    public int MaxPayload { get; set; }
+    public string ServerIceAddress { get; set; } = "";
+    public bool Stats { get; set; }
+    [JsonIgnore] public string ProviderLabel => Service switch
+    {
+        ServiceKind.Telemost => "Яндекс Телемост",
+        ServiceKind.Jitsi => "Jitsi Meet",
+        _ => "WB Stream"
+    };
+}
+
+public sealed class ClientException(string message) : Exception(message);
