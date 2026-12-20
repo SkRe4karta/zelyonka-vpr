@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Zelyonka.Core/Zelyonka.Core.csproj" />
+    <Project Path="src/Zelyonka.Windows/Zelyonka.Windows.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Zelyonka.Checks/Zelyonka.Checks.csproj" />
+  </Folder>
+</Solution>
