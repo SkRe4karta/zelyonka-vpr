@@ -171,6 +171,8 @@ public static class XrayConfig
             case Engine.Xray:
                 var parsed=XrayImport.Parse(p.Payload);
                 if(parsed.Profiles.Count!=1 || parsed.Warnings.Count>0)throw new ClientException("Нужен один проверенный исходящий узел.");
+                if(p.SubscriptionId!=null&&!Subscriptions.IsExternalHost(parsed.Profiles[0].Host))
+                    throw new ClientException("Узлы подписки должны использовать внешний адрес. Для внутренней сети добавьте отдельный профиль.");
                 var node=JsonNode.Parse(parsed.Profiles[0].Payload)!.AsObject();
                 if(parsed.Profiles[0].Protocol=="hysteria"&&(p.Mux||p.TcpKeepAlive>0))
                     throw new ClientException("Отключите TCP Keepalive и Mux для Hysteria 2.");

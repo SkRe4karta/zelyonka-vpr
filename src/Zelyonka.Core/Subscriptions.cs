@@ -16,11 +16,16 @@ public static class Subscriptions
             uri.Scheme!="https" || uri.UserInfo.Length!=0 || uri.Fragment.Length!=0 || uri.IsLoopback ||
             uri.Port==0 || uri.HostNameType is not (UriHostNameType.Dns or UriHostNameType.IPv4 or UriHostNameType.IPv6))
             throw new ClientException("Нужен адрес HTTPS без логина, пароля и фрагмента.");
-        var host=Validate.Host(uri.IdnHost);
-        if(IPAddress.TryParse(host,out var ip) && !Networks.IsPublic(ip) || !host.Contains('.') && !host.Contains(':') ||
-            host.EndsWith(".local",StringComparison.Ordinal) || host.EndsWith(".localhost",StringComparison.Ordinal))
+        if(!IsExternalHost(Validate.Host(uri.IdnHost)))
             throw new ClientException("Для подписки нужен внешний адрес HTTPS.");
         return uri;
+    }
+
+    internal static bool IsExternalHost(string host)
+    {
+        if(IPAddress.TryParse(host,out var ip))return Networks.IsPublic(ip);
+        return host.Contains('.') && !host.EndsWith(".local",StringComparison.Ordinal) &&
+            !host.EndsWith(".localhost",StringComparison.Ordinal) && !host.EndsWith(".home.arpa",StringComparison.Ordinal);
     }
 
     private static async ValueTask<Stream> ConnectPublic(SocketsHttpConnectionContext context,CancellationToken cancel)

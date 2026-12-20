@@ -103,7 +103,8 @@ internal static class Broker
         if(!request.Audit && p.Engine!=Engine.OlcRtc)
         {
             await report(ConnectionStage.Starting,"Подготовка адресов сервера",null);
-            json=await SessionBootstrap.PrepareAsync(json,p.Engine,System.Net.Dns.GetHostAddressesAsync,cancel);
+            json=await SessionBootstrap.PrepareAsync(json,p.Engine,System.Net.Dns.GetHostAddressesAsync,cancel,
+                fromSubscription:p.SubscriptionId.HasValue);
         }
         await kit.ValidateAsync(p.Engine,json,cancel);
         if(request.Audit)return;

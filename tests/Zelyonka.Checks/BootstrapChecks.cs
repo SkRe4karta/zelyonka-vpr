@@ -35,6 +35,30 @@ static partial class Checks
             Reject(()=>SessionBootstrap.PrepareAsync(config,p.Engine,(_,_)=>Task.FromResult(new[]{
                 IPAddress.Loopback,IPAddress.IPv6Loopback,IPAddress.Any,IPAddress.Parse("fd00::5")}),CancellationToken.None).GetAwaiter().GetResult());
         });
+        Check("A provider cannot redirect the session to a LAN endpoint via a mixed DNS answer",()=>
+        {
+            var profile=XrayImport.Parse(Vless).Profiles[0];
+            profile.SubscriptionId=Guid.NewGuid();
+            string config=XrayConfig.Build(profile,new Preferences{UseIPv6=false},new RoutingPolicy());
+            string Resolve(bool subscription,params string[] answers)=>SessionBootstrap.PrepareAsync(config,profile.Engine,
+                (_,_)=>Task.FromResult(answers.Select(IPAddress.Parse).ToArray()),CancellationToken.None,subscription).GetAwaiter().GetResult();
+            foreach(string address in new[]{"10.0.1.1","127.0.0.1","169.254.169.254","::ffff:192.168.10.8","fd00:1::1","fe80::1"})
+                Reject(()=>Resolve(true,"1.1.1.1",address));
+            Expect(Resolve(false,"10.0.1.1").Contains("10.0.1.1"));
+            Expect(Resolve(true,"1.1.1.1").Contains("full:vpn.example.org"));
+        });
+        Check("Local and special subscription addresses stop before any lookup or connection",()=>
+        {
+            foreach(string address in new[]{"192.168.1.1","internal","router.local","office.home.arpa","gateway.localhost"})
+            {
+                var profile=XrayImport.Parse(Vless.Replace("vpn.example.org",address)).Profiles.Single();
+                var config=XrayConfig.Build(profile,new Preferences(),new RoutingPolicy());
+                profile.SubscriptionId=Guid.NewGuid();
+                Reject(()=>XrayConfig.Build(profile,new Preferences(),new RoutingPolicy()));
+                Reject(()=>SessionBootstrap.PrepareAsync(config,profile.Engine,(_,_)=>throw new InvalidOperationException(),
+                    CancellationToken.None,true).GetAwaiter().GetResult());
+            }
+        });
         foreach(bool awg in new[]{true,false})
         Check((awg?"AmneziaWG":"WireGuard")+" endpoint bootstrap is in-memory and idempotent",()=>
         {

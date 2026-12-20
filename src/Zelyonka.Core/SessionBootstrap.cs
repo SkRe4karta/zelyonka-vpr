@@ -10,7 +10,8 @@ public static class SessionBootstrap
 {
     // The delegate makes both the offline check mode and the synthetic tests independent of the OS resolver.
     public static async Task<string> PrepareAsync(string config, Engine engine,
-        Func<string, CancellationToken, Task<IPAddress[]>> lookup, CancellationToken cancel)
+        Func<string, CancellationToken, Task<IPAddress[]>> lookup, CancellationToken cancel,
+        bool fromSubscription = false)
     {
         if (engine == Engine.OlcRtc) return config;
         var root = JsonNode.Parse(config)!.AsObject();
@@ -28,6 +29,10 @@ public static class SessionBootstrap
             try { found = await lookup(hostname, limit.Token); }
             catch (Exception ex) when (ex is SocketException || ex is OperationCanceledException && !cancel.IsCancellationRequested)
             { throw new ClientException("Windows не удалось определить адрес сервера до запуска туннеля. Проверьте сеть и имя узла."); }
+            // Validate every answer before filtering by the configured address family.
+            // Never send provider-selected connection data to a private DNS target.
+            if(fromSubscription && !found.All(Networks.IsPublic))
+                throw new ClientException("DNS вернул локальный или служебный адрес для узла подписки. Подключение отменено.");
             var ordered = found.Select(ip => ip.IsIPv4MappedToIPv6 ? ip.MapToIPv4() : ip)
                 .Where(ip => !IPAddress.IsLoopback(ip) && !ip.Equals(IPAddress.Any) && !ip.Equals(IPAddress.IPv6Any)
                     && !ip.IsIPv6Multicast && !ip.IsIPv6LinkLocal &&
@@ -40,6 +45,8 @@ public static class SessionBootstrap
         if (engine == Engine.Xray)
         {
             var name = Validate.Host(settings["address"]!.ToString());
+            if(fromSubscription && !Subscriptions.IsExternalHost(name))
+                throw new ClientException("Узлы подписки должны использовать внешний адрес. Для внутренней сети добавьте отдельный профиль.");
             if (IPAddress.TryParse(name, out _)) return config;
             // Keep the original domain for TLS verification, SNI and HTTP authority.
             var answers = await Resolve(name);
