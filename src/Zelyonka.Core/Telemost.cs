@@ -60,9 +60,7 @@ public static class Telemost
                         n+=got;
                     }
                     code=ReadCode(Encoding.ASCII.GetString(bytes,0,n),state);
-                    var reply=code==null?"400 Bad Request":"200 OK";
-                    var msg=code==null?"Invalid request.":"Return to zelyonka vpr. This window can be closed.";
-                    await stream.WriteAsync(Encoding.ASCII.GetBytes($"HTTP/1.1 {reply}\r\nConnection: close\r\nContent-Type: text/plain\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: default-src 'none'\r\nContent-Length: {msg.Length}\r\n\r\n{msg}"),requestTimeout.Token);
+                    await stream.WriteAsync(BrowserReply(code),requestTimeout.Token);
                     if (code!=null) break;
                 }
                 catch(OperationCanceledException) when(!token.IsCancellationRequested){}
@@ -73,6 +71,19 @@ public static class Telemost
         using var http=new HttpClient(new SocketsHttpHandler{UseCookies=false,AllowAutoRedirect=false,UseProxy=false})
             {Timeout=TimeSpan.FromSeconds(25),MaxResponseContentBufferSize=65536};
         return await ExchangeAsync(http,id,verifier,code,token);
+    }
+
+    internal static byte[] BrowserReply(string? code)
+    {
+        string reply=code==null?"400 Bad Request":"200 OK";
+        string msg=code switch
+        {
+            null=>"Не удалось подтвердить ответ. Вернитесь в zelyonka vpr.",
+            ""=>"Вход отменён. В zelyonka vpr можно вставить готовую ссылку на встречу.",
+            _=>"Ответ Яндекс ID получен. Вернитесь в zelyonka vpr, чтобы проверить создание встречи. Эту вкладку можно закрыть."
+        };
+        int length=Encoding.UTF8.GetByteCount(msg);
+        return Encoding.UTF8.GetBytes($"HTTP/1.1 {reply}\r\nConnection: close\r\nContent-Type: text/plain; charset=utf-8\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: default-src 'none'\r\nContent-Length: {length}\r\n\r\n{msg}");
     }
 
     internal static Uri AuthorizationUri(string id,string state,string challenge)=>

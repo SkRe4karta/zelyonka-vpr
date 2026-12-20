@@ -146,7 +146,9 @@ internal static class Broker
                         _=>"SOCKS5 + HTTP · "+settings.LocalPort
                     };
                     await report(ConnectionStage.Running,caption,null);
-                    await host.Supervise(p,cancel);
+                    await host.Supervise(p,cancel,recovering=>recovering
+                        ?report(ConnectionStage.Repair,"olcRTC · восстановление канала",null)
+                        :report(ConnectionStage.Running,caption,null));
                 }
                 catch(Exception ex) when(!cancel.IsCancellationRequested && ex is ClientException or IOException or TimeoutException or System.Net.NetworkInformation.NetworkInformationException)
                 {

@@ -344,7 +344,8 @@ internal sealed partial class MainWindow : Window
         toastTimer.Stop();toastTimer.Start();
     }
     private void HideToast(){snack.Visibility=Visibility.Collapsed;toastTimer.Stop();}
-    private async void Work<T>(string message,Func<CancellationToken,Task<T>> job,Action<T> success,bool local=false,Action<Exception>? failed=null)
+    private async void Work<T>(string message,Func<CancellationToken,Task<T>> job,Action<T> success,bool local=false,
+        Action<Exception>? failed=null,Action? cancelled=null)
     {
         if(operation!=null)return;
         if(Previewing&&!local){Toast("Для демо сеть и системные изменения отключены.");return;}
@@ -364,7 +365,8 @@ internal sealed partial class MainWindow : Window
             operation=null;Dismiss();
             if(!lifetime.IsCancellationRequested)
             {
-                if(!cts.IsCancellationRequested)failed?.Invoke(e);
+                if(cts.IsCancellationRequested)cancelled?.Invoke();
+                else failed?.Invoke(e);
                 Toast(Feedback.Explain(e),true);
             }
         }

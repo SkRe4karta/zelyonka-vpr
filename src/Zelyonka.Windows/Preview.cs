@@ -95,9 +95,25 @@ internal static class Preview
             listener.Stop();
             if(ListenerOwner.IsReady(port,Environment.ProcessId))throw new InvalidOperationException("Stopped listener accepted");
         }
-        bool Refused(string s)=>MeetingExit.IsRefusalAsync(new MemoryStream(System.Text.Encoding.UTF8.GetBytes(s))).GetAwaiter().GetResult();
-        if(!Refused(new string('x',4090)+"refused: reason=link_unknown") || Refused("connection refused"))
-            throw new InvalidOperationException("Meeting refusal handling");
+        static void Send(MeetingSignals observer,string text)=>observer.ObserveAsync(
+            new MemoryStream(System.Text.Encoding.UTF8.GetBytes(text))).GetAwaiter().GetResult();
+        var refusal=new MeetingSignals();
+        Send(refusal,"connection refused");
+        if(refusal.Phase!=MeetingPhase.Joining)throw new InvalidOperationException("Network error misclassified");
+        Send(refusal,new string('x',4090)+"refused: reason=link_unknown");
+        if(refusal.Phase!=MeetingPhase.Refused)throw new InvalidOperationException("Missing refusal");
+        var link=new MeetingSignals();
+        Send(link,"session test opened (device=temp)\nclient reconnect reason=network - tearing down smux session");
+        if(link.Phase!=MeetingPhase.Recovering)throw new InvalidOperationException("Missing link recovery");
+        Send(link,"session test reopened (device=temp)");
+        if(link.Phase!=MeetingPhase.Open)throw new InvalidOperationException("Missing session reopen");
+        Send(link,"Client link reported conference end: conference ended\nclient reconnect attempt=1");
+        if(link.Phase!=MeetingPhase.Ended)throw new InvalidOperationException("Meeting end must stop retries");
+        foreach(var observer in new[]{link,refusal})
+        {
+            try{observer.RequireLive();throw new InvalidOperationException("Terminal signal ignored");}
+            catch(ClientException ex)when(!ex.CanRetry){}
+        }
         var work=Path.Combine(folder,Guid.NewGuid().ToString("N"));
         var store=new ProfileVault(work);
         var sample=Sample(true);
@@ -125,7 +141,7 @@ internal static class Preview
         if(result.Stage!=ConnectionStage.Checked)throw new InvalidOperationException("Audit helper failed: "+result.Problem);
         var ui=MainWindow.AuditInterface();
         File.WriteAllText(Path.Combine(folder,"audit.log"),"PASS CurrentUser DPAPI, backup rotation, integrity, WFP native layouts, named pipe IPC, broker validation-only mode\n"+
-            "PASS Port ownership and rejection of foreign listeners\nPASS Meeting refusal handling\n"+
+            "PASS Port ownership and rejection of foreign listeners\nPASS Meeting reconnect, refusal and conference end handling\n"+
             string.Join("\n",ui.Select(msg=>"PASS UI "+msg)));
     }
     private static void WriteIcon(string folder)

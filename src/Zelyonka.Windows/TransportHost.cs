@@ -18,7 +18,9 @@ internal sealed class TransportHost : IAsyncDisposable
     private readonly List<Process> children=[];
     private readonly List<FileStream> locks=[];
     private Process? meeting;
-    private Task<bool>? refused;
+    private readonly MeetingSignals signals=new();
+    private Task? observations;
+    private int meetingPort;
     private readonly CoreKit kit;
     internal bool Exited=>children.Any(p=>p.HasExited);
     internal TransportHost(CoreKit cores)
@@ -46,7 +48,7 @@ internal sealed class TransportHost : IAsyncDisposable
         if(name==CoreKit.Rtc)
         {
             meeting=child;
-            refused=MeetingExit.IsRefusalAsync(child.StandardError.BaseStream);
+            observations=signals.ObserveAsync(child.StandardError.BaseStream);
         }
         else _=Drain(child.StandardError.BaseStream);
         return child;
@@ -98,6 +100,7 @@ internal sealed class TransportHost : IAsyncDisposable
         }
         catch(OperationCanceledException) when(!cancel.IsCancellationRequested)
         {throw new ClientException("olcRTC не прочитал параметры встречи.");}
+        meetingPort=bridge.Port;
         await RequireReady(()=>ListenerOwner.IsReady(bridge.Port,process.Id),TimeSpan.FromSeconds(70),"Не удалось открыть канал olcRTC. Проверьте встречу и сервер.",cancel);
     }
     internal async Task StartXray(Profile profile,string json,int port,CancellationToken cancel)
@@ -120,9 +123,8 @@ internal sealed class TransportHost : IAsyncDisposable
         .FirstOrDefault(n=>n.Name.Equals(alias,StringComparison.OrdinalIgnoreCase));
     private async Task CheckMeetingExit(CancellationToken cancel)
     {
-        if(meeting?.HasExited==true && refused!=null &&
-            await Task.WhenAny(refused,Task.Delay(1000,cancel))==refused && await refused)
-            throw new ClientException("Сервис отклонил вход во встречу. Проверьте ссылку и права доступа. Повторные попытки остановлены.",false);
+        if(meeting?.HasExited==true && observations!=null)await Task.WhenAny(observations,Task.Delay(1000,cancel));
+        signals.RequireLive();
     }
     private async Task RequireReady(Func<bool> ready,TimeSpan timeout,string error,CancellationToken cancel)
     {
@@ -130,9 +132,11 @@ internal sealed class TransportHost : IAsyncDisposable
         while(!Exited && clock.Elapsed<timeout)
         {
             cancel.ThrowIfCancellationRequested();
+            signals.RequireLive();
             if(ready())
             {
                 await Task.Delay(320,cancel);
+                signals.RequireLive();
                 if(!Exited&&ready())return;
             }
             await Task.Delay(170,cancel);
@@ -140,12 +144,23 @@ internal sealed class TransportHost : IAsyncDisposable
         await CheckMeetingExit(cancel);
         throw new ClientException(error);
     }
-    internal async Task Supervise(Profile profile,CancellationToken cancel)
+    internal async Task Supervise(Profile profile,CancellationToken cancel,Func<bool,Task>? changed=null)
     {
-        int lost=0;
+        int lost=0,bridgeLost=0;
+        bool reconnecting=false;
         while(!Exited)
         {
             await Task.Delay(1100,cancel);
+            if(meeting!=null)
+            {
+                signals.RequireLive();
+                if(meeting.HasExited)break;
+                bridgeLost=ListenerOwner.IsReady(meetingPort,meeting.Id)?0:bridgeLost+1;
+                if(bridgeLost>=3)throw new ClientException("Локальный канал olcRTC закрылся.");
+                bool repair=signals.Phase==MeetingPhase.Recovering;
+                if(repair!=reconnecting&&changed!=null)await changed(repair);
+                reconnecting=repair;
+            }
             if(profile.Access==AccessMode.Adapter)
             {
                 lost=FindAdapter(profile.TunnelName)?.OperationalStatus==OperationalStatus.Up?0:lost+1;

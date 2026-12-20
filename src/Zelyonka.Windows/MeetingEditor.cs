@@ -26,6 +26,11 @@ internal sealed partial class MainWindow
         var automatic=demo?V(Note("В этом окне можно попробовать создать профиль с вымышленным ID встречи. Вход в Яндекс и создание встречи отключены."),Gap(12)):V(Field("Client ID приложения Яндекс OAuth",linkId,"Для приложения нужно право "+Telemost.Scope+"."),
             Detail("Адрес возврата"),Box(Telemost.Callback).ReadOnlyField().MarginOf(0,5,0,10),created,Gap(10));
         Action? refreshMeeting=null;
+        void ManualMeeting()
+        {
+            auto=false;
+            refreshMeeting?.Invoke();
+        }
         var create=ActionButton(demo?"Подставить пример встречи":"Создать через Яндекс ID",()=>Safe(()=>{
             if(demo)
             {
@@ -42,9 +47,9 @@ internal sealed partial class MainWindow
                     Process.Start(new ProcessStartInfo(uri.AbsoluteUri){UseShellExecute=true}),ct),meeting=>
                 {
                     Pref.YandexClientId=id;Save();
-                    room.Text="https://telemost.yandex.ru/j/"+meeting;auto=false;refreshMeeting?.Invoke();
+                    room.Text="https://telemost.yandex.ru/j/"+meeting;ManualMeeting();
                     Toast("Встреча создана. Подключение ещё не запущено.");
-                });
+                },failed:_=>ManualMeeting(),cancelled:ManualMeeting);
             });
         }),"arrow","soft");
         automatic.AddViews(create,Gap(13));

@@ -112,6 +112,17 @@ static partial class Checks
                 Expect(handler.Count==failedAt);
             }
         });
+        Check("OAuth browser response uses correct UTF8 length, no-store and no authorization code",()=>
+        {
+            foreach(var code in new string?[]{null,"","SYNTHETIC_ABC"})
+            {
+                var raw=Encoding.UTF8.GetString(Telemost.BrowserReply(code));
+                var parts=raw.Split("\r\n\r\n");
+                Expect(parts.Length==2&&raw.Contains("Cache-Control: no-store")&&
+                    parts[0].Contains("Content-Length: "+Encoding.UTF8.GetByteCount(parts[1])));
+                Expect(!raw.Contains("SYNTHETIC_ABC")&&parts[1].Contains("zelyonka vpr"));
+            }
+        });
         Check("OAuth callback rejects duplicate hosts, body headers and ambiguous results",()=>
         {
             const string line="GET /oauth/?code=12345&state=state HTTP/1.1\r\n";
