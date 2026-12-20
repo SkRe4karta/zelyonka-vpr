@@ -64,6 +64,8 @@ internal sealed partial class MainWindow
         string validation = ExitCheck.NeedsProbe(p)
             ? "До включения защиты сеть работает как обычно. При подключении и восстановлении клиент проверит HTTPS через Телемост по адресу 1.1.1.1 (Cloudflare). Без ответа подключение не запустится."
             : "Статус показывает работу ядра. Доступ в интернет и внешний IP автоматически не проверяются.";
+        if (protectedAdapter && GuestChannel.UseRecoveryDns(p, settings))
+            validation += " При восстановлении гость разрешает служебные имена Яндекса через DNS over HTTPS на 1.1.1.1.";
         var text = Friendly(p) + " · " + p.TypeLabel + "\n\n" + coverage + "\n\n" + rules + "\n" + fail + "\n\n" + validation;
         Confirm("Запустить подключение?", text, "Запустить", () =>
         {

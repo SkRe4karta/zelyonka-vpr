@@ -6,6 +6,14 @@ namespace Zelyonka.Core;
 // snapshot of the managed WireGuard peer over the existing protected IPC.
 public static class GuestChannel
 {
+    // No implicit switch away from a custom resolver. Only the guest itself
+    // may resolve conference names during protected reconnects.
+    public static bool UseRecoveryDns(Profile meeting, Preferences settings) =>
+        meeting is { Engine: Engine.OlcRtc, Rtc.Guest: true, Access: AccessMode.Adapter, GuestRecoveryDns: true } &&
+        settings.AutoReconnect && !DnsPlan.Intercept(meeting) && !meeting.UseTcpDns &&
+        string.IsNullOrWhiteSpace(meeting.Dns) &&
+        Validate.List(settings.DefaultDns).SequenceEqual(["1.1.1.1", "1.0.0.1"]);
+
     // Both lab endpoints derive this temporary view of the same installed
     // pair. No lab/profile data or passwords leave the vault via a command.
     public static Profile Trial(Profile original, Profile wire)

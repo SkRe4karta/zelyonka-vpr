@@ -39,10 +39,13 @@ internal sealed class TransportHost : IAsyncDisposable
             throw new ClientException("Windows не создала изолированную группу процессов.");
         }
     }
-    private Process Start(string name, params string[] args)
+    private Process Start(string name, params string[] args) => StartCore(name, false, args);
+    private Process StartCore(string name, bool recoveryDns, params string[] args)
     {
         locks.Add(kit.OpenVerified(name));
         var info = kit.StartInfo(name, args);
+        if (recoveryDns && name == CoreKit.Guest)
+            info.Environment["ZV_TELEMOST_RECOVERY_DOH"] = "1";
         info.CreateNoWindow = false;
         info.WindowStyle = ProcessWindowStyle.Hidden;
         var child = Process.Start(info) ?? throw new ClientException("Ядро не запустилось.");
@@ -103,7 +106,8 @@ internal sealed class TransportHost : IAsyncDisposable
         }
         catch (SocketException) { throw new ClientException($"Порт {port} занят. Измените его в разделе «DNS и сеть»."); }
     }
-    internal async Task StartRtc(Profile profile, LocalBridge bridge, CancellationToken cancel, Profile? wire = null, int reserved = 0)
+    internal async Task StartRtc(Profile profile, LocalBridge bridge, CancellationToken cancel, Profile? wire = null, int reserved = 0,
+        bool recoveryDns = false)
     {
         var options = profile.Rtc ?? throw new ClientException("Проверьте параметры встречи.");
         LocalBridge socks = bridge;
@@ -120,7 +124,7 @@ internal sealed class TransportHost : IAsyncDisposable
         string name = "zv-room-" + Guid.NewGuid().ToString("N");
         using var pipe = new NamedPipeServerStream(name, PipeDirection.Out, 1, PipeTransmissionMode.Byte,
             PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly, 0, 8192);
-        var process = Start(CoreKit.MeetingFile(profile), @"\\.\pipe\" + name);
+        var process = StartCore(CoreKit.MeetingFile(profile), recoveryDns, @"\\.\pipe\" + name);
         process.StandardInput.Close();
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancel);
         timeout.CancelAfter(TimeSpan.FromSeconds(15));

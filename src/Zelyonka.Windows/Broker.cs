@@ -38,6 +38,7 @@ internal static class ChannelIdentity
 
 internal static class Broker
 {
+    internal const string Rejoining = "Телемост · восстановление через DNS over HTTPS";
     private delegate Task ReportStatus(ConnectionStage stage, string caption, string? problem, WfpProblem? filterError = null,
         ulong dnsBlockV4 = 0);
     private static readonly UTF8Encoding Utf8 = new(false, true);
@@ -168,16 +169,18 @@ internal static class Broker
                     async Task CheckMeeting()
                     {
                         if (!telemost) return;
-                        await ExitCheck.RequireMeetingAsync(bridge!, cancel);
+                        bool repairingGuest = guard != null && p.Rtc?.Guest == true;
+                        await ExitCheck.RequireMeetingAsync(bridge!, cancel, repairingGuest);
                         if (!host.MeetingReady)
-                            throw new ClientException("Канал olcRTC закрылся во время проверки HTTPS.", false);
+                            throw new ClientException("Канал olcRTC закрылся во время проверки HTTPS.", repairingGuest);
                     }
                     if (p.Engine == Engine.OlcRtc)
                     {
                         bridge = TransportHost.NewBridge(settings.LocalPort);
                         json = XrayConfig.Build(p, settings, policy, bridge, kit.Location(CoreKit.MeetingFile(p)));
-                        await report(ConnectionStage.Starting, "Подключение к встрече", null);
-                        await host.StartRtc(p, bridge, cancel, request.GuestWire, settings.LocalPort);
+                        bool recoveryDns = guard != null && GuestChannel.UseRecoveryDns(p, settings);
+                        await report(ConnectionStage.Starting, recoveryDns ? Rejoining : "Подключение к встрече", null);
+                        await host.StartRtc(p, bridge, cancel, request.GuestWire, settings.LocalPort, recoveryDns);
                         if (telemost)
                         {
                             await report(ConnectionStage.Starting, "Телемост · проверка HTTPS", null);

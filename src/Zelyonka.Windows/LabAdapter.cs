@@ -25,7 +25,7 @@ internal static class LabAdapter
         Profile? guestWire = null, bool transfer = false, bool loss = false,
         bool endurance = false, bool recovery = false)
     {
-        using var log = new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false)) { AutoFlush = true };
+        using var log = TextWriter.Synchronized(new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false)) { AutoFlush = true });
         if (!new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator))
         { log.WriteLine("admin=0"); return 40; }
         using var own = new Mutex(false, @"Local\zelyonka-vpr-" + WindowsIdentity.GetCurrent().User!.Value, out var created);
@@ -54,8 +54,25 @@ internal static class LabAdapter
         ulong initialFilter = 0;
         int awaitingLoss = 0;
         string? failure = null;
+        string Reason(SessionReply update)
+        {
+            if (update.FilterError is { } w) return $"wfp={w.Code:X8} step={w.Step} family={w.Family}";
+            var problem = update.Problem ?? "";
+            if (problem.StartsWith(MeetingSignals.PeerTimeout, StringComparison.Ordinal)) return "guest_peer_timeout=1";
+            if (problem.StartsWith(MeetingSignals.Socket, StringComparison.Ordinal)) return "guest_socket_failed=1";
+            if (problem.StartsWith(MeetingSignals.Transport, StringComparison.Ordinal)) return "guest_connection_failed=1";
+            if (problem.StartsWith(MeetingSignals.Disconnected, StringComparison.Ordinal)) return "guest_disconnected=1";
+            if (problem.StartsWith(MeetingSignals.Certificate, StringComparison.Ordinal)) return "guest_certificate_error=1";
+            if (problem.StartsWith("Второй гость", StringComparison.Ordinal)) return "guest_not_ready=1";
+            if (problem.StartsWith("Адаптер с таким именем", StringComparison.Ordinal)) return "adapter_pending=1";
+            if (problem.StartsWith("Сетевое ядро", StringComparison.Ordinal)) return "core_stopped=1";
+            return profile.Engine == Engine.OlcRtc && problem.Contains("HTTPS", StringComparison.Ordinal) ? "rtc_https_failed=1" :
+                problem.Contains("olcRTC", StringComparison.Ordinal) ? "rtc_failed=1" : "broker_failed=1";
+        }
         void Observe(SessionReply update)
         {
+            if (recovery && update.Stage == ConnectionStage.Starting && update.Caption == Broker.Rejoining)
+                log.WriteLine("guest_recovery_doh=1");
             if (update.Stage == ConnectionStage.Running)
             {
                 if (!ready.Task.IsCompleted) initialFilter = update.DnsBlockV4;
@@ -64,16 +81,16 @@ internal static class LabAdapter
             }
             if (update.Stage == ConnectionStage.Repair && update.FilterError == null && Volatile.Read(ref awaitingLoss) == 1)
             {
+                log.WriteLine("loss_reason " + Reason(update));
                 if (recovery && onlineAgain.Task.IsCompleted)
                     failure = "lost_twice=1";
                 else lost.TrySetResult(update.DnsBlockV4);
+                if (recovery && update.DnsBlockV4 != 0) onlineAgain.TrySetResult(0);
                 return;
             }
             if (update.Stage is ConnectionStage.Repair or ConnectionStage.Failed)
             {
-                failure = update.FilterError is { } w ? $"wfp={w.Code:X8} step={w.Step} family={w.Family}" :
-                    profile.Engine == Engine.OlcRtc && update.Problem?.Contains("HTTPS", StringComparison.Ordinal) == true ? "rtc_https_failed=1" :
-                    update.Problem?.Contains("olcRTC", StringComparison.Ordinal) == true ? "rtc_failed=1" : "broker_failed=1";
+                failure = Reason(update);
                 ready.TrySetResult(false);
             }
         }

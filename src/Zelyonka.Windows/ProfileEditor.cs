@@ -286,12 +286,15 @@ internal sealed partial class MainWindow
             Field("Ожидание ответа DNS, с", timeout, "От 1 до 30 секунд."), noCache, Gap(10),
             Note("В режиме адаптера DoH и раздельный DNS обрабатывают запросы A и AAAA на порту 53. Для остальных типов ответ пустой. В режиме прокси настройки действуют только на запросы ядра.")),
             "DNS over HTTPS и раздельный DNS");
+        var recovery = Switch("DNS при восстановлении Телемоста", draft.GuestRecoveryDns);
         var sniff = Switch("Распознавать HTTP, TLS и QUIC", draft.SniffRoutes);
         var routeOnly = Switch("Использовать имя только для правил", draft.RouteOnly);
         var quic = Switch("Блокировать UDP на порту 443", draft.BlockQuic);
         var form = V(Field("DNS профиля", dns, "Адреса через запятую. Если пусто, используется " + Pref.DefaultDns + "."),
             Field("MTU", mtu, "Пустое поле оставляет стандартное значение."), Field("Семейство адресов DNS", query), tcp,
-            Gap(8), extra, Gap(14), Caption("Распознавание трафика"), Field("Поиск домена для IP-правил", rule),
+            Gap(8), extra, draft.Rtc?.Guest == true ? V(Gap(12), recovery, Gap(5),
+                Note("При обрыве с активной защитой гость запрашивает только имена серверов Яндекса через HTTPS у 1.1.1.1. Работает при стандартном DNS и автоподключении.")) : Gap(0),
+            Gap(14), Caption("Распознавание трафика"), Field("Поиск домена для IP-правил", rule),
             sniff, Gap(6), routeOnly, Gap(6), quic, Gap(10), Note("При наличии доменных правил будет включено распознавание имён. Зашифрованные имена и программы с собственным DNS могут ограничивать точность."));
         void Apply()
         {
@@ -300,6 +303,7 @@ internal sealed partial class MainWindow
             draft.DomainStrategy = Strategies[rule.SelectedIndex];
             draft.QueryStrategy = DnsKinds[query.SelectedIndex];
             draft.UseTcpDns = tcp.IsChecked == true;
+            draft.GuestRecoveryDns = recovery.IsChecked == true;
             draft.SniffRoutes = sniff.IsChecked == true;
             draft.RouteOnly = routeOnly.IsChecked == true;
             draft.BlockQuic = quic.IsChecked == true;

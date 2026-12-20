@@ -51,6 +51,36 @@ static partial class Checks
         var state = new ClientState { Profiles = [wire, meeting], Servers = [host] };
         var bridge = LocalBridge.Ephemeral(18084);
         var options = input.Meeting!;
+        Check("The guest can bootstrap its own DNS only for protected reconnects with the default resolver", () =>
+        {
+            Expect(GuestChannel.UseRecoveryDns(meeting, new Preferences()));
+            Expect(!GuestChannel.UseRecoveryDns(wire, new Preferences()));
+            Expect(!GuestChannel.UseRecoveryDns(meeting, new Preferences { AutoReconnect = false }));
+            Expect(!GuestChannel.UseRecoveryDns(meeting, new Preferences { DefaultDns = "9.9.9.9" }));
+            foreach (var mutate in new Action<Profile>[] {
+                p => p.Dns = "1.1.1.1", p => p.GuestRecoveryDns = false, p => p.UseTcpDns = true,
+                p => p.DnsHttps = "https://example.net/dns-query", p => p.SplitDns = "example.net=9.9.9.9",
+                p => p.Engine = Engine.Xray, p => p.Rtc = null, p => p.Access = AccessMode.LocalProxy,
+                p => p.Access = AccessMode.SystemProxy })
+            {
+                var other = state.Copy(meeting);
+                mutate(other);
+                Expect(!GuestChannel.UseRecoveryDns(other, new Preferences()));
+            }
+        });
+        Check("A parent environment cannot force bootstrap DNS in a core", () =>
+        {
+            const string name = "ZV_TELEMOST_RECOVERY_DOH";
+            var original = Environment.GetEnvironmentVariable(name);
+            try
+            {
+                Environment.SetEnvironmentVariable(name, "1");
+                var isolated = new CoreKit(Path.GetTempPath());
+                foreach (var file in new[] { CoreKit.Guest, CoreKit.Rtc, CoreKit.Xray, CoreKit.Awg })
+                    Expect(!isolated.StartInfo(file).Environment.ContainsKey(name));
+            }
+            finally { Environment.SetEnvironmentVariable(name, original); }
+        });
         Check("A guest profile references exactly one installed WireGuard peer on the same host", () =>
         {
             var snapshot = GuestChannel.Resolve(state, meeting)!;

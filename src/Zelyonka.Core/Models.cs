@@ -257,6 +257,7 @@ public sealed class Profile
         get; set;
     }
     public bool RouteOnly { get; set; } = true;
+    public bool GuestRecoveryDns { get; set; } = true;
     public bool UseTcpDns
     {
         get; set;

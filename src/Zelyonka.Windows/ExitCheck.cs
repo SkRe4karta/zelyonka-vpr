@@ -10,7 +10,7 @@ internal static class ExitCheck
     internal static bool NeedsProbe(Profile p) =>
         p is { Engine: Engine.OlcRtc, Rtc.Service: ServiceKind.Telemost };
 
-    internal static async Task RequireMeetingAsync(LocalBridge bridge, CancellationToken ct)
+    internal static async Task RequireMeetingAsync(LocalBridge bridge, CancellationToken ct, bool repairingGuest = false)
     {
         ArgumentNullException.ThrowIfNull(bridge);
         ct.ThrowIfCancellationRequested();
@@ -18,7 +18,9 @@ internal static class ExitCheck
         catch (Exception e) when (e is HttpRequestException or OperationCanceledException or IOException or InvalidDataException)
         {
             ct.ThrowIfCancellationRequested();
-            throw new ClientException("Встреча открыта, но проверка HTTPS через Телемост не прошла. Проверьте канал встречи и доступ VPS к 1.1.1.1.", false);
+            bool retry = repairingGuest && e is OperationCanceledException or IOException or
+                HttpRequestException { HttpRequestError: HttpRequestError.ConnectionError or HttpRequestError.ResponseEnded };
+            throw new ClientException("Встреча открыта, но проверка HTTPS через Телемост не прошла. Проверьте канал встречи и доступ VPS к 1.1.1.1.", retry);
         }
     }
 

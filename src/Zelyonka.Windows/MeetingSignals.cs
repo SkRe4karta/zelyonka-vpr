@@ -4,7 +4,7 @@ namespace Zelyonka.Windows;
 
 internal enum MeetingPhase
 {
-    Joining, Open, Recovering, Ended, Refused
+    Joining, Open, Recovering, Ended, Refused, PeerTimeout, Certificate, Socket, Transport, Disconnected
 }
 
 // Consume the pinned olcRTC CLI stream continuously. Only a bounded match
@@ -12,11 +12,21 @@ internal enum MeetingPhase
 // device names, session identifiers or provider response text.
 internal sealed class MeetingSignals
 {
+    internal const string PeerTimeout = "Гость на VPS перестал отвечать через Телемост.";
+    internal const string Certificate = "Не удалось подтвердить сертификат Телемоста. Повторные попытки остановлены.";
+    internal const string Socket = "Телемост не открыл управляющее соединение WebSocket.";
+    internal const string Transport = "Гостевое соединение с Телемостом не установлено.";
+    internal const string Disconnected = "Телемост закрыл гостевой канал.";
     private static readonly (byte[] Marker, MeetingPhase Phase)[] Patterns =
     [
         ("refused: reason="u8.ToArray(), MeetingPhase.Refused),
         ("guest admission refused"u8.ToArray(), MeetingPhase.Refused),
         ("guest authenticated peer"u8.ToArray(), MeetingPhase.Open),
+        ("guest peer timeout"u8.ToArray(), MeetingPhase.PeerTimeout),
+        ("guest certificate error"u8.ToArray(), MeetingPhase.Certificate),
+        ("guest websocket error"u8.ToArray(), MeetingPhase.Socket),
+        ("guest connection error"u8.ToArray(), MeetingPhase.Transport),
+        ("guest disconnected"u8.ToArray(), MeetingPhase.Disconnected),
         ("Client link reported conference end:"u8.ToArray(), MeetingPhase.Ended),
         (" - tearing down smux session"u8.ToArray(), MeetingPhase.Recovering),
         ("client reconnect attempt="u8.ToArray(), MeetingPhase.Recovering),
@@ -47,7 +57,7 @@ internal sealed class MeetingSignals
     {
         foreach (byte b in part)
         {
-            if (phase is MeetingPhase.Ended or MeetingPhase.Refused)
+            if (phase is MeetingPhase.Ended or MeetingPhase.Refused or MeetingPhase.Certificate)
                 return;
             for (int i = 0; i < Patterns.Length; i++)
             {
@@ -57,7 +67,11 @@ internal sealed class MeetingSignals
                 if (position == marker.Length)
                 {
                     positions[i] = 0;
-                    phase = signal;
+                    // Closing a failed transport emits a generic disconnect.
+                    // Preserve the first cause but prioritize terminal errors.
+                    if (phase is MeetingPhase.Joining or MeetingPhase.Open or MeetingPhase.Recovering ||
+                        signal is MeetingPhase.Refused or MeetingPhase.Ended or MeetingPhase.Certificate)
+                        phase = signal;
                 }
                 else
                     positions[i] = position;
@@ -67,6 +81,14 @@ internal sealed class MeetingSignals
 
     internal void RequireLive()
     {
+        switch (phase)
+        {
+            case MeetingPhase.PeerTimeout: throw new ClientException(PeerTimeout);
+            case MeetingPhase.Certificate: throw new ClientException(Certificate, false);
+            case MeetingPhase.Socket: throw new ClientException(Socket);
+            case MeetingPhase.Transport: throw new ClientException(Transport);
+            case MeetingPhase.Disconnected: throw new ClientException(Disconnected);
+        }
         if (phase == MeetingPhase.Refused)
             throw new ClientException("Сервис отклонил вход во встречу. Проверьте ссылку и права доступа. Повторные попытки остановлены.", false);
         if (phase == MeetingPhase.Ended)

@@ -160,7 +160,19 @@ internal static class Preview
         Send(link, "Client link reported conference end: conference ended\nclient reconnect attempt=1");
         if (link.Phase != MeetingPhase.Ended)
             throw new InvalidOperationException("Meeting end must stop retries");
-        foreach (var observer in new[] { link, refusal })
+        var certificate = new MeetingSignals();
+        Send(certificate, "guest certificate error\nguest disconnected");
+        foreach (var pair in new[] { ("peer timeout", MeetingPhase.PeerTimeout), ("websocket error", MeetingPhase.Socket),
+            ("connection error", MeetingPhase.Transport), ("disconnected", MeetingPhase.Disconnected) })
+        {
+            var guest = new MeetingSignals();
+            Send(guest, "guest authenticated peer\nguest ");
+            Send(guest, pair.Item1 + "\nguest disconnected");
+            if (guest.Phase != pair.Item2) throw new InvalidOperationException("Missing guest failure cause");
+            try { guest.RequireLive(); throw new InvalidOperationException("Missing guest error"); }
+            catch (ClientException ex) when (ex.CanRetry) { }
+        }
+        foreach (var observer in new[] { link, refusal, certificate })
         {
             try
             {
