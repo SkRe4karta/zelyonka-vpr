@@ -159,6 +159,13 @@ internal sealed partial class MainWindow
         Expect("demo subscription review without a network request",app.operation==null&&app.pages.Count==1&&app.Data.Subscriptions.Single().PendingPolicy!=null);
         app.Go(0);Click("Добавить подписку");Click("Вставить пример");Click("Продолжить");Click("Добавить выбранные");
         Expect("demo paste uses a fixture",app.Data.Profiles.Any(p=>p.Host=="sample.example.org"));
+        var limits=Uri.EscapeDataString("""{"xmux":{"maxConnections":"2-4"},"scMaxBufferedPosts":8}""");
+        var xhttp=XrayImport.Parse(Preview.ExampleUri.Replace("type=ws","type=xhttp&extra="+limits)).Profiles.Single();
+        app.Data.Add(xhttp);
+        app.Push(()=>app.XrayPage(xhttp.Id));
+        Find<TextBox>(v=>v.Text=="2-4").Text="3-6";
+        Click("Применить");
+        Expect("XHTTP and XMUX settings revalidated on apply",app.Data.Profiles.Single(p=>p.Id==xhttp.Id).Payload.Contains("3-6"));
         app.Go(2);
         app.NewRtc(true);
         Click("Подставить пример встречи");Click("Далее  ·  Выбрать VPS");Click("VPS");Click("Посмотреть план");

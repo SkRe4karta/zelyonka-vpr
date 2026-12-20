@@ -249,10 +249,12 @@ public static partial class XrayImport
             throw new ClientException("Ссылка отключает проверку сертификата.");
         if(new[]{"pcs","vcn","pinnedPeerCertSha256","verifyPeerCertByName","pinSHA256","ech","echConfigList","echForceQuery"}.Any(k=>Get(k)!=""))
             throw new ClientException("Не удалось перенести особые условия проверки TLS.");
-        if(Get("headerType") is not ("" or "none") || Get("seed")!="" || Get("extra") is not ("" or "{}"))
+        if(Get("headerType") is not ("" or "none") || Get("seed")!="")
             throw new ClientException("Нужна отдельная проверка расширенных параметров транспорта.");
         string net=Get("type","tcp").ToLowerInvariant(),security=Get("security",type=="trojan"?"tls":"none").ToLowerInvariant();
         if(net=="splithttp")net="xhttp";
+        if(net!="xhttp" && Get("extra") is not ("" or "{}"))
+            throw new ClientException("Этот транспорт не поддерживает параметры extra.");
         stream["network"]=net;stream["security"]=security;
         if (security is "reality" or "tls")
         {
@@ -265,7 +267,16 @@ public static partial class XrayImport
         {
             case "ws" or "httpupgrade" or "xhttp":
                 var web=new JsonObject{["host"]=Get("host"),["path"]=Get("path","/")};
-                if(net=="xhttp")web["mode"]=Get("mode","auto");
+                if(net=="xhttp")
+                {
+                    web["mode"]=Get("mode","auto");
+                    if(Get("extra") is {Length:>0} extra)
+                    {
+                        if(extra.Length>16384)throw new ClientException("Слишком большой раздел extra.");
+                        web["extra"]=JsonNode.Parse(extra,documentOptions:Options) as JsonObject??
+                            throw new ClientException("Ожидается JSON в разделе extra.");
+                    }
+                }
                 stream[net+"Settings"]=web; break;
             case "grpc":
                 stream["grpcSettings"]=new JsonObject{["serviceName"]=Get("serviceName"),["authority"]=Get("authority"),["multiMode"]=Get("mode")=="multi"};break;

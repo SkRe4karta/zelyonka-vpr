@@ -169,6 +169,7 @@ static partial class Checks
         var samples=new[]{
             ("VLESS REALITY",$"vless://{Id}@xray.example:443?security=reality&type=tcp&encryption=none&pbk={dummy}&fp=chrome&sni=front.example&sid=0123&flow=xtls-rprx-vision"),
             ("VLESS XHTTP",$"vless://{Id}@xray.example:443?security=tls&type=xhttp&path=%2Fstream&mode=auto"),
+            ("VLESS XHTTP with limits",Xhttp(Extra)),
             ("VLESS HTTPUpgrade",$"vless://{Id}@xray.example:443?security=tls&type=httpupgrade&host=front.example&path=%2Fx"),
             ("SIP008", """{"servers":[{"server":"ss.example","server_port":444,"password":"demo","method":"aes-256-gcm"}]}"""),
             ("3x-ui JSON",SubscriptionJson)

@@ -172,7 +172,8 @@ public static partial class XrayImport
                 _ => ["host","path"]
             };
             var target=new JsonObject();
-            if (source["extra"] is JsonObject {Count:>0} || source["downloadSettings"]!=null)
+            if(net=="xhttp")ReadXhttp(source,target);
+            else if (source["extra"] is not null || source["downloadSettings"]!=null)
                 throw new ClientException("Нужна отдельная проверка расширенных параметров XHTTP.");
             foreach (var f in fields)
                 if (source[f] is JsonValue value)

@@ -19,6 +19,11 @@ internal sealed partial class MainWindow
         yield return ("tunnel",false,false,1,w=>w.NewWire(Engine.AmneziaWG));
         yield return ("profile",false,false,0,w=>w.EditProfile(w.Data.Pick(0)!));
         yield return ("transport",true,false,0,w=>w.Push(()=>w.XrayPage(w.Data.Pick(0)!.Id)));
+        yield return ("xhttp",true,true,0,w=>{
+            var sample=XrayImport.Parse(Preview.ExampleUri.Replace("type=ws","type=xhttp")).Profiles.Single();
+            w.Data.Add(sample);
+            w.Push(()=>w.XrayPage(sample.Id));
+        });
         yield return ("peers",false,true,1,w=>w.Push(()=>w.WirePage(w.Data.Pick(1)!.Id)));
         yield return ("dns",true,false,0,w=>w.Push(()=>w.NetworkPage(w.Data.Pick(0)!.Id)));
         yield return ("routes",true,false,3,w=>w.OpenRules());

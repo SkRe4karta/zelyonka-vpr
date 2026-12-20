@@ -260,7 +260,40 @@ internal sealed partial class MainWindow
         {
             if(network is "ws" or "xhttp" or "httpupgrade"){Property(transport,"path","Путь");Property(transport,"host","Host");}
             if(network=="grpc"){Property(transport,"serviceName","Сервис gRPC");Property(transport,"authority","Authority");}
-            if(network=="xhttp")Property(transport,"mode","Режим XHTTP");
+            if(network=="xhttp")
+            {
+                var modes=new[]{"auto","packet-up","stream-up","stream-one"};
+                var mode=Select(Math.Max(0,Array.IndexOf(modes,transport["mode"]?.ToString())),modes);
+                main.AddViews(Field("Режим XHTTP",mode));
+                edits.Add(()=>transport["mode"]=modes[mode.SelectedIndex]);
+                var xmux=transport["xmux"]?.AsObject()??new JsonObject();
+                var bounds=V(Detail("Пустое поле оставляет значение ядра. Диапазон указывается через дефис, например 10-25."),Gap(12));
+                void Limit(JsonObject scope,string field,string label,string hint)
+                {
+                    var value=Box(scope[field]?.ToString()??"",22);
+                    bounds.AddViews(Field(label,value,hint));
+                    edits.Add(()=>{
+                        if(value.Text.Trim()=="")scope.Remove(field);
+                        else scope[field]=value.Text.Trim();
+                    });
+                }
+                Limit(transport,"scMaxEachPostBytes","Размер POST, байт","До 16 МБ.");
+                Limit(transport,"scMinPostsIntervalMs","Интервал POST, мс","До 60 000 мс.");
+                Limit(transport,"scMaxBufferedPosts","Буфер запросов","Одно значение до 256.");
+                Limit(transport,"scStreamUpServerSecs","Интервал ответа, с","До 86 400 с.");
+                bounds.AddViews(Caption("XMUX"),Detail("Укажите параллелизм или число подключений. Одновременно задать оба ограничения нельзя."),Gap(10));
+                Limit(xmux,"maxConnections","Число подключений","До 64.");
+                Limit(xmux,"maxConcurrency","Параллельные потоки","До 256.");
+                Limit(xmux,"cMaxReuseTimes","Повторное использование подключения","До 1 000 000 раз.");
+                Limit(xmux,"hMaxRequestTimes","Запросы на подключение","До 1 000 000.");
+                Limit(xmux,"hMaxReusableSecs","Срок повторного использования, с","До 604 800 с.");
+                Limit(xmux,"hKeepAlivePeriod","Интервал Keepalive, с","Одно значение до 86 400 с.");
+                edits.Add(()=>{
+                    if(xmux.Count==0)transport.Remove("xmux");
+                    else if(xmux.Parent==null)transport["xmux"]=xmux;
+                });
+                main.AddViews(Advanced(bounds,"Лимиты XHTTP и XMUX"));
+            }
             if(network=="hysteria")
             {
                 Property(transport,"auth","Пароль Hysteria 2",true);

@@ -80,10 +80,12 @@ public sealed class RouteRule
                 Value = Networks.Parse(Value).ToString();
                 break;
             case RuleKind.Application:
+                Value = Value.Replace('/', '\\');
                 if (!Value.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) || !Path.IsPathFullyQualified(Value) ||
-                    Value.StartsWith(@"\\") || Value.IndexOfAny(['*','?','"','|','<','>']) >= 0)
+                    !char.IsAsciiLetter(Value[0]) || Value[1] != ':' || Value[2] != '\\' ||
+                    Value.AsSpan(2).Contains(':') || Value.IndexOfAny(['*','?','"','|','<','>']) >= 0)
                     throw new ClientException("Выберите локальный исполняемый файл .exe по полному пути.");
-                Value = Path.GetFullPath(Value);
+                Value = Path.GetFullPath(char.ToUpperInvariant(Value[0]) + Value[1..]);
                 break;
             default: throw new ClientException("Неизвестный тип правила.");
         }

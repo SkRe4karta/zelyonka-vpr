@@ -57,6 +57,7 @@ static partial class Checks
         Imports();
         CheckForeignFormats(args);
         CheckHysteria(args);
+        CheckXhttp();
         CheckHttp();
         Wire();
         Routing();
