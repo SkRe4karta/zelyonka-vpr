@@ -202,7 +202,10 @@ internal sealed partial class MainWindow
             {
                 var cfg=WireConfig.Parse(draft.Payload);
                 if(draft.Mtu!=null)cfg.Interface["MTU"]=draft.Mtu.Value.ToString();else cfg.Interface.Remove("MTU");
-                if(draft.Dns!="")cfg.Interface["DNS"]=draft.Dns;else cfg.Interface.Remove("DNS");
+                var suffixes=Validate.List(cfg.Interface.GetValueOrDefault("DNS",""))
+                    .Where(x=>!System.Net.IPAddress.TryParse(x,out _));
+                string combined=string.Join(", ",Validate.List(draft.Dns).Concat(suffixes));
+                if(combined!="")cfg.Interface["DNS"]=combined;else cfg.Interface.Remove("DNS");
                 draft.Payload=WireConfig.Parse(cfg.Write()).Write();
             }
             Replace(draft);
@@ -330,15 +333,22 @@ internal sealed partial class MainWindow
         var cfg=WireConfig.Parse(p.Payload);
         var fields=V();
         var apply=new List<Action>();
-        void FieldFor(StackPanel panel,Dictionary<string,string> data,string key,string label,bool hidden=false,bool readOnly=false)
+        void FieldFor(StackPanel panel,Dictionary<string,string> data,string key,string label,bool hidden=false,bool readOnly=false,List<Action>? group=null)
         {
             string val=data.GetValueOrDefault(key,"");
             FrameworkElement input;
             Func<string> value;
             if(hidden){var pw=Secret(val);value=()=>pw.Password;input=pw;}
-            else {var box=Box(val,8192);value=()=>box.Text;input=box;}
+            else
+            {
+                bool multi=key=="AllowedIPs"||key is "DNS" or "Address" && val.Length>100;
+                var box=Box(val,multi?524288:8192,multi);
+                if(multi)box.Height=val.Length>80?112:64;
+                value=()=>multi?string.Join(", ",Validate.List(box.Text)):box.Text;
+                input=box;
+            }
             input.IsEnabled=!readOnly;panel.AddViews(Field(label,input));
-            apply.Add(()=>{if(readOnly)return;string v=value().Trim();if(v=="")data.Remove(key);else data[key]=v;});
+            (group??apply).Add(()=>{if(readOnly)return;string v=value().Trim();if(v=="")data.Remove(key);else data[key]=v;});
         }
         if(p.Managed)fields.AddViews(Note("Адрес и ключи связаны с сервером. Для смены IP откройте VPS и SSH. Изменения клиентских полей не меняют VPS.","lock"),Gap(10));
         var saved=Data.Servers.Where(s=>s.Fingerprint.Length>=16).ToList();
@@ -350,18 +360,46 @@ internal sealed partial class MainWindow
         FieldFor(fields,cfg.Interface,"Address","Адреса интерфейса",false,p.Managed);
         FieldFor(fields,cfg.Interface,"PrivateKey","Закрытый ключ устройства",true,p.Managed);
         FieldFor(fields,cfg.Interface,"DNS","DNS и поисковые домены");
+        if(Validate.List(cfg.Interface.GetValueOrDefault("DNS","")).Any(v=>!System.Net.IPAddress.TryParse(v,out _)))
+            fields.AddViews(Detail("Поисковые домены сохраняются для экспорта .conf. Windows получает только IP-адреса DNS.").MarginOf(0,0,0,12));
         FieldFor(fields,cfg.Interface,"MTU","MTU");
         if(cfg.Interface.ContainsKey("ListenPort"))FieldFor(fields,cfg.Interface,"ListenPort","Порт прослушивания · 0 для автоматического");
         if(cfg.Interface.ContainsKey("Table"))FieldFor(fields,cfg.Interface,"Table","Таблица маршрутов · auto / off");
-        for(int i=0;i<cfg.Peers.Count;i++)
+        var peers=new Border();
+        var visibleEdits=new List<Action>();
+        void CollectPeer(){foreach(var edit in visibleEdits)edit();}
+        void DrawPeer(int index)
         {
-            var peer=cfg.Peers[i];fields.AddViews(Line(),Caption("Пир "+(i+1)));
-            FieldFor(fields,peer,"Endpoint","Endpoint · адрес и порт",false,p.Managed);
-            FieldFor(fields,peer,"PublicKey","Публичный ключ сервера",true,p.Managed);
-            FieldFor(fields,peer,"PresharedKey","Общий ключ PSK",true,p.Managed);
-            FieldFor(fields,peer,"AllowedIPs","Разрешённые сети · AllowedIPs");
-            FieldFor(fields,peer,"PersistentKeepalive","PersistentKeepalive, с");
+            visibleEdits.Clear();
+            var peer=cfg.Peers[index];
+            var items=cfg.Peers.Select((entry,i)=>"Пир "+(i+1)+
+                (Pref.MaskHosts||!entry.TryGetValue("Endpoint",out var server)?"":" · "+server)).ToArray();
+            var choice=Select(index,items);
+            System.Windows.Automation.AutomationProperties.SetName(choice,"Выбор пира");
+            choice.SelectionChanged+=(_,_)=>{
+                if(choice.SelectedIndex<0||choice.SelectedIndex==index)return;
+                CollectPeer();DrawPeer(choice.SelectedIndex);
+            };
+            var add=IconButton("plus","Добавить пира",()=>{
+                CollectPeer();
+                cfg.Peers.Add(new(StringComparer.OrdinalIgnoreCase));
+                DrawPeer(cfg.Peers.Count-1);
+            },"Accent");
+            add.IsEnabled=cfg.Peers.Count<256;
+            var remove=IconButton("remove","Удалить пира",()=>
+                Confirm("Удалить пира "+(index+1)+"?","Изменение коснётся этого профиля после сохранения. На сервере данные сохранятся.","Убрать",()=>{
+                    cfg.Peers.RemoveAt(index);DrawPeer(Math.Min(index,cfg.Peers.Count-1));
+                },true),"Danger");
+            remove.IsEnabled=cfg.Peers.Count>1;
+            var rows=V(Line(),Gap(12),Between(choice,p.Managed?Gap(0):H(add,remove).MarginOf(5)),Gap(13));
+            FieldFor(rows,peer,"Endpoint","Endpoint · адрес и порт",false,p.Managed,visibleEdits);
+            FieldFor(rows,peer,"PublicKey","Публичный ключ сервера",true,p.Managed,visibleEdits);
+            FieldFor(rows,peer,"PresharedKey","Общий ключ PSK",true,p.Managed,visibleEdits);
+            FieldFor(rows,peer,"AllowedIPs","Разрешённые сети · AllowedIPs",group:visibleEdits);
+            FieldFor(rows,peer,"PersistentKeepalive","PersistentKeepalive, с",group:visibleEdits);
+            peers.Child=rows;
         }
+        fields.AddViews(peers);DrawPeer(0);apply.Add(CollectPeer);
         if(p.Engine==Engine.AmneziaWG)
         {
             var extra=V(Detail("Значения должны совпадать с серверной стороной.").MarginOf(0,4,0,12));

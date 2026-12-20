@@ -23,6 +23,9 @@ public sealed class WireConfig
         if (text.Length > 512 * 1024) throw new ClientException("Слишком большой файл WireGuard.");
         var cfg = new WireConfig();
         Dictionary<string, string>? block = null;
+        // Repeated AllowedIPs lines are common in split-tunnel exports.
+        // Collect once instead of reallocating the entire list for every line.
+        var repeated = new Dictionary<(Dictionary<string,string> Block,string Key),StringBuilder>();
         int lineNo = 0;
         foreach (var raw in text.TrimStart('\uFEFF').Split('\n'))
         {
@@ -45,10 +48,15 @@ public sealed class WireConfig
             {
                 if (key is not ("AllowedIPs" or "DNS" or "Address"))
                     throw new ClientException($"Поле {key} встречается дважды, строка {lineNo}.");
-                value = previous + ", " + value;
+                var target=(block,key);
+                if(!repeated.TryGetValue(target,out var buffer))
+                    repeated[target]=buffer=new StringBuilder(previous);
+                buffer.Append(", ").Append(value);
+                continue;
             }
             block[key] = value;
         }
+        foreach (var (target, buffer) in repeated) target.Block[target.Key]=buffer.ToString();
         cfg.Check();
         return cfg;
     }
@@ -154,11 +162,33 @@ public sealed class WireConfig
         static void WriteBlock(StringBuilder b, string name, Dictionary<string,string> values)
         {
             b.Append('[').Append(name).AppendLine("]");
-            foreach (var pair in values) b.Append(pair.Key).Append(" = ").AppendLine(pair.Value);
+            foreach (var (key,value) in values)
+            {
+                if(value.Contains('\r')||value.Contains('\n')||value.Contains('\0'))
+                    throw new ClientException("В поле конфигурации есть недопустимый перенос строки.");
+                var prefix=key+" = ";
+                if(prefix.Length+value.Length<=8192)
+                {
+                    b.Append(prefix).AppendLine(value);
+                    continue;
+                }
+                if(key is not ("AllowedIPs" or "DNS" or "Address"))
+                    throw new ClientException("Слишком длинное значение в конфигурации туннеля.");
+                int line=0;
+                foreach(string token in Validate.List(value))
+                {
+                    if(line!=0 && line+2+token.Length>8192){b.AppendLine();line=0;}
+                    if(line==0){b.Append(prefix);line=prefix.Length;}
+                    else {b.Append(", ");line+=2;}
+                    b.Append(token);line+=token.Length;
+                }
+                b.AppendLine();
+            }
         }
         var result = new StringBuilder();
         WriteBlock(result, "Interface", Interface);
         foreach (var peer in Peers) WriteBlock(result.AppendLine(), "Peer", peer);
+        if(result.Length>512*1024)throw new ClientException("После объединения параметров размер конфигурации превышает 512 КБ.");
         return result.ToString();
     }
 

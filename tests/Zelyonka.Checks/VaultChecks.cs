@@ -55,5 +55,18 @@ static partial class Checks
             foreach(var path in new[]{@"\\share\key",@"//host/key",@"/\host\key",@"C:\data:key",@"\\?\C:\key", "relative"})
                 Reject(()=>RemoteHost.ValidateServer(new Server{Name="Sample",Address="203.0.113.1",KeyPath=path}));
         });
+        Check("Repeated WireGuard networks survive export and encrypted-state validation",()=>
+        {
+            string networks=string.Join("\n",Enumerable.Range(0,2000).Select(n=>$"AllowedIPs = 10.{n/256}.{n%256}.0/24"));
+            string input=WireText().Replace("AllowedIPs = 0.0.0.0/0",networks);
+            var cfg=WireConfig.Parse(input);
+            var saved=cfg.Write();
+            Expect(saved.Split('\n').All(l=>l.TrimEnd().Length<=8192));
+            var restored=WireConfig.Parse(saved);
+            Expect(restored.Allowed.Count()==2001 && restored.Allowed.SequenceEqual(cfg.Allowed));
+            var state=new ClientState();
+            state.Add(cfg.CreateProfile("Long list"));
+            StateValidation.Check(state);
+        });
     }
 }
