@@ -153,7 +153,7 @@ internal sealed partial class MainWindow
             tray.ShowBalloonTip(4000, Title, problem.Title + ". Подробности в окне приложения.", Forms.ToolTipIcon.Warning);
     }
 
-    private void ShowSessionProblem()
+    internal void ShowSessionProblem()
     {
         if (sessionProblem is not { } problem) return;
         PopUp(V(Heading(problem.Title, 19), Gap(12), Detail(problem.Detail), Gap(18),

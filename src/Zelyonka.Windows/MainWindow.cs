@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Windows.Automation;
+using System.Windows.Automation.Peers;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media.Animation;
@@ -24,6 +25,8 @@ internal sealed partial class MainWindow : Window
     private readonly DispatcherTimer toastTimer = new() { Interval = TimeSpan.FromSeconds(4.5) };
     private readonly DispatcherTimer pulse = new() { Interval = TimeSpan.FromSeconds(1) };
     private CancellationTokenSource? operation;
+    private Button? cancelWork;
+    private WeakReference<UIElement>? modalOrigin;
     private readonly CancellationTokenSource lifetime = new();
     private bool exiting, started;
     private int tab, settingsIndex = 1;
@@ -77,13 +80,19 @@ internal sealed partial class MainWindow : Window
         header.Height = 50;
         footer.Height = 65;
         modal.Visibility = snack.Visibility = Visibility.Collapsed;
+        KeyboardNavigation.SetTabNavigation(modal, KeyboardNavigationMode.Cycle);
+        KeyboardNavigation.SetControlTabNavigation(modal, KeyboardNavigationMode.Cycle);
         snack.HorizontalAlignment = HorizontalAlignment.Center;
         snack.VerticalAlignment = VerticalAlignment.Bottom;
-        snack.Margin = new Thickness(18, 10, 18, 86);
+        snack.Margin = new Thickness(18, 60, 18, 76);
         snack.CornerRadius = new CornerRadius(12);
-        snack.Padding = new Thickness(14, 11, 14, 11);
+        snack.Padding = new Thickness(14, 9, 8, 9);
         snack.MaxWidth = 550;
         snack.MouseDown += (_, _) => HideToast();
+        snack.MouseEnter += (_, _) => toastTimer.Stop();
+        snack.MouseLeave += (_, _) => ArmToast();
+        snack.IsKeyboardFocusWithinChanged += (_, _) => ArmToast();
+        snack.IsVisibleChanged += (_, _) => ArmToast();
         toastTimer.Tick += (_, _) => HideToast();
         Content = layer.AddViews(content, modal, snack);
         SourceInitialized += (_, _) => SetFrame();
@@ -215,8 +224,11 @@ internal sealed partial class MainWindow : Window
     {
         if (e.Key == Key.Escape)
         {
-            if (operation != null)
-                operation.Cancel();
+            if (e.OriginalSource is ComboBox { IsDropDownOpen: true } or ComboBoxItem) return;
+            if (snack.Visibility == Visibility.Visible)
+                HideToast();
+            else if (operation != null)
+                CancelWork();
             else if (modal.IsVisible)
                 Dismiss();
             else
@@ -445,8 +457,9 @@ internal sealed partial class MainWindow : Window
         // Theme and layout rebuilds keep an unsaved import only in the same editor.
         if (draft is { } before && firstImport is { } after && before.Engine == after.Engine)
             after.Input.Text = before.Input.Text;
-        if (!Previewing && SystemParameters.ClientAreaAnimation)
-            body.BeginAnimation(OpacityProperty, new DoubleAnimation(.55, 1, TimeSpan.FromMilliseconds(125)));
+        if (!Previewing && IsVisible && SystemParameters.ClientAreaAnimation && !SystemParameters.HighContrast)
+            body.BeginAnimation(OpacityProperty, new DoubleAnimation(.82, 1, TimeSpan.FromMilliseconds(110))
+                { FillBehavior = FillBehavior.Stop });
     }
     private FrameworkElement Editor(string title, UIElement fields, UIElement? buttons = null, string? subtitle = null, string region = "")
     {
@@ -485,6 +498,8 @@ internal sealed partial class MainWindow : Window
     private void PopUp(UIElement content, double max = 436)
     {
         backgroundSync?.Cancel();
+        if (IsActive && !modal.IsVisible && Keyboard.FocusedElement is UIElement previous && layer.IsAncestorOf(previous))
+            modalOrigin = new(previous);
         var panel = Card(content, "Surface", 17, 21, "Line");
         panel.MaxWidth = max;
         panel.VerticalAlignment = VerticalAlignment.Center;
@@ -495,8 +510,13 @@ internal sealed partial class MainWindow : Window
         if (modal.Child is ScrollViewer viewer)
             viewer.VerticalContentAlignment = VerticalAlignment.Center;
         header.IsEnabled = body.IsEnabled = footer.IsEnabled = false;
-        Keyboard.ClearFocus();
         HideToast();
+        if (IsActive)
+            Dispatcher.InvokeAsync(() =>
+            {
+                if (IsActive && panel.IsVisible && !modal.IsKeyboardFocusWithin)
+                    panel.MoveFocus(new TraversalRequest(FocusNavigationDirection.First));
+            }, DispatcherPriority.Loaded);
     }
     private void Dismiss()
     {
@@ -505,6 +525,10 @@ internal sealed partial class MainWindow : Window
         modal.Visibility = Visibility.Collapsed;
         modal.Child = null;
         header.IsEnabled = body.IsEnabled = footer.IsEnabled = true;
+        if (IsActive && modalOrigin != null && modalOrigin.TryGetTarget(out var previous) &&
+            previous.IsEnabled && previous.IsVisible && layer.IsAncestorOf(previous))
+            previous.Focus();
+        modalOrigin = null;
     }
     private void Confirm(string title, string text, string label, Action yes, bool danger = false)
     {
@@ -522,20 +546,53 @@ internal sealed partial class MainWindow : Window
     }
     internal void Toast(string message, bool error = false)
     {
+        string tone = error ? "Danger" : "Accent";
+        var text = Detail(message, tone);
+        AutomationProperties.SetLiveSetting(text, error ? AutomationLiveSetting.Assertive : AutomationLiveSetting.Polite);
+        var close = IconButton("cross", "Закрыть уведомление", HideToast, tone, 15).MarginOf(10, 0, 0, 0);
+        AutomationProperties.SetAcceleratorKey(close, "Esc");
+        bool above = IsActive && Keyboard.FocusedElement is UIElement focused && layer.IsAncestorOf(focused) &&
+            focused.TranslatePoint(new Point(0, focused.RenderSize.Height / 2), layer).Y > layer.ActualHeight / 2;
+        snack.VerticalAlignment = above ? VerticalAlignment.Top : VerticalAlignment.Bottom;
+        snack.MaxHeight = Math.Max(110, (ActualHeight > 0 ? ActualHeight : Height) * .34);
         snack.Background = Ink(error ? "DangerTint" : "Tint");
         snack.BorderThickness = new Thickness(1);
         snack.BorderBrush = Ink(error ? "Danger" : "Ring");
-        snack.Child = Between(Detail(message, error ? "Danger" : "Accent"),
-            Icon("cross", 14, error ? "Danger" : "Accent").MarginOf(12, 0, 0, 0),
-            Icon("info", 17, error ? "Danger" : "Accent").MarginOf(0, 0, 9, 0));
+        var messageArea = Scroll(text);
+        messageArea.VerticalContentAlignment = VerticalAlignment.Center;
+        snack.Child = Between(messageArea, close, Icon(error ? "alert" : "info", 18, tone).MarginOf(0, 0, 9, 0));
         snack.Visibility = Visibility.Visible;
         toastTimer.Stop();
-        toastTimer.Start();
+        toastTimer.Interval = TimeSpan.FromSeconds(Math.Clamp(message.Length / 15d, error ? 8 : 4.5, 24));
+        ArmToast();
+        if (IsVisible && AutomationPeer.ListenerExists(AutomationEvents.LiveRegionChanged))
+            Dispatcher.InvokeAsync(() =>
+            {
+                if (text.IsVisible)
+                    UIElementAutomationPeer.CreatePeerForElement(text)?.RaiseAutomationEvent(AutomationEvents.LiveRegionChanged);
+            }, DispatcherPriority.Loaded);
+    }
+    private void ArmToast()
+    {
+        if (snack.IsVisible && !snack.IsMouseOver && !snack.IsKeyboardFocusWithin) toastTimer.Start();
+        else toastTimer.Stop();
     }
     private void HideToast()
     {
         snack.Visibility = Visibility.Collapsed;
+        snack.Child = null;
         toastTimer.Stop();
+    }
+    private void CancelWork()
+    {
+        if (operation is not { IsCancellationRequested: false } running) return;
+        if (cancelWork != null)
+        {
+            cancelWork.IsEnabled = false;
+            cancelWork.Content = "Отмена…";
+            AutomationProperties.SetName(cancelWork, "Отмена операции");
+        }
+        running.Cancel();
     }
     private async void Work<T>(string message, Func<CancellationToken, Task<T>> job, Action<T> success, bool local = false,
         Action<Exception>? failed = null, Action? cancelled = null, TextBlock? progressText = null)
@@ -549,19 +606,24 @@ internal sealed partial class MainWindow : Window
         }
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
         operation = cts;
-        var cancel = ActionButton("Отменить", () => cts.Cancel(), style: "soft");
-        PopUp(V(progressText ?? Txt(message, 16, "Ink", true, true), Gap(16), new ProgressBar
+        cancelWork = ActionButton("Отменить", CancelWork, style: "soft");
+        var status = progressText ?? Txt(message, 16, "Ink", true, true);
+        AutomationProperties.SetLiveSetting(status, AutomationLiveSetting.Polite);
+        var progress = new ProgressBar
         {
             IsIndeterminate = true,
             Height = 4,
             BorderThickness = new Thickness(0),
             Foreground = Ink("Solid"),
             Background = Ink("Soft")
-        }, Gap(17), cancel));
+        };
+        AutomationProperties.SetName(progress, message);
+        PopUp(V(status, Gap(16), SystemParameters.ClientAreaAnimation ? progress : Line(), Gap(17), cancelWork));
         try
         {
             var result = await Task.Run(() => job(cts.Token), cts.Token);
             operation = null;
+            cancelWork = null;
             Dismiss();
             if (!lifetime.IsCancellationRequested)
                 success(result);
@@ -569,6 +631,7 @@ internal sealed partial class MainWindow : Window
         catch (Exception e)
         {
             operation = null;
+            cancelWork = null;
             Dismiss();
             if (!lifetime.IsCancellationRequested)
             {
@@ -576,7 +639,11 @@ internal sealed partial class MainWindow : Window
                     cancelled?.Invoke();
                 else
                     failed?.Invoke(e);
-                Toast(Feedback.Explain(e), true);
+                if (cts.IsCancellationRequested && e is OperationCanceledException)
+                {
+                    if (cancelled == null) Toast("Операция отменена.");
+                }
+                else Toast(Feedback.Explain(e), true);
             }
         }
     }

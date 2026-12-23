@@ -53,6 +53,14 @@ internal static class Program
         yield return new("settings-wide", 1000, 710, 3, Theme.Dark);
         yield return new("startup-failure", 408, 536, 0, Theme.Dark,
             w => w.ReportConnectionProblem("Автоподключение пропущено", "Подробности проверки"), Demo: false);
+        yield return new("failure-details", 408, 536, 0, Theme.Light, w =>
+        {
+            w.ReportConnectionProblem("Ошибка подключения", "Сервер не ответил. Проверьте адрес и повторите попытку.");
+            w.ShowSessionProblem();
+        }, Demo: false);
+        yield return new("toast", 520, 720, 1, Theme.Dark, w => w.Toast("Настройки сохранены."));
+        yield return new("toast-error", 408, 536, 2, Theme.Light, w => w.Toast("Не удалось обновить профиль. " +
+            "Проверьте ссылку и подключение к интернету, затем повторите попытку.", true));
         yield return new("narrow", 408, 536, 0, Theme.Dark, w => w.PreviewServers("FI"));
         yield return new("medium", 700, 536, 0, Theme.Light, w => w.PreviewServers("DE"));
         yield return new("panorama", 1120, 810, 0, Theme.Dark, w => w.PreviewServers("FI"));

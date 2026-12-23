@@ -2,6 +2,7 @@ using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Input;
 using System.Windows.Media;
 using Zelyonka.Core;
 using Zelyonka.Windows;
@@ -22,6 +23,17 @@ internal static class ControlChecks
     internal static void VerifyControls(FrameworkElement root, string scene)
     {
         var views = Elements(root).ToArray();
+        if (scene == "failure-details" && (!views.Any(v => KeyboardNavigation.GetTabNavigation(v) == KeyboardNavigationMode.Cycle) ||
+            !views.OfType<Button>().Any(b => b.IsEnabled && AutomationProperties.GetName(b) == "Закрыть")))
+            throw new InvalidOperationException("The problem dialog must have contained keyboard navigation and a close action.");
+        if (scene.StartsWith("toast", StringComparison.Ordinal))
+        {
+            var live = scene == "toast" ? AutomationLiveSetting.Polite : AutomationLiveSetting.Assertive;
+            if (!views.OfType<TextBlock>().Any(x => AutomationProperties.GetLiveSetting(x) == live) ||
+                !views.OfType<Button>().Any(b => AutomationProperties.GetName(b) == "Закрыть уведомление" &&
+                    AutomationProperties.GetAcceleratorKey(b) == "Esc"))
+                throw new InvalidOperationException("Notifications must be announced and dismissible.");
+        }
         if (scene == "startup-failure" && (!views.OfType<Button>().Any(b =>
                 AutomationProperties.GetName(b) == "Автоподключение пропущено · Подробнее") ||
             views.OfType<TextBlock>().Any(x => x.Text.Contains("Подробности проверки"))))
