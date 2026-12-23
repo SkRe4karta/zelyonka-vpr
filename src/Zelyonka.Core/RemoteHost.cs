@@ -174,6 +174,8 @@ public static partial class RemoteHost
         if (values.Any(v => !Regex.IsMatch(v, @"\A[a-z0-9-]{1,64}\z")))
             throw new ClientException("Некорректный параметр установщика.");
         var script = ProvisionPlan.Resource(resource).Replace("@RTC018@", CoreKit.RtcServer018.ToLowerInvariant());
+        if (resource is "check.sh" or "install.sh")
+            script = script.Replace("@NFT_PROBE@", ProvisionPlan.Resource("ingress-target.sh").TrimEnd());
         if (resource == "manage.sh")
         {
             script = script.Replace("@GUESTCHECK@", ProvisionPlan.Resource("guest-socket.awk").Trim())
@@ -233,6 +235,8 @@ public static partial class RemoteHost
                 40 => "Не удалось подтвердить применение доступа. Обновите данные по SSH и проверьте службу.",
                 41 => "На сервере обнаружена другая версия службы учёта. Файлы не заменены.",
                 42 => "Проверьте общую встречу и ключ владельца. Обновите список пользователей по SSH.",
+                43 => "Не удалось однозначно определить входную цепочку nftables. Проверьте цепочки IPv4 и наличие Python 3 на VPS.",
+                44 => "Служба не подтвердила UDP-порт или правило входящего трафика. Установка отменена.",
                 _ => "Удалённая операция не завершилась. Проверьте статус на VPS."
             });
         if (cmd.Result.Length > 524288)

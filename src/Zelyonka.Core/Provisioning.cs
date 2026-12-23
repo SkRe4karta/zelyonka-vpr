@@ -2,6 +2,7 @@ using System.Formats.Tar;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.RegularExpressions;
 using Org.BouncyCastle.Crypto.Parameters;
 using Org.BouncyCastle.Security;
 
@@ -29,8 +30,25 @@ public sealed class DeployChoice
     }
 }
 
+internal sealed class NativeIngress
+{
+    public string Table { get; }
+    public string Chain { get; }
+    public string Marker => $"ingress={Table}/{Chain}";
+
+    public NativeIngress(string target)
+    {
+        var m = Regex.Match(target, @"\A([a-zA-Z][a-zA-Z0-9_]{0,40})/([a-zA-Z][a-zA-Z0-9_]{0,40})\z");
+        if (!m.Success)
+            throw new ClientException("VPS не подтвердил имя входной цепочки nftables.");
+        Table = m.Groups[1].Value;
+        Chain = m.Groups[2].Value;
+    }
+}
+
 public sealed class HostReport
 {
+    internal NativeIngress? Ingress { get; init; }
     public string Platform { get; init; } = "";
     public bool Forwarding
     {
@@ -48,7 +66,9 @@ public sealed class HostReport
             plan.Profile.Rtc is { Guest: true } g ? $"Гость Телемоста передаёт пакеты локальному WireGuard на 127.0.0.1:{g.WirePort}. Новый внешний порт не открывается." : null,
             "/etc/zelyonka-vpr/"+plan.Profile.TunnelName,
             wire?$"UDP {plan.Profile.Port} · {plan.Profile.Network}":$"Сервис — {plan.Profile.TypeLabel}. Убедитесь, что обе стороны могут войти во встречу.",
-            wire?"Добавятся правила iptables для порта, пересылки и NAT. Проверьте также внешний файрвол VPS.":null,
+            wire?"Клиент разрешит входящий UDP на внешнем интерфейсе VPS и настроит пересылку IPv4 и NAT.":null,
+            wire && Ingress != null ? $"В nftables (inet {Ingress.Table} {Ingress.Chain}) служба откроет UDP {plan.Profile.Port} для всех IPv4-адресов. При остановке её правило удалится." : null,
+            wire?"Правила в панели хостинга останутся без изменений.":null,
             wire&&!Forwarding?"Будет включена системная пересылка IPv4. Это влияет и на другие интерфейсы VPS.":null,
             Packages.Length>0?"Установка через apt — "+string.Join(", ",Packages)+". Пакеты сохранятся даже при откате.":null,
             "Существующие службы и конфигурации не заменяются."
@@ -224,6 +244,10 @@ public sealed class ProvisionPlan
         var missing = Validate.List(Get("packages")).Distinct().ToArray();
         if (missing.Any(s => s is not ("iptables" or "wireguard-tools" or "python3-minimal" or "python3")))
             throw new ClientException("Сервер запросил неизвестный пакет.");
+        var targets = rows.Where(l => l.StartsWith("ingress=", StringComparison.Ordinal)).ToArray();
+        if (targets.Length > 1 || Kind == "rtc" && targets.Length != 0)
+            throw new ClientException("VPS вернул неожиданные настройки входного фильтра.");
+        var ingress = targets.Length == 0 ? null : new NativeIngress(Get("ingress"));
         var notices = new List<string>();
         if (Get("panel") == "yes")
             notices.Add("Активна панель x-ui. Её настройки и службы сохранятся.");
@@ -233,7 +257,7 @@ public sealed class ProvisionPlan
             notices.Add("Обнаружен Docker. Его цепочки могут ограничить пересылку.");
         if (Get("firewall") != "")
             notices.Add("На VPS работает файрвол. Его политика остаётся без изменений.");
-        return new HostReport { Platform = Get("platform"), Forwarding = Get("forward") == "1", Packages = missing, Warnings = notices.ToArray() };
+        return new HostReport { Platform = Get("platform"), Forwarding = Get("forward") == "1", Ingress = ingress, Packages = missing, Warnings = notices.ToArray() };
     }
 
     private string Unit()
@@ -296,10 +320,14 @@ public sealed class ProvisionPlan
             """ + "\n";
     }
 
-    internal static string NetworkScript(Profile profile, bool forwarding)
+    internal static string NetworkScript(Profile profile, bool forwarding, bool ingress = false)
     {
         var network = Networks.Parse(profile.Network, true);
-        return Resource("network.sh").Replace("@UNIT@", profile.TunnelName).Replace("@NET@", network.ToString())
+        // Keep the plain and extended hooks byte-compatible with the repair
+        // operation for installations made by older releases.
+        const string hook = "python3 -I \"$folder/ingress.py\" \"$op\" \"$unit\" \"$wan\" \"$port\"\n";
+        return Resource("network.sh").Replace("@INGRESS@", ingress ? hook : "")
+            .Replace("@UNIT@", profile.TunnelName).Replace("@NET@", network.ToString())
             .Replace("@NETCHECK@", Resource("net-check.awk").Trim())
             .Replace("@GATEWAY@", network.BaseAddress.ToString()[..^1] + "1")
             .Replace("@PORT@", Validate.Port(profile.Port.ToString()).ToString()).Replace("@MTU@", profile.Mtu!.Value.ToString())
@@ -334,7 +362,9 @@ public sealed class ProvisionPlan
                 TextEntry("apply.py", Resource("apply.py"));
             if (Kind != "rtc")
             {
-                TextEntry("network", NetworkScript(Profile, report.Forwarding));
+                if (report.Ingress is { } target)
+                    TextEntry("ingress.py", RemoteHost.IngressScript(target.Table, target.Chain));
+                TextEntry("network", NetworkScript(Profile, report.Forwarding, report.Ingress != null));
             }
         }
         var payload = result.ToArray();
@@ -353,5 +383,6 @@ public sealed class ProvisionPlan
             guest.WirePort.ToString(), wireDigest);
     }
     internal string InstallCommand(byte[] data, HostReport approved) => RemoteHost.Script("install.sh", [Profile.TunnelName,Kind,
-        Convert.ToHexStringLower(SHA256.HashData(data)),approved.Forwarding?"0":"1",Port.ToString(),..approved.Packages]);
+        Convert.ToHexStringLower(SHA256.HashData(data)),approved.Forwarding?"0":"1",Port.ToString(),..approved.Packages])
+        .Replace("@APPROVED_INGRESS@", approved.Ingress?.Marker ?? "");
 }

@@ -65,6 +65,7 @@ if [ "$kind" != rtc ]; then
     printf '%s\n' "$routes" | awk '$1~/^[0-9]+\./{print "route="$1} $1~/^(local|broadcast|blackhole|unreachable|prohibit|throw|anycast|unicast|multicast)$/ && $2~/^[0-9]+\./{print "route="$2}'
     printf '%s\n' "$addresses" | awk '$3=="inet"{print "route="$4}'
     need iptables iptables
+@NFT_PROBE@
     if command -v iptables >/dev/null; then
         iptables -w 4 -S FORWARD 2>/dev/null | grep -q '^-P FORWARD DROP' && echo 'filter=drop' || true
     fi

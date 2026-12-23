@@ -21,6 +21,8 @@ $guest = (Get-Content -Raw -LiteralPath $socket).Trim()
 if ($guest.Contains("'")) { throw 'Inline socket program has a quote character.' }
 foreach ($script in Get-ChildItem -LiteralPath $folder -Filter '*.sh' -File) {
     $content = (Get-Content -Raw -LiteralPath $script.FullName).Replace('@NETCHECK@', $program.Trim()).Replace('@GUESTCHECK@', $guest)
+    $content = $content.Replace('@NFT_PROBE@', (Get-Content -Raw -LiteralPath (Join-Path $folder 'ingress-target.sh')).TrimEnd())
+    $content = $content.Replace('@INGRESS@', 'python3 -I "$folder/ingress.py" "$op" "$unit" "$wan" "$port"' + [char]10)
     if ($script.Name -eq 'manage.sh') {
         $imageCheck = [regex]::Match($content, '(?ms)^verify_image\(\) \{.*?^\}\r?$').Value
         if (!$imageCheck -or $imageCheck.Contains('systemctl')) { throw 'Expected an isolated image predicate.' }

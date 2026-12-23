@@ -67,4 +67,4 @@ rule filter INPUT -i "$wan" -p udp --dport "$port" -m comment --comment "$unit" 
 rule filter FORWARD -i "$unit" -s "$net" -o "$wan" -m comment --comment "$unit" -j ACCEPT
 rule filter FORWARD -i "$wan" -d "$net" -o "$unit" -m conntrack --ctstate ESTABLISHED,RELATED -m comment --comment "$unit" -j ACCEPT
 rule nat POSTROUTING -s "$net" -o "$wan" -m comment --comment "$unit" -j MASQUERADE
-if [ "$op" = down ]; then unlink "/run/$unit.wan"; fi
+@INGRESS@if [ "$op" = down ]; then unlink "/run/$unit.wan"; fi
