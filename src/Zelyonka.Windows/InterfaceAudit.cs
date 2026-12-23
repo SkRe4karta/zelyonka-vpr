@@ -216,6 +216,9 @@ internal sealed partial class MainWindow
         Click("Проверить");
         Expect("no batch can start in a preview window", app.operation == null && !app.session.Busy &&
             app.measurements.Count == 0 && app.modal.Visibility != Visibility.Visible);
+        Expect("configs follow unpinned subscriptions", Walk<Button>(app.body)
+            .Select(AutomationProperties.GetName).Where(x => x.StartsWith("Источник · ", StringComparison.Ordinal))
+            .Last() == "Источник · Конфигурации");
         Click("Закрепить подписку");
         using (var menu = app.BuildTrayMenu())
         {

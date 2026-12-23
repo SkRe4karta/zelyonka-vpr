@@ -432,9 +432,8 @@ internal sealed partial class MainWindow
                     if (chosen) chip.Loaded += (_, _) => chip.BringIntoView();
                     row.AddViews(chip.MarginOf(0, 0, 6, 0));
                 }
-                foreach (var feed in feeds.Where(s => s.Favorite)) AddSource(feed);
+                foreach (var feed in feeds) AddSource(feed);
                 AddSource(null);
-                foreach (var feed in feeds.Where(s => !s.Favorite)) AddSource(feed);
                 var selected = feeds.FirstOrDefault(s => s.Id == filterSource);
                 if (selected == null) { selector.Child = sources; return; }
                 var star = IconButton(selected.Favorite ? "starOn" : "star",
