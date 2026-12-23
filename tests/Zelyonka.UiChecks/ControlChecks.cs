@@ -1,0 +1,95 @@
+using System.Windows;
+using System.Windows.Automation;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Media;
+using Zelyonka.Core;
+using Zelyonka.Windows;
+
+namespace Zelyonka.UiChecks;
+
+internal static class ControlChecks
+{
+    internal static IEnumerable<FrameworkElement> Elements(DependencyObject root)
+    {
+        if (root is UIElement { Visibility: not Visibility.Visible }) yield break;
+        if (root is FrameworkElement element) yield return element;
+        for (int i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
+            foreach (var child in Elements(VisualTreeHelper.GetChild(root, i)))
+                yield return child;
+    }
+
+    internal static void VerifyControls(FrameworkElement root, string scene)
+    {
+        foreach (var item in Elements(root))
+        {
+            if (item is Button or CheckBox or TextBox or PasswordBox or ComboBox)
+            {
+                if (string.IsNullOrWhiteSpace(AutomationProperties.GetName(item)) &&
+                    item is not ContentControl { Content: string { Length: > 0 } })
+                    throw new InvalidOperationException($"{scene} {item.GetType().Name} has no accessible name.");
+
+                if (LayoutInformation.GetLayoutClip(item) is { } clip &&
+                    (item.RenderSize.Width - clip.Bounds.Width > 1 || item.RenderSize.Height - clip.Bounds.Height > 1))
+                    throw new InvalidOperationException($"{scene} {item.GetType().Name} clipped {item.RenderSize} vs {clip.Bounds.Size}.");
+            }
+        }
+    }
+
+    internal static void VerifyStyle()
+    {
+        foreach (var theme in new[] { Theme.Dark, Theme.Light })
+        {
+            Ui.ApplyTheme(theme);
+            if (!SystemParameters.HighContrast)
+            {
+                foreach (string background in new[] { "Surface", "Panel", "Raised", "Soft", "Tint" })
+                {
+                    foreach (string foreground in new[] { "Ink", "Muted", "Hint", "Accent" })
+                        Contrast(foreground, background, 4.5);
+                    foreach (string control in new[] { "Disabled", "Toggle", "Ring", "InputLine" })
+                        Contrast(control, background, 3);
+                }
+                Contrast("Danger", "DangerTint", 4.5);
+                Contrast("Warn", "WarnTint", 4.5);
+                Contrast("Over", "Solid", 4.5);
+                Contrast("White", "Disabled", 3);
+                Contrast("White", "Toggle", 3);
+            }
+            var icon = Elements(Ui.Icon("power")).OfType<System.Windows.Shapes.Path>().Single();
+            var second = Elements(Ui.Icon("power", 30, "Accent")).OfType<System.Windows.Shapes.Path>().Single();
+            if (!icon.Data.IsFrozen || !ReferenceEquals(icon.Data, second.Data) || icon.Stroke == second.Stroke && !SystemParameters.HighContrast)
+                throw new InvalidOperationException("Icon geometry should be shared without retaining its theme or size.");
+
+            const string label = "Настроить обновление и проверить соединение";
+            var action = Ui.ActionButton(label, () => { }, "node");
+            var button = Ui.Btn(label);
+            var toggle = Ui.Switch(label, false);
+            var chooser = Ui.Select(0, label);
+            var field = Ui.Box();
+            var items = Ui.V(action, button, toggle, chooser, Ui.Field("Подписка", field, "Подсказка"));
+            items.Measure(new Size(164, double.PositiveInfinity));
+            items.Arrange(new Rect(0, 0, 164, items.DesiredSize.Height));
+            items.UpdateLayout();
+            if (new Control[] { action, button, toggle, chooser }.Any(c => c.ActualHeight <= 40))
+                throw new InvalidOperationException("Long captions need to wrap in constrained space.");
+            if (button.FocusVisualStyle == null || toggle.FocusVisualStyle == null ||
+                AutomationProperties.GetName(field) != "Подписка" || AutomationProperties.GetHelpText(field) != "Подсказка")
+                throw new InvalidOperationException("Keyboard or accessible labelling styles are missing.");
+        }
+    }
+
+    private static void Contrast(string text, string background, double minimum)
+    {
+        static double Linear(byte value)
+        {
+            double channel = value / 255d;
+            return channel <= .04045 ? channel / 12.92 : Math.Pow((channel + .055) / 1.055, 2.4);
+        }
+        static double Luminance(Color color) => .2126 * Linear(color.R) + .7152 * Linear(color.G) + .0722 * Linear(color.B);
+        double a = Luminance(Ui.Ink(text).Color), b = Luminance(Ui.Ink(background).Color);
+        double ratio = (Math.Max(a, b) + .05) / (Math.Min(a, b) + .05);
+        if (ratio < minimum)
+            throw new InvalidOperationException($"Insufficient contrast for {text} on {background}, ratio {ratio:F2}.");
+    }
+}

@@ -47,6 +47,12 @@ internal static class Program
         var app = new App();
         app.InitializeComponent();
         app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
+        try { ControlChecks.VerifyStyle(); }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine($"FAIL visual styles: {ex}");
+            return 1;
+        }
         int count = 0;
         foreach (var scene in Scenes())
             foreach (int percent in new[] { 100, 125, 150, 200 })
@@ -81,6 +87,7 @@ internal static class Program
             root.Measure(bounds.Size);
             root.Arrange(bounds);
             root.UpdateLayout();
+            ControlChecks.VerifyControls(root, scene.Name);
             // Layout rounding can move each edge by half a physical pixel.
             if (VisualTreeHelper.GetDpi(root).DpiScaleX != scale ||
                 Math.Abs(bounds.Width - root.RenderSize.Width) * scale > .501 ||
