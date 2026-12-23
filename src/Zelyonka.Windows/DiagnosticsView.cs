@@ -13,6 +13,8 @@ internal sealed record ComponentInfo(string File, string Name, string Version)
 {
     internal static readonly ComponentInfo[] All = [
         new(CoreKit.Xray,"Xray-core","26.11.9"),
+        new(CoreKit.SingBox,"sing-box · TUN","1.14.10"),
+        new(CoreKit.Tun2Proxy,"tun2proxy · TUN","0.8.10"),
         new(CoreKit.Awg,"AmneziaWG","3.1.20261116"),
         new(CoreKit.Rtc,"olcRTC","0.18.0"),
         new(CoreKit.Guest,"Телемост + WireGuard","1 · Windows x64"),

@@ -59,6 +59,7 @@ foreach ($id in $expected.Keys) {
 }
 & "$PSScriptRoot\Build-Telemost.ps1" -Output $stage
 & "$PSScriptRoot\Collect-GoNotices.ps1" -Cores $stage
+& "$PSScriptRoot\Prepare-Tun.ps1" -Output $stage
 Copy-Item -Path "$stage\*" -Destination $Output -Force
 Copy-Item -LiteralPath "$path\zv-verify.exe" -Destination (Join-Path $Output '..\zv-verify.exe') -Force
 Copy-Item -LiteralPath "$path\zv-pair.exe" -Destination (Join-Path $Output '..\zv-pair.exe') -Force
