@@ -105,7 +105,7 @@ internal sealed class Laptop
     }
 
     private string Root => "$d=Join-Path $HOME '" + directory + "'; $z=Join-Path $d 'client.zip';" +
-        @"$exe=Join-Path $d 'zelenoglasska-win-x64\zelenoglasska.exe';";
+        @"$exe=Join-Path $d 'Zelyonka-VPR\Zelyonka-VPR.exe';";
     private async Task Upload(string part, CancellationToken ct)
     {
         string trusted = Path.GetTempFileName();

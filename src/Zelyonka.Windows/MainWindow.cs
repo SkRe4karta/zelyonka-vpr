@@ -48,7 +48,7 @@ internal sealed partial class MainWindow : Window
         tab = Pref.LastTab;
         trayLastTab = Pref.LastProtocolTab is >= 0 and < 3 ? Pref.LastProtocolTab : 0;
         ApplyTheme(Pref.Theme);
-        Title = demo ? "zelenoglasska · Демо" : store?.IsLab == true ? "zelenoglasska · Стенд" : "zelenoglasska";
+        Title = demo ? ClientProduct.Title + " · Демо" : store?.IsLab == true ? ClientProduct.Title + " · Стенд" : ClientProduct.Title;
         FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI");
         FontSize = 14;
         Foreground = Ink();
@@ -137,7 +137,7 @@ internal sealed partial class MainWindow : Window
     {
         tray = new Forms.NotifyIcon
         {
-            Text = "zelenoglasska",
+            Text = ClientProduct.Title,
             Visible = true,
             Icon = System.Drawing.Icon.ExtractAssociatedIcon(Environment.ProcessPath!) ?? System.Drawing.SystemIcons.Application
         };
@@ -169,7 +169,7 @@ internal sealed partial class MainWindow : Window
             if (Pref.ShowNotifications && !trayTipShown)
             {
                 trayTipShown = true;
-                tray.ShowBalloonTip(2000, "zelenoglasska", "Клиент остался в трее. Для завершения выберите «Выход».", Forms.ToolTipIcon.Info);
+                tray.ShowBalloonTip(2000, ClientProduct.Title, "Клиент остался в трее. Для завершения выберите «Выход».", Forms.ToolTipIcon.Info);
             }
             return;
         }
@@ -345,7 +345,7 @@ internal sealed partial class MainWindow : Window
     }
     private void RenderChrome()
     {
-        var title = H(Icon("logo", 23, "Accent"), Gap(11), Txt(vault?.IsLab == true ? "zelenoglasska · Стенд" : "zelenoglasska",
+        var title = H(Icon("logo", 23, "Accent"), Gap(11), Txt(vault?.IsLab == true ? ClientProduct.Title + " · Стенд" : ClientProduct.Title,
             vault?.IsLab == true && !Wide ? 14 : 16.5, "Ink", true));
         if (DeveloperMode)
         {
@@ -422,7 +422,7 @@ internal sealed partial class MainWindow : Window
             return;
         Safe(() =>
         {
-            var start = new System.Diagnostics.ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, "zelenoglasska.exe")) { UseShellExecute = false };
+            var start = new System.Diagnostics.ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, ClientProduct.Executable)) { UseShellExecute = false };
             start.ArgumentList.Add("--demo");
             using var child = System.Diagnostics.Process.Start(start);
         });

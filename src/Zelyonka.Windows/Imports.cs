@@ -6,7 +6,7 @@ namespace Zelyonka.Windows;
 
 internal sealed partial class MainWindow
 {
-    private static readonly string[] UserAgents = ["zelyonka-vpr/0.1", "v2rayN/7.16.0", "Happ/3.0", "V2RayNG/1.10.0"];
+    private static readonly string[] UserAgents = [ClientProduct.Agent, "v2rayN/7.16.0", "Happ/3.0", "V2RayNG/1.10.0"];
     private void AddProfile(int index)
     {
         if (index == 0)

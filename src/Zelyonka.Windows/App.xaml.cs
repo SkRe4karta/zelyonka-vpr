@@ -71,7 +71,7 @@ public partial class App : Application
                 if (startup) { Shutdown(0); return; }
                 if (lab)
                 {
-                    MessageBox.Show("Перед открытием стенда закройте запущенный клиент через Ctrl+Q.", "zelenoglasska");
+                    MessageBox.Show("Перед открытием стенда закройте запущенный клиент через Ctrl+Q.", ClientProduct.Title);
                     Shutdown(1);
                     return;
                 }
@@ -89,10 +89,10 @@ public partial class App : Application
             catch (Exception err)
             {
                 if (!File.Exists(store.Backup) || MessageBox.Show(Feedback.Explain(err) + "\n\nВосстановить предыдущую зашифрованную копию?",
-                    "zelenoglasska", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes)
+                    ClientProduct.Title, MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes)
                 {
                     if (!File.Exists(store.Backup))
-                        MessageBox.Show(Feedback.Explain(err), "zelenoglasska");
+                        MessageBox.Show(Feedback.Explain(err), ClientProduct.Title);
                     Shutdown(2);
                     return;
                 }
@@ -112,7 +112,7 @@ public partial class App : Application
         catch (Exception ex)
         {
             if (!diagnostic)
-                MessageBox.Show(Feedback.Explain(ex), "zelenoglasska", MessageBoxButton.OK, MessageBoxImage.Error);
+                MessageBox.Show(Feedback.Explain(ex), ClientProduct.Title, MessageBoxButton.OK, MessageBoxImage.Error);
             Shutdown(1);
         }
     }

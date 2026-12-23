@@ -33,7 +33,7 @@ internal sealed partial class MainWindow
             ResizeMode = ResizeMode.NoResize,
             WindowStartupLocation = WindowStartupLocation.Manual,
             SizeToContent = SizeToContent.Height,
-            Title = "zelenoglasska",
+            Title = ClientProduct.Title,
             Width = 328,
             ShowInTaskbar = false,
             Topmost = !Previewing,
@@ -234,7 +234,7 @@ internal sealed partial class MainWindow
         var clock = Txt("", 12, "Muted", true);
         var status = Txt(model.Status, 12, running ? "Accent" : "Muted", true);
         status.MaxWidth = 141;
-        var top = Between(H(Icon("logo", 17, "Accent"), Gap(7), Txt("zelenoglasska", 14, "Ink", true)),
+        var top = Between(H(Icon("logo", 17, "Accent"), Gap(7), Txt(ClientProduct.Title, 14, "Ink", true)),
             status).MarginOf(9, 6, 9, 11);
         var body = V(top);
         var downRate = Txt("—", 15, "Accent", true);

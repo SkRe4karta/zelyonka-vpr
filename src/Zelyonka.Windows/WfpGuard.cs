@@ -24,7 +24,7 @@ internal sealed partial class WfpGuard : IDisposable
     private nint engine;
     internal ulong DnsBlockV4 { get; private set; }
     private readonly List<ulong> adapterIds = [];
-    private readonly nint label = Marshal.StringToHGlobalUni("zelenoglasska");
+    private readonly nint label = Marshal.StringToHGlobalUni(ClientProduct.Title);
     private bool disposed;
 
     internal static bool LayoutValid => Environment.Is64BitProcess && Marshal.SizeOf<Session>() == 72 &&

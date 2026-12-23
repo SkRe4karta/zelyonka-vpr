@@ -338,7 +338,7 @@ public sealed class Subscription
     {
         get; set;
     }
-    public string UserAgent { get; set; } = "zelyonka-vpr/0.1";
+    public string UserAgent { get; set; } = ClientProduct.Agent;
     public string Filter { get; set; } = "";
     public string? PendingPolicy
     {

@@ -132,14 +132,14 @@ internal sealed partial class MainWindow
         if (pages.Count == 0 && tab < 3)
             RenderBody();
         if (tray != null)
-            tray.Text = "zelenoglasska · " + status;
+            tray.Text = ClientProduct.Title + " · " + status;
         if (state.Stage == ConnectionStage.Running && Pref.MinimizeOnConnect)
             WindowState = WindowState.Minimized;
         if (state.Error is { } problem)
         {
             Toast(problem, true);
             if (Pref.ShowNotifications && tray != null)
-                tray.ShowBalloonTip(4000, "zelenoglasska", problem, Forms.ToolTipIcon.Warning);
+                tray.ShowBalloonTip(4000, ClientProduct.Title, problem, Forms.ToolTipIcon.Warning);
         }
         if (state.Stage == ConnectionStage.Failed && !IsVisible)
             Reveal();

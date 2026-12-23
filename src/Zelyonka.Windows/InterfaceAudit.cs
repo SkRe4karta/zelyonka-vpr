@@ -278,8 +278,8 @@ internal sealed partial class MainWindow
         launch.Settings.ConnectAtLaunch = true;
         Expect("startup uses quoted path and the exact selected profile",
             StartupProfile(launch) == launchProfile &&
-            StartupCommand(@"C:\Program Files\zelenoglasska\zelenoglasska.exe", true) ==
-                "\"C:\\Program Files\\zelenoglasska\\zelenoglasska.exe\" --startup --stand");
+            StartupCommand(@"C:\Program Files\Zelyonka-VPR\Zelyonka-VPR.exe", true) ==
+                "\"C:\\Program Files\\Zelyonka-VPR\\Zelyonka-VPR.exe\" --startup --stand");
         launchProfile.Archived = true;
         Expect("no auto substitution for an archived profile", StartupProfile(launch) == null);
         Expect("source actions and network probes on dashboard",

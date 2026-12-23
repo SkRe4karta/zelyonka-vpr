@@ -12,8 +12,8 @@ internal sealed partial class MainWindow
     internal static string StartupCommand(string executable, bool stand)
     {
         if (!Path.IsPathFullyQualified(executable) || executable.Contains('"') ||
-            !string.Equals(Path.GetFileName(executable), "zelenoglasska.exe", StringComparison.OrdinalIgnoreCase))
-            throw new ClientException("Для автозапуска откройте zelenoglasska.exe из папки приложения.");
+            !string.Equals(Path.GetFileName(executable), ClientProduct.Executable, StringComparison.OrdinalIgnoreCase))
+            throw new ClientException("Для автозапуска откройте Zelyonka-VPR.exe из папки приложения.");
         var line = "\"" + executable + "\" --startup" + (stand ? " --stand" : "");
         if (line.Length > 260)
             throw new ClientException("Для автозапуска переместите приложение в папку с более коротким путём.");
@@ -58,7 +58,7 @@ internal sealed partial class MainWindow
                 RenderBody();
             }
             if (!registered && current != null)
-                Confirm("Сменить автозапуск?", "В Windows уже есть запись zelenoglasska. Заменить её этой копией клиента?", "Заменить", Apply);
+                Confirm("Сменить автозапуск?", "В Windows уже есть запись автозапуска. Заменить её этой копией клиента?", "Заменить", Apply);
             else Apply();
         });
 
