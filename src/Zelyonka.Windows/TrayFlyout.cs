@@ -36,7 +36,9 @@ internal sealed partial class MainWindow
             Title = "zelenoglasska",
             Width = 328,
             ShowInTaskbar = false,
-            Topmost = true,
+            Topmost = !Previewing,
+            ShowActivated = !Previewing,
+            Opacity = Previewing ? 0 : 1,
             UseLayoutRounding = true,
             SnapsToDevicePixels = true,
             Background = Ink("Surface"),
@@ -158,7 +160,7 @@ internal sealed partial class MainWindow
         tick();
         popup.Show();
         if (closing) return;
-        popup.Activate();
+        if (!Previewing) popup.Activate();
         timer.Start();
     }
 
@@ -170,6 +172,15 @@ internal sealed partial class MainWindow
 
     [DllImport("user32.dll")]
     private static extern bool SetWindowPos(IntPtr window, IntPtr insertAfter, int x, int y, int width, int height, uint flags);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct TrayRect
+    {
+        internal int Left, Top, Right, Bottom;
+    }
+
+    [DllImport("user32.dll", EntryPoint = "GetWindowRect")]
+    private static extern bool GetTrayBounds(IntPtr handle, out TrayRect bounds);
 
     private static Button TrayRow(TrayAction row, Action<TrayAction> choose)
     {

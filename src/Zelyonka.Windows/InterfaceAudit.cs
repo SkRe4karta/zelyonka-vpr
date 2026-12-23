@@ -588,6 +588,17 @@ internal sealed partial class MainWindow
         app.Width = 868;
         Dispatch();
         Expect("live resize restores the profile list", app.Wide && app.Pref.Expanded && app.Data.Pick(2)?.Id == restored.Selected[2]);
+        app.Hide();
+        var area = System.Windows.Forms.Screen.PrimaryScreen!.WorkingArea;
+        var nearTray = new System.Drawing.Point(area.Right - 48, area.Bottom + 8);
+        app.OpenTrayWindow(nearTray);
+        Dispatch();
+        var menuWindow = app.trayWindow!;
+        var hwnd = new System.Windows.Interop.WindowInteropHelper(menuWindow).Handle;
+        Expect("tray opens next to the click with the main window hidden",
+            GetTrayBounds(hwnd, out var actual) && Math.Abs(actual.Right - nearTray.X) <= 1 &&
+            Math.Abs(actual.Bottom - area.Bottom + 4) <= 1);
+        menuWindow.Close();
         app.ClosingViaShortcut();
         Dispatch();
         Expect("closing demo window releases timers and cancels work", !app.IsVisible && app.lifetime.IsCancellationRequested &&
