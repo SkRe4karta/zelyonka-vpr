@@ -18,7 +18,7 @@ internal static class Preview
         {
             var state = Sample(sample);
             state.Settings = new Preferences { Expanded = wide, Theme = theme, LastTab = tab, Advanced = true };
-            var win = new MainWindow(state, null, sample && name is not ("telemost" or "meeting" or "developer" or "server" or "service" or "import"));
+            var win = new MainWindow(state, null, sample && name is not ("telemost" or "meeting" or "developer" or "server" or "add-vps" or "service" or "import"));
             if (width.HasValue)
                 win.Width = width.Value;
             if (height.HasValue)
@@ -54,6 +54,13 @@ internal static class Preview
         Capture("table-min", false, Theme.Dark, 0, navigate: w => w.PreviewServers("FI", table: true), width: 408, height: 536);
         Capture("panorama-min", false, Theme.Dark, 0, navigate: w => w.PreviewServers("FI"), width: 408, height: 536);
         Capture("table-mid", true, Theme.Dark, 0, navigate: w => w.PreviewServers("FI", table: true), width: 700, height: 536);
+        Capture("cabinet-min", false, Theme.Dark, 3, navigate: w => w.OpenDemoCabinet(), width: 408, height: 536);
+        Capture("cabinet-large", true, Theme.Light, 3, navigate: w => w.OpenDemoCabinet(), width: 1600, height: 900);
+        Capture("member-min", false, Theme.Light, 3, navigate: w =>
+        {
+            w.OpenDemoCabinet();
+            w.OpenMember(w.Data.Servers[0].Id);
+        }, width: 408, height: 536);
         Capture("options", false, Theme.Light, 3);
         foreach (var scene in MainWindow.Scenes())
             Capture(scene.Name, scene.Wide, scene.Dark ? Theme.Dark : Theme.Light, scene.Tab, true, scene.Show);

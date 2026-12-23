@@ -651,6 +651,83 @@ internal sealed partial class MainWindow
             Region(new Profile { Name = "Неизвестный сервер" }) == "" &&
             Region(new Profile { City = "Амстердам" }) == "NL" &&
             Regions.Keys.Select(WaveField.Phase).Distinct().Count() == Regions.Count);
+        // Use the live WPF visual tree throughout. Do not rebuild pages to simulate a resize.
+        view = (FrameworkElement)app.Content;
+        void ResizeEditor(double width, double height)
+        {
+            app.Width = width;
+            app.Height = height;
+            Dispatch();
+        }
+        bool FillsEditor()
+        {
+            var banner = Walk<WaveField>(app.body).Single();
+            var scroll = Walk<ScrollViewer>(app.body).First();
+            return Math.Abs(banner.ActualWidth - app.body.ActualWidth) < 2 &&
+                Math.Abs(banner.TranslatePoint(new Point(), app.body).X) < 2 &&
+                Math.Abs(scroll.ActualWidth - app.body.ActualWidth) < 2 && scroll.ScrollableWidth < 1;
+        }
+        Point Position(FrameworkElement element) => element.TranslatePoint(new Point(), app.body);
+        ResizeEditor(1120, 810);
+        app.OpenDemoCabinet();
+        Dispatch();
+        var alex = Find<Button>(v => AutomationProperties.GetName(v) == "Алексей");
+        var maria = Find<Button>(v => AutomationProperties.GetName(v) == "Мария");
+        Expect("wide VPS header and content fill the window and user cards share a row",
+            FillsEditor() && Position(maria).X > Position(alex).X + alex.ActualWidth &&
+            Math.Abs(Position(maria).Y - Position(alex).Y) < 2);
+        ResizeEditor(408, 536);
+        Expect("the narrow cabinet stacks the same user cards",
+            FillsEditor() && Math.Abs(Position(maria).X - Position(alex).X) < 2 &&
+            Position(maria).Y > Position(alex).Y + alex.ActualHeight);
+        Click("Протоколы");
+        ResizeEditor(1120, 810);
+        var services = Walk<Button>(app.body).Where(b => AutomationProperties.GetName(b) == "Установить ещё одну службу").ToArray();
+        Expect("the three server protocols fit on one row",
+            FillsEditor() && services.Length == 3 && Position(services[2]).X > Position(services[0]).X + 500 &&
+            Math.Abs(Position(services[2]).Y - Position(services[0]).Y) < 2);
+        Click("Пользователи");
+        Click("Добавить");
+        Dispatch();
+        var userName = Find<TextBox>(v => AutomationProperties.GetName(v) == "Имя пользователя");
+        var userLimit = Find<TextBox>(v => AutomationProperties.GetName(v) == "Лимит, ГиБ");
+        var userUntil = Find<TextBox>(v => AutomationProperties.GetName(v) == "Действует по");
+        var userProtocol = Find<ComboBox>(v => AutomationProperties.GetName(v) == "Протокол");
+        var create = Find<Button>(v => AutomationProperties.GetName(v) == "Создать пользователя");
+        userName.Text = "Валерия";
+        userLimit.Text = "25";
+        userUntil.Text = "31.12.2031";
+        userProtocol.SelectedIndex = 1;
+        Dispatch();
+        Expect("new user form spans the page and splits identity and limits",
+            FillsEditor() && Position(userLimit).X > Position(userName).X + userName.ActualWidth &&
+            Math.Abs(Position(userLimit).Y - Position(userName).Y) < 2);
+        ResizeEditor(520, 720);
+        Expect("compact user form puts access below identity and keeps short fields together",
+            FillsEditor() && Position(userLimit).Y > Position(userName).Y &&
+            Math.Abs(Position(userUntil).Y - Position(userLimit).Y) < 2 &&
+            Position(userUntil).Y + userUntil.ActualHeight < Position(create).Y);
+        ResizeEditor(408, 536);
+        Expect("minimum size keeps the submit action visible and the editor scrollable",
+            FillsEditor() && Walk<ScrollViewer>(app.body).First().ScrollableHeight > 0 &&
+            Position(create).Y > 0 && Position(create).Y + create.ActualHeight <= app.body.ActualHeight + 1);
+        ResizeEditor(1600, 900);
+        Expect("restoring a large window preserves the input controls, draft, protocol and server",
+            FillsEditor() && Position(userLimit).X > Position(userName).X + userName.ActualWidth &&
+            Walk<TextBox>(app.body).Contains(userName) && userName.Text == "Валерия" &&
+            userLimit.Text == "25" && userUntil.Text == "31.12.2031" &&
+            userProtocol.SelectedIndex == 1 && app.Data.Users.Count == 3 && app.operation == null);
+        app.Back();
+        Dispatch();
+        Click("Адрес и вход по SSH");
+        Dispatch();
+        var address = Find<TextBox>(v => AutomationProperties.GetName(v) == "IP или домен VPS");
+        address.Text = "192.0.2.89";
+        ResizeEditor(408, 536);
+        ResizeEditor(1120, 810);
+        Expect("resizing VPS access keeps the unsaved address in the editor",
+            FillsEditor() && Walk<TextBox>(app.body).Contains(address) && address.Text == "192.0.2.89" &&
+            app.Data.Servers[0].Address != address.Text && app.operation == null);
         app.ClosingViaShortcut();
         Dispatch();
         Expect("closing demo window releases timers and cancels work", !app.IsVisible && app.lifetime.IsCancellationRequested &&
