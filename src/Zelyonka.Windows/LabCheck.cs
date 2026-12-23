@@ -110,7 +110,8 @@ internal static class LabCheck
             }
             bool transfer = args is ["--lab-transfer", _, "guest" or "selected-guest"];
             bool loss = args is ["--lab-loss", _, "guest"];
-            bool adapter = transfer || loss || recovery || endurance || continuity ||
+            bool web = args is ["--lab-web", _, "wg" or "awg"];
+            bool adapter = web || transfer || loss || recovery || endurance || continuity ||
                 args is ["--lab-adapter", _, "wg" or "awg" or "rtc" or "guest" or "xray"];
             if (args is not ["--lab-check", _, _] && signals == null && !adapter) return failure;
             Profile profile;
@@ -175,10 +176,15 @@ internal static class LabCheck
             if (adapter)
             {
                 profile.Access = AccessMode.Adapter;
+                if (web)
+                {
+                    profile.Driver = TunDriver.Xray;
+                    profile.WireWebCompatibility = true;
+                }
                 var lab = new SessionRequest(profile,
-                    new Preferences { AllowLan = true, AutoReconnect = recovery || continuity, UseIPv6 = false },
+                    new Preferences { AllowLan = true, AutoReconnect = recovery || continuity, UseIPv6 = web },
                     new RoutingPolicy { Mode = TrafficMode.All, OnFailure = FailPolicy.Selective }, false, guestWire);
-                return await LabAdapter.Test(lab, address, ct, transfer, loss, endurance, recovery, continuity);
+                return await LabAdapter.Test(lab, address, ct, transfer, loss, endurance, recovery, continuity, web: web);
             }
             var kit = new CoreKit(Path.Combine(AppContext.BaseDirectory, "cores"));
             var local = TransportHost.NewBridge(0);

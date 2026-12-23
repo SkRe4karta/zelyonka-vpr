@@ -15,7 +15,7 @@ internal static class LabAdapter
 
     internal static async Task<int> Test(SessionRequest request, string address, CancellationToken outer,
         bool transfer = false, bool loss = false, bool endurance = false, bool recovery = false,
-        bool continuity = false, bool selected = false)
+        bool continuity = false, bool selected = false, bool web = false)
     {
         var profile = request.Profile;
         using var log = TextWriter.Synchronized(new StreamWriter(Console.OpenStandardOutput(), new UTF8Encoding(false)) { AutoFlush = true });
@@ -189,7 +189,28 @@ internal static class LabAdapter
                     log.WriteLine($"dns={Convert.ToInt32(resolved)} stable={Convert.ToInt32(stable)}");
                     if (exitOk && resolved && stable)
                     {
-                        if (!transfer && !loss && !endurance && !recovery && !continuity) result = 0;
+                        if (web)
+                        {
+                            result = 63;
+                            using var http = new HttpClient(new SocketsHttpHandler
+                            {
+                                UseProxy = false, UseCookies = false, AllowAutoRedirect = false
+                            }) { Timeout = TimeSpan.FromSeconds(15) };
+                            async Task<bool> Google(string path, HttpStatusCode expected)
+                            {
+                                using var query = new HttpRequestMessage(HttpMethod.Get, "https://www.google.com/" + path)
+                                {
+                                    Version = HttpVersion.Version30, VersionPolicy = HttpVersionPolicy.RequestVersionOrLower
+                                };
+                                using var response = await http.SendAsync(query, HttpCompletionOption.ResponseHeadersRead, end.Token);
+                                log.WriteLine($"google={(int)response.StatusCode} http={response.Version}");
+                                return response.StatusCode == expected && response.Version.Major is 1 or 2 &&
+                                    Route("1.1.1.1") == index && Route("9.9.9.9") == index && !run.IsCompleted && failure == null;
+                            }
+                            if (await Google("generate_204", HttpStatusCode.NoContent) &&
+                                await Google("", HttpStatusCode.OK)) result = 0;
+                        }
+                        else if (!transfer && !loss && !endurance && !recovery && !continuity) result = 0;
                         else
                         {
                             bool Routed() => Route("1.1.1.1") == index && Route("9.9.9.9") == index &&
