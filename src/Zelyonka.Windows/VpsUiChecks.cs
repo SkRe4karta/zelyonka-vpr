@@ -55,6 +55,14 @@ internal sealed partial class MainWindow
         {
             app.ShowCabinet(host.Id);
             NoPrompt("cabinet");
+            int calls = 0;
+            for (int i = 0; i < 2; i++)
+                app.UseHost(host, resume: (verified, _) =>
+                {
+                    if (verified.Id == host.Id) calls++;
+                });
+            Expect(calls == 2, "repeat operations should reuse the verified profile immediately");
+            NoPrompt("repeated SSH actions");
             Click(app.body, "Добавить");
             NoPrompt("add member");
             Expect(Controls<TextBox>(app.body).Any(t => AutomationProperties.GetName(t) == "Имя пользователя"),
@@ -70,6 +78,9 @@ internal sealed partial class MainWindow
             Click(app.body, "Забыть");
             Click(app.modal, "Забыть");
             Expect(!ssh.Has(host), "forgotten login is still on disk");
+            SingleLogin();
+            app.Back();
+            Click(app.body, "Сохранить вход SSH");
             SingleLogin();
             app.Back();
 
