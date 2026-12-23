@@ -58,6 +58,12 @@ static partial class Checks
     }
     public static int Main(string[] args)
     {
+        if (args is ["--transport-matrix", string transportKit, string fixture])
+        {
+            CheckTransportMatrix(new CoreKit(transportKit), fixture);
+            Console.WriteLine($"{ok} passed, {failed} failed");
+            return failed == 0 ? 0 : 1;
+        }
         if (args is ["--hy2-loopback", string kit])
         {
             foreach (bool masked in new[] { false, true })

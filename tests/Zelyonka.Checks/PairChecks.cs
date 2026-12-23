@@ -8,6 +8,19 @@ using Zelyonka.Core;
 
 static partial class Checks
 {
+    static string ReadPeerConfig(byte[] package)
+    {
+        using var reader = new TarReader(new MemoryStream(package));
+        while (reader.GetNextEntry() is { } file)
+        {
+            if (file.Name != "config")
+                continue;
+            using var data = new StreamReader(file.DataStream!, Encoding.UTF8);
+            return data.ReadToEnd();
+        }
+        throw new InvalidDataException();
+    }
+
     // Tests consume both outputs of the real installer, but never start a system service.
     static void CheckWirePair(CoreKit kit, string verifier)
     {
@@ -28,23 +41,11 @@ static partial class Checks
                     var bytes = plan.Package(kit, new HostReport());
                     try
                     {
-                        string? server = null;
-                        using (var reader = new TarReader(new MemoryStream(bytes)))
-                        {
-                            while (reader.GetNextEntry() is { } file)
-                            {
-                                if (file.Name != "config")
-                                    continue;
-                                using var data = new StreamReader(file.DataStream!, Encoding.UTF8);
-                                server = data.ReadToEnd();
-                                break;
-                            }
-                        }
-                        Expect(server != null);
+                        var server = ReadPeerConfig(bytes);
                         if (awg20)
                         {
                             var settings = WireConfig.Parse(plan.Profile.Payload).AmneziaOptions();
-                            var common = server!.Split('\n').Where(line => line.Length > 0 &&
+                            var common = server.Split('\n').Where(line => line.Length > 0 &&
                                 line.Split('=', 2)[0] is not ("private_key" or "listen_port" or "public_key" or "preshared_key" or "allowed_ip"));
                             Expect(common.SequenceEqual(settings));
                             Expect(client!["amnezia"]!.AsArray().Select(s => s!.GetValue<string>()).SequenceEqual(settings));
