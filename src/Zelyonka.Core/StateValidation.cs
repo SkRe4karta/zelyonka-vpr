@@ -52,6 +52,8 @@ public static class StateValidation
                     throw Invalid();
                 if (offer.Dns.Length != 0)
                     Validate.Dns(string.Join(",", offer.Dns));
+                if (offer.DnsHttps != null)
+                    _ = DnsPlan.HttpsEndpoint(offer.DnsHttps, true);
                 foreach (var rule in offer.Items)
                 {
                     if (rule == null || !Enum.IsDefined(rule.Action) || rule.Kind == RuleKind.Application)

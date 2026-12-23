@@ -67,6 +67,8 @@ public static class PolicyReview
         if (items.Count == 0)
             return "Нет выбранных профилей.";
         var message = new StringBuilder();
+        if (proposal.DnsHttps != null)
+            message.AppendLine($"DNS over HTTPS для профилей без собственного DoH — {items.Count(x => x.DnsHttps == "")}. Уже настроенные DoH останутся без изменений.");
         if (proposal.Dns.Length > 0)
         {
             var before = items.Where(p => p.DnsHttps == "").Select(p => p.Dns == "" ? state.Settings.DefaultDns : p.Dns)
@@ -114,7 +116,12 @@ public static class PolicyReview
         var plans = new Dictionary<RoutingPolicy, PolicyEdit>();
         foreach (var target in targets)
         {
-            if (servers != null && target.DnsHttps == "")
+            if (dns && proposal.DnsHttps != null && target.DnsHttps == "")
+            {
+                target.DnsHttps = DnsPlan.HttpsEndpoint(proposal.DnsHttps, state.Settings.UseIPv6);
+                DnsPlan.Check(target, state.Settings);
+            }
+            else if (servers != null && target.DnsHttps == "")
             {
                 target.Dns = servers;
                 DnsPlan.Check(target, state.Settings);

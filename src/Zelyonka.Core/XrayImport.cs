@@ -26,13 +26,16 @@ public sealed class ImportResult
 public sealed class PolicyProposal
 {
     public string[] Dns { get; set; } = [];
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? DnsHttps { get; set; }
     public List<RouteRule> Items { get; set; } = [];
     public int Unsupported
     {
         get; set;
     }
     public string Summary() => string.Join(Environment.NewLine,
-        (Dns.Length > 0 ? new[] { "DNS → " + string.Join(", ", Dns) } : [])
+        (DnsHttps != null ? new[] { "DNS over HTTPS → " + DnsHttps } :
+            Dns.Length > 0 ? new[] { "DNS → " + string.Join(", ", Dns) } : [])
         .Concat(Items.Select(r => $"{r.Value}{(r.Kind == RuleKind.DomainTree ? " и поддомены" : "")} → " + (r.Action switch { PathChoice.Block => "Блокировать", PathChoice.Direct => "Напрямую", _ => "VPN" })))
         .Concat(Unsupported > 0 ? new[] { $"Пропущено несовместимых условий — {Unsupported}" } : []));
 }
@@ -172,10 +175,34 @@ public static partial class XrayImport
             var ips = new List<string>();
             foreach (var n in servers)
             {
-                if (n is JsonValue && IPAddress.TryParse(n.ToString(), out var ip) && Networks.IsPublic(ip))
-                    ips.Add(ip.ToString());
-                else
-                    proposal.Unsupported++;
+                string address = n switch
+                {
+                    JsonValue value when value.TryGetValue<string>(out string? text) => text,
+                    JsonObject entry when entry.All(x => x.Key == "address" ||
+                        x.Key == "port" && x.Value?.ToString() == "53") => Str(entry, "address"),
+                    _ => ""
+                };
+                if (IPAddress.TryParse(address, out var ip) && Networks.IsPublic(ip))
+                {
+                    if (!ips.Contains(ip.ToString()) && ips.Count < 8) ips.Add(ip.ToString());
+                    else if (!ips.Contains(ip.ToString())) proposal.Unsupported++;
+                    continue;
+                }
+                if (servers.Count == 1 && (n is not JsonObject obj || obj["port"] == null) &&
+                    address.EndsWith("/dns-query", StringComparison.Ordinal))
+                {
+                    try
+                    {
+                        var url = DnsPlan.HttpsEndpoint(address, true);
+                        if (new Uri(url).AbsolutePath == "/dns-query")
+                        {
+                            proposal.DnsHttps = url;
+                            continue;
+                        }
+                    }
+                    catch (ClientException) { }
+                }
+                proposal.Unsupported++;
             }
             proposal.Dns = ips.Distinct().Take(8).ToArray();
         }
