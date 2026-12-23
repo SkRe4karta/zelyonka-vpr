@@ -275,6 +275,19 @@ internal sealed partial class MainWindow
         launch.Profiles.Add(launchProfile);
         launch.Selected[0] = launchProfile.Id;
         Expect("startup is opt in", StartupProfile(launch) == null);
+        Expect("invalid switches cannot open the normal vault",
+            App.ValidLaunch([]) && App.ValidLaunch(["--startup", "--stand"]) && App.ValidLaunch(["--demo-vps"]) &&
+            !App.ValidLaunch(["--broker"]) && !App.ValidLaunch(["--audit"]) && !App.ValidLaunch(["--startup", "unknown"]));
+        using (var closed = new SessionController())
+        {
+            closed.Dispose();
+            try
+            {
+                closed.Start(new SessionRequest(launchProfile, launch.Settings, launch.Rules, true));
+                throw new InvalidOperationException("Disposed controller accepted a new session");
+            }
+            catch (ObjectDisposedException) { Expect("disposed session cannot restart", !closed.Busy); }
+        }
         launch.Settings.ConnectAtLaunch = true;
         Expect("startup uses quoted path and the exact selected profile",
             StartupProfile(launch) == launchProfile &&

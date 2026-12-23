@@ -86,8 +86,9 @@ internal static class ChannelIdentity
         if (!GetNamedPipeServerProcessId(pipe.SafePipeHandle, out uint pid))
             return false;
         using var owner = Process.GetProcessById((int)pid);
+        using var current = Process.GetCurrentProcess();
         string? path = owner.MainModule?.FileName;
-        return path != null && Environment.ProcessPath != null && owner.SessionId == Process.GetCurrentProcess().SessionId &&
+        return path != null && Environment.ProcessPath != null && owner.SessionId == current.SessionId &&
             string.Equals(path, Environment.ProcessPath, StringComparison.OrdinalIgnoreCase) &&
             Path.GetFileName(path).Equals(ClientProduct.Executable, StringComparison.OrdinalIgnoreCase);
     }
@@ -126,9 +127,13 @@ internal static class Broker
         if (length is < 1 or > 4_194_304)
             return 5;
         var packet = new byte[length];
-        await channel.ReadExactlyAsync(packet, handshake.Token);
-        var request = ProfileVault.Decrypt<SessionRequest>(packet);
-        CryptographicOperations.ZeroMemory(packet);
+        SessionRequest request;
+        try
+        {
+            await channel.ReadExactlyAsync(packet, handshake.Token);
+            request = ProfileVault.Decrypt<SessionRequest>(packet);
+        }
+        finally { CryptographicOperations.ZeroMemory(packet); }
         using var shutdown = new CancellationTokenSource();
         var cancel = shutdown.Token;
         using var output = new StreamWriter(channel, Utf8, 4096, true) { AutoFlush = true };

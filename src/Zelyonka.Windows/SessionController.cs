@@ -19,6 +19,7 @@ internal sealed class SessionController : IDisposable
     private readonly object gate = new();
     private CancellationTokenSource? active;
     private Task? pending;
+    private bool disposed;
     // IPC runs on the pool. Publish all related values in a single reference
     // so the UI never reads a torn Guid or a half-updated DateTimeOffset.
     private volatile SessionStatus current = new(ConnectionStage.Idle, "Отключено");
@@ -33,6 +34,7 @@ internal sealed class SessionController : IDisposable
     {
         lock (gate)
         {
+            ObjectDisposedException.ThrowIf(disposed, this);
             if (active != null)
                 throw new ClientException("Уже есть активное подключение.");
             active = new CancellationTokenSource();
@@ -108,11 +110,13 @@ internal sealed class SessionController : IDisposable
 
     internal static async Task<SessionReply> Exchange(SessionRequest data, Action<SessionReply> report, CancellationToken cancel)
     {
+        cancel.ThrowIfCancellationRequested();
         var name = Guid.NewGuid().ToString("N");
         using var pipe = new NamedPipeServerStream("zv-session-" + name, PipeDirection.InOut, 1, PipeTransmissionMode.Byte,
             PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly, 8192, 8192);
+        using var identity = System.Security.Principal.WindowsIdentity.GetCurrent();
         bool elevated = data.Profile.Access == AccessMode.Adapter && !data.Audit &&
-            !new System.Security.Principal.WindowsPrincipal(System.Security.Principal.WindowsIdentity.GetCurrent())
+            !new System.Security.Principal.WindowsPrincipal(identity)
                 .IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator);
         var start = new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, ClientProduct.Executable))
         {
@@ -131,7 +135,10 @@ internal sealed class SessionController : IDisposable
         {
             var wait = pipe.WaitForConnectionAsync(handshake.Token);
             if (await Task.WhenAny(wait, broker.WaitForExitAsync(handshake.Token)) != wait)
+            {
+                handshake.Token.ThrowIfCancellationRequested();
                 throw new ClientException("Помощник не смог открыть защищённый канал. Запустите Zelyonka-VPR.exe от своей учётной записи.");
+            }
             await wait;
             if (!ChannelIdentity.ClientIs(pipe, broker.Id))
                 throw new ClientException("Идентификатор помощника не совпал.");
@@ -148,21 +155,19 @@ internal sealed class SessionController : IDisposable
             }
             finally { CryptographicOperations.ZeroMemory(packet); }
             using var reader = new StreamReader(pipe, new UTF8Encoding(false, true), false, 4096, true);
+            using var exitTimeout = new CancellationTokenSource();
+            // A cancellation can be raised on the WPF dispatcher while the
+            // helper is busy. Never perform synchronous pipe I/O on that thread.
+            async Task RequestStop()
+            {
+                try { await pipe.WriteAsync(new byte[1], exitTimeout.Token).ConfigureAwait(false); }
+                catch (Exception ex) when (ex is IOException or OperationCanceledException or InvalidOperationException) { }
+            }
             using var stop = cancel.Register(() =>
             {
-                try
-                {
-                    if (pipe.IsConnected)
-                    {
-                        pipe.WriteByte(0);
-                        pipe.Flush();
-                    }
-                }
-                catch (IOException) { }
-                catch (ObjectDisposedException) { }
+                exitTimeout.CancelAfter(TimeSpan.FromSeconds(15));
+                _ = RequestStop();
             });
-            using var exitTimeout = new CancellationTokenSource();
-            using var timeout = cancel.Register(() => exitTimeout.CancelAfter(TimeSpan.FromSeconds(15)));
             while (await reader.ReadLineAsync(exitTimeout.Token) is { } line)
             {
                 if (line.Length > 4096)
@@ -176,6 +181,10 @@ internal sealed class SessionController : IDisposable
             if (cancel.IsCancellationRequested)
                 return new(ConnectionStage.Idle, "Отключено");
             throw new ClientException("Помощник подключения завершил работу. Проверьте параметры сети.");
+        }
+        catch (OperationCanceledException) when (!cancel.IsCancellationRequested && handshake.IsCancellationRequested)
+        {
+            throw new ClientException("Превышено время ожидания помощника подключения.");
         }
         finally
         {
@@ -195,6 +204,11 @@ internal sealed class SessionController : IDisposable
     }
     public void Dispose()
     {
+        lock (gate)
+        {
+            if (disposed) return;
+            disposed = true;
+        }
         Stop();
         try
         {

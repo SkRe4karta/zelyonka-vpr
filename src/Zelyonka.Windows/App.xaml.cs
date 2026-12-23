@@ -9,12 +9,14 @@ public partial class App : Application
     private EventWaitHandle? activate;
     private RegisteredWaitHandle? registration;
     private bool ownsMutex;
-    private static string Suffix => WindowsIdentity.GetCurrent().User!.Value;
+    internal static bool ValidLaunch(string[] args) => args is [] or ["--startup"] or ["--stand"]
+        or ["--startup", "--stand"] or ["--lab", _] or ["--demo"] or ["--demo-vps"];
     protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
         CultureInfoSetup();
         bool diagnostic = e.Args is ["--snapshots", _] or ["--audit", _] or ["--loopback-check", _];
+        bool interactive = ValidLaunch(e.Args);
         try
         {
             if (e.Args.Length > 0 && e.Args[0].StartsWith("--lab-", StringComparison.Ordinal))
@@ -43,11 +45,14 @@ public partial class App : Application
                 catch (Exception err)
                 {
                     if (Directory.Exists(e.Args[1]))
-                        File.WriteAllText(Path.Combine(e.Args[1], "failure.log"), err.ToString());
+                        File.WriteAllText(Path.Combine(e.Args[1], "failure.log"), err.GetType().Name + "\n" + err.StackTrace);
                     Shutdown(1);
                 }
                 return;
             }
+            // A malformed diagnostic, broker or lab argument must never open
+            // the interactive vault or restore an existing window.
+            if (!interactive) { Shutdown(64); return; }
             if (e.Args is ["--demo"] or ["--demo-vps"])
             {
                 var demo = Preview.Demo();
@@ -58,14 +63,12 @@ public partial class App : Application
                 return;
             }
             bool startup = e.Args is ["--startup"] or ["--startup", "--stand"];
-            if (e.Args.FirstOrDefault() == "--startup" && !startup)
-                throw new ClientException("Неверные параметры автозапуска.");
             bool stand = e.Args is ["--stand"] or ["--startup", "--stand"];
             bool lab = stand || e.Args is ["--lab", _];
-            if (e.Args.FirstOrDefault() == "--lab" && !lab)
-                throw new ClientException("Укажите IPv4-адрес стенда.");
-            mutex = new Mutex(true, @"Local\zelyonka-vpr-" + Suffix, out ownsMutex);
-            activate = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\zelyonka-open-" + Suffix);
+            using var identity = WindowsIdentity.GetCurrent();
+            var suffix = identity.User!.Value;
+            mutex = new Mutex(true, @"Local\zelyonka-vpr-" + suffix, out ownsMutex);
+            activate = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\zelyonka-open-" + suffix);
             if (!ownsMutex)
             {
                 if (startup) { Shutdown(0); return; }
@@ -112,7 +115,7 @@ public partial class App : Application
         }
         catch (Exception ex)
         {
-            if (!diagnostic)
+            if (interactive && e.Args.FirstOrDefault() != "--startup")
                 MessageBox.Show(Feedback.Explain(ex), ClientProduct.Title, MessageBoxButton.OK, MessageBoxImage.Error);
             Shutdown(1);
         }
