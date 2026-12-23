@@ -96,7 +96,7 @@ internal static class Setup
             relative.IndexOfAny(new[] {'\\', ':', '\0'}) < 0);
         foreach (var part in relative.Split('/'))
             Check(part.Length > 0 && part != "." && part != ".." && part.TrimEnd(' ', '.') == part);
-        var file = Path.GetFullPath(Path.Combine(directory, relative));
+        var file = Path.GetFullPath(Path.Combine(directory, relative.Replace('/', Path.DirectorySeparatorChar)));
         Check(file.StartsWith(Path.GetFullPath(directory) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase));
         return file;
     }
@@ -131,6 +131,11 @@ internal static class Setup
 
     static void Install(string destination)
     {
+        // Use the extended namespace only after normalising a fully qualified
+        // directory. The regular path remains available to the Windows shell.
+        string full = Path.GetFullPath(destination);
+        Check(full.Length > 3 && full[1] == ':' && full[2] == Path.DirectorySeparatorChar);
+        destination = @"\\?\" + full;
         using (var embedded = Assembly.GetExecutingAssembly().GetManifestResourceStream("payload.zip"))
         {
             Check(embedded != null && Hash(embedded) == Package.ArchiveHash);

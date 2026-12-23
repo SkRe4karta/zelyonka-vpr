@@ -132,7 +132,8 @@ try {
         $before[$pair.Key]=[Environment]::GetEnvironmentVariable($pair.Key)
         [Environment]::SetEnvironmentVariable($pair.Key,$pair.Value)
     }
-    $testInstall = Join-Path "$repo/artifacts" ("install-" + [guid]::NewGuid().ToString("N").Substring(0,12))
+    # Include spaces, Cyrillic and deep nesting to exercise the longest licence name.
+    $testInstall = Join-Path $work 'install-test/проверка установки Windows'
     & "$PSScriptRoot/Invoke-IsolatedCheck.ps1" -Executable $installer -Mode '--verify-package' -OutputDirectory $testInstall
     Confirm-Tree "$testInstall/Zelyonka-VPR/$display"
     foreach ($folder in "$unpack/Zelyonka-VPR","$testInstall/Zelyonka-VPR/$display") {
