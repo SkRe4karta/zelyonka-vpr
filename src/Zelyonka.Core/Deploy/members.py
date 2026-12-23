@@ -26,6 +26,7 @@ LEGACY = {
 # these exact builds, only on an RTC write. Wire services keep their code.
 BROKEN_RTC_METER = "0af9586305a9cf17879d467818570bae23dbaa34817e633c41b1170c75e089d1"
 PRE_PIN_RTC_METER = "f3aa224a472d4aa10955b86c046d2964860de8e93e48490828562584eb8f9f34"
+RC1_RTC_METER = "598217bc35b441da6a4f397bbfa58c5bd64a698af805151a9eaabac94109e9d5"
 
 
 def require(condition, code=40):
@@ -51,7 +52,7 @@ def verify_engine():
 
 
 def previous_meter(value):
-    return value in (BROKEN_RTC_METER, PRE_PIN_RTC_METER)
+    return value in (BROKEN_RTC_METER, PRE_PIN_RTC_METER, RC1_RTC_METER)
 
 
 def write(path, data, mode=None):
@@ -335,6 +336,26 @@ def reload_ring(path, service):
         return False
 
 
+def room_counters(service, port):
+    # A provider rejoin can temporarily close /stats. Retry only transport
+    # errors, validating the listener owner on every attempt. A broken response
+    # or unverified accounting must still suspend access. Never charge a new
+    # instance's counters to the previous service invocation.
+    deadline = time.monotonic() + 3
+    for attempt in range(7):
+        generation = run("systemctl", "show", "-p", "InvocationID", "--value", service).stdout.decode().strip()
+        require(generation)
+        try:
+            snapshot = stats(port)
+            if run("systemctl", "show", "-p", "InvocationID", "--value", service).stdout.decode().strip() != generation:
+                raise OSError()
+            return generation, snapshot
+        except (OSError, http.client.HTTPException):
+            if attempt == 6 or time.monotonic() >= deadline or not active(service):
+                raise
+            time.sleep(0.5)
+
+
 def meeting(users):
     config = meeting_config(users)
     service = unit + ".service"
@@ -348,9 +369,7 @@ def meeting(users):
     if previous:
         require((root / "room.applied").read_text() == digest(file.read_bytes() + ring.read_bytes()))
         port = int(previous["stats"]["listen"].split(":")[1])
-        generation = run("systemctl", "show", "-p", "InvocationID", "--value", service).stdout.decode().strip()
-        require(generation)
-        counters = stats(port)
+        generation, counters = room_counters(service, port)
         for u in users:
             bucket = counters.get(digest(bytes.fromhex(u["key"]))[:16], {})
             charge(u, bucket.get("up", 0) + bucket.get("down", 0), generation)

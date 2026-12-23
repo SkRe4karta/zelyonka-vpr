@@ -206,6 +206,9 @@ static partial class Checks
                 {
                     Expect(files["config"].Contains(opt.Meeting.Key) && files.ContainsKey("engine") && !files.ContainsKey("network"));
                     Expect(files["unit"].Contains("DynamicUser=yes") && !files["unit"].Contains(opt.Meeting.Key));
+                    Expect(files["unit"].Contains("After=network-online.target") &&
+                        files["unit"].Contains("Restart=always\nRestartSec=5\n") &&
+                        files["unit"].Contains("TimeoutStopSec=10s") && files["unit"].Contains("WantedBy=multi-user.target"));
                 }
                 else
                 {

@@ -255,8 +255,10 @@ public sealed class ProvisionPlan
                 ProtectSystem=strict
                 ProtectHome=yes
                 PrivateDevices=yes
-                Restart=on-failure
-                RestartSec=10
+                Restart={(Profile.Rtc!.Guest ? "on-failure" : "always")}
+                RestartSec={(Profile.Rtc.Guest ? 10 : 5)}
+                KillSignal=SIGTERM
+                TimeoutStopSec=10s
                 """,
             "awg" => $"""
                 Type=simple

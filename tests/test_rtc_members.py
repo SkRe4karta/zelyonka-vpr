@@ -348,6 +348,29 @@ class RoomTest(unittest.TestCase):
         self.assertEqual(self.starts, 0)
         self.assertFalse(self.dropin.exists())
 
+    def test_temporary_stats_gap_keeps_room_and_counts_usage_once(self):
+        key = "b" * 64
+        self.request(key)
+        bucket = {self.m.digest(bytes.fromhex(key))[:16]: {"up": 20, "down": 12}}
+        self.m.stats.side_effect = [OSError(), OSError(), bucket, bucket]
+        self.m.sync(None)
+        self.m.sync(None)
+        self.assertEqual(self.starts, 1)
+        self.assertTrue(self.dropin.exists())
+        self.assertFalse((self.m.root / "meter.failed").exists())
+        member = json.loads((self.m.root / "members.json").read_bytes())[0]
+        self.assertTrue(member["applied"])
+        self.assertEqual(member["used"], 32)
+
+    def test_malformed_stats_suspend_access_without_retry(self):
+        self.request("b" * 64)
+        self.m.stats.reset_mock()
+        self.m.stats.side_effect = ValueError()
+        with self.assertRaises(ValueError):
+            self.m.sync(None)
+        self.assertEqual(self.m.stats.call_count, 1)
+        self.assertFalse(self.dropin.exists())
+
     def test_meter_failure_leaves_only_owner(self):
         self.request("b" * 64)
         self.m.stats.side_effect = OSError()
