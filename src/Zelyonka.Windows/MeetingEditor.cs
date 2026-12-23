@@ -26,10 +26,28 @@ internal sealed partial class MainWindow
         var key = Secret(options.Key, 64);
         var newKey = IconButton("refresh", "Создать новый ключ", () => Confirm("Заменить ключ?",
             "После замены ключа обновите обе стороны подключения.", "Заменить", () => key.Password = RtcConfig.NewKey()), "Accent", 19);
-        var manual = V(Field("Ссылка участника или ID", ProtectedImport(room)).MarginOf(0, 0, 0, 4), roomHelp, Gap(12));
+        var copyRoom = IconButton("copy", "Скопировать ссылку на встречу", () => Safe(() =>
+        {
+            var provider = (ServiceKind)service.SelectedIndex;
+            var id = RtcConfig.NormalizeRoom(provider, room.Text);
+            string link = provider switch
+            {
+                ServiceKind.Telemost => "https://telemost.yandex.ru/j/" + id,
+                ServiceKind.WbStream => "https://stream.wb.ru/meet/" + id,
+                _ => id
+            };
+            CopyPrivateLink(link, "Ссылка на встречу скопирована на 60 секунд.");
+        }));
+        copyRoom.IsEnabled = room.Text.Length > 0;
+        room.TextChanged += (_, _) => copyRoom.IsEnabled = room.Text.Length > 0;
+        var manual = V(Field("Ссылка участника или ID", Between(ProtectedImport(room), copyRoom.MarginOf(6, 0, 0, 0))).MarginOf(0, 0, 0, 4), roomHelp, Gap(12));
         var created = Detail("Создастся встреча без комнаты ожидания. Присоединиться сможет любой, у кого есть ссылка.", "Warn");
         var automatic = demo ? V(Note("В этом окне можно попробовать создать профиль с вымышленным ID встречи. Вход в Яндекс и создание встречи отключены."), Gap(12)) : V(Field("Client ID приложения Яндекс OAuth", linkId, "Для приложения нужно право " + Telemost.Scope + "."),
-            Detail("Адрес возврата"), Box(Telemost.Callback).ReadOnlyField().MarginOf(0, 5, 0, 10), created, Gap(10));
+            Detail("Адрес возврата"), Between(Box(Telemost.Callback).ReadOnlyField().MarginOf(0, 5, 0, 5),
+                IconButton("copy", "Скопировать адрес возврата", () => Safe(() =>
+                    CopyPrivateLink(Telemost.Callback, "Адрес возврата скопирован на 60 секунд."))).MarginOf(6, 0, 0, 0)),
+            Detail("Оставьте этот адрес. При регистрации приложения в Яндекс OAuth укажите его целиком, включая последний слеш. Для готовой встречи OAuth не нужен."),
+            Gap(10), created, Gap(10));
         Action? refreshMeeting = null;
         void ManualMeeting()
         {
@@ -146,8 +164,8 @@ internal sealed partial class MainWindow
             roomHelp.Text = service.SelectedIndex switch
             {
                 0 => "Например, https://telemost.yandex.ru/j/… . Ссылка на трансляцию не подходит.",
-                1 => "Ссылка вида https://meet.example.org/room",
-                _ => "Укажите ID комнаты WB Stream."
+                  1 => "Jitsi Meet можно развернуть самостоятельно. Вставьте полную ссылку, например https://meet.example.org/room.",
+                  _ => "Вставьте ID комнаты или ссылку https://stream.wb.ru/meet/… . Для WB Stream используйте VP8 или SEI."
             };
             bool install = old == null && role.SelectedIndex == 0;
             keyHint.Text = install ? "Сгенерирован отдельный ключ. Установщик настроит обе стороны." :

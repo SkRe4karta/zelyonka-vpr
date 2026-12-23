@@ -363,6 +363,7 @@ internal sealed partial class MainWindow
         var filter = Box(sub.Filter);
         var agent = Box(sub.UserAgent);
         var fields = V(Field("Название", title), Field("Ссылка HTTPS", url, "Путь и токен скрыты. Замена адреса применяется при следующем обновлении."),
+            ActionButton("Скопировать ссылку HTTPS", () => Safe(() => CopySubscription(url.Password)), "copy", "soft"), Gap(12),
             auto, Gap(13), Field("Период обновления, ч", delay, "Обновляется, когда открыт клиент и нет активного сеанса." +
                 (sub.SuggestedRefreshHours is { } h ? $" Провайдер рекомендует интервал {h} ч." : "")),
             Field("Фильтр названий", filter), AgentChoice(agent),
