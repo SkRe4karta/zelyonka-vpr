@@ -22,7 +22,7 @@ internal sealed class TransportHost : IAsyncDisposable
     private readonly MeetingSignals signals = new();
     private Task? observations;
     private int meetingPort;
-    private int proxyPort;
+    private readonly List<ListenerOwner.Binding> listeners = [];
     private readonly CoreKit kit;
     private readonly LabSignals? metrics;
     private readonly List<Task> collectors = [];
@@ -49,7 +49,7 @@ internal sealed class TransportHost : IAsyncDisposable
             info.Environment["ZV_TELEMOST_RECOVERY_DOH"] = "1";
         if (uplink != 0 && name == CoreKit.Guest)
             info.Environment["ZV_TELEMOST_UPLINK"] = uplink.ToString(System.Globalization.CultureInfo.InvariantCulture);
-        info.CreateNoWindow = false;
+        // Keep the core's console private and invisible, including in an SSH session.
         info.WindowStyle = ProcessWindowStyle.Hidden;
         var child = Process.Start(info) ?? throw new ClientException("Ядро не запустилось.");
         if (!AssignProcessToJobObject(job, child.SafeHandle))
@@ -92,8 +92,14 @@ internal sealed class TransportHost : IAsyncDisposable
             reservation.ExclusiveAddressUse = true;
             reservation.Start(1);
             int port = ((IPEndPoint)reservation.LocalEndpoint).Port;
-            if (port != except)
-                return LocalBridge.Ephemeral(port);
+            if (port == except) continue;
+            // Windows allocates ephemeral TCP and UDP ports independently.
+            // A TCP-only reservation can leave a newly chosen port unusable
+            // for the proxy's companion UDP listener.
+            using var udp = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp) { ExclusiveAddressUse = true };
+            try { udp.Bind(new IPEndPoint(IPAddress.Loopback, port)); }
+            catch (SocketException e) when (e.SocketErrorCode is SocketError.AddressAlreadyInUse or SocketError.AccessDenied) { continue; }
+            return LocalBridge.Ephemeral(port);
         }
         throw new ClientException("Нет доступного локального порта для olcRTC.");
     }
@@ -112,6 +118,7 @@ internal sealed class TransportHost : IAsyncDisposable
     internal async Task StartRtc(Profile profile, LocalBridge bridge, CancellationToken cancel, Profile? wire = null, int reserved = 0,
         bool recoveryDns = false, uint uplink = 0)
     {
+        cancel.ThrowIfCancellationRequested();
         var options = profile.Rtc ?? throw new ClientException("Проверьте параметры встречи.");
         LocalBridge socks = bridge;
         (Profile Profile, string Json)? inner = null;
@@ -128,6 +135,8 @@ internal sealed class TransportHost : IAsyncDisposable
         using var pipe = new NamedPipeServerStream(name, PipeDirection.Out, 1, PipeTransmissionMode.Byte,
             PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly, 0, 8192);
         var process = StartCore(CoreKit.MeetingFile(profile), recoveryDns, uplink, @"\\.\pipe\" + name);
+        meetingPort = bridge.Port;
+        listeners.Add(new(meetingPort, process.Id));
         if (uplink == 0) process.StandardInput.Close();
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancel);
         timeout.CancelAfter(TimeSpan.FromSeconds(15));
@@ -151,7 +160,6 @@ internal sealed class TransportHost : IAsyncDisposable
         {
             throw new ClientException("Ядро не прочитало параметры встречи.");
         }
-        meetingPort = bridge.Port;
         await RequireReady(() => ListenerOwner.IsReady(bridge.Port, process.Id), TimeSpan.FromSeconds(70),
             options.Guest ? "Второй гость Телемоста не ответил. Сверьте ключ, встречу и службу на VPS." :
             "Не удалось открыть канал olcRTC. Проверьте встречу и сервер.", cancel);
@@ -174,6 +182,7 @@ internal sealed class TransportHost : IAsyncDisposable
 
     internal async Task StartXray(Profile profile, string json, int port, CancellationToken cancel, AlternateTun? capture = null)
     {
+        cancel.ThrowIfCancellationRequested();
         bool adapter = profile.Access == AccessMode.Adapter;
         if (profile.SeparateTun != (capture != null))
             throw new ClientException("Для этого режима TUN нужен запуск из главного окна.");
@@ -186,14 +195,18 @@ internal sealed class TransportHost : IAsyncDisposable
         else
             RequirePort(port);
         if (capture != null) RequirePort(capture.Socks.Port);
+        cancel.ThrowIfCancellationRequested();
         var child = Start(CoreKit.EngineFile(profile.Engine), "run", "-format", "json", "-config", "stdin:");
+        // Even cancellation while sending stdin must wait for our listener
+        // to disappear before a reconnect can safely reuse this port.
+        int proxyPort = capture?.Socks.Port ?? (adapter ? 0 : port);
+        if (proxyPort != 0) listeners.Add(new(proxyPort, child.Id));
         await child.StandardInput.WriteAsync(json.AsMemory(), cancel);
         child.StandardInput.Close();
         if (capture != null)
         {
-            proxyPort = capture.Socks.Port;
             await RequireReady(() => ListenerOwner.IsReady(proxyPort, child.Id), TimeSpan.FromSeconds(15),
-                "Не удалось запустить внутренний SOCKS5 для TUN.", cancel);
+                "Не удалось запустить внутренний SOCKS5 для TUN.", cancel, localListener: true);
             if (capture.SingBoxConfig is { } config)
             {
                 var sing = Start(CoreKit.SingBox, "run", "-c", "stdin");
@@ -207,9 +220,8 @@ internal sealed class TransportHost : IAsyncDisposable
             }
         }
         await RequireReady(() => adapter ? FindAdapter(profile.TunnelName)?.OperationalStatus == OperationalStatus.Up : ListenerOwner.IsReady(port, child.Id),
-            TimeSpan.FromSeconds(30), adapter ? "Не удалось запустить TUN. Проверьте права и Wintun." : "Не удалось создать локальный прокси.", cancel);
-        if (!adapter)
-            proxyPort = port;
+            TimeSpan.FromSeconds(30), adapter ? "Не удалось запустить TUN. Проверьте права и Wintun." : "Не удалось создать локальный прокси.",
+            cancel, localListener: !adapter);
     }
     [DllImport("iphlpapi.dll")]
     private static extern uint GetBestInterface(uint address, out uint index);
@@ -245,40 +257,50 @@ internal sealed class TransportHost : IAsyncDisposable
             await Task.WhenAny(observations, Task.Delay(1000, cancel));
         signals.RequireLive();
     }
-    private async Task RequireReady(Func<bool> ready, TimeSpan timeout, string error, CancellationToken cancel)
+    private async Task RequireReady(Func<bool> ready, TimeSpan timeout, string error, CancellationToken cancel, bool localListener = false)
     {
         var clock = Stopwatch.StartNew();
+        // Local SOCKS listeners generally bind within tens of milliseconds.
+        // Keep the longer stability window for devices and remote meetings.
+        int backoff = localListener ? 15 : 170;
         while (!Exited && clock.Elapsed < timeout)
         {
             cancel.ThrowIfCancellationRequested();
             signals.RequireLive();
             if (ready())
             {
-                await Task.Delay(320, cancel);
+                await Task.Delay(localListener ? 80 : 320, cancel);
                 signals.RequireLive();
                 if (!Exited && ready())
+                {
+                    cancel.ThrowIfCancellationRequested();
                     return;
+                }
             }
-            await Task.Delay(170, cancel);
+            await Task.Delay(backoff, cancel);
+            backoff = Math.Min(170, backoff * 2);
         }
+        cancel.ThrowIfCancellationRequested();
         await CheckMeetingExit(cancel);
         throw new ClientException(error);
     }
     internal async Task Supervise(Profile profile, CancellationToken cancel, Func<bool, Task>? changed = null)
     {
         int lost = 0, bridgeLost = 0;
+        var expected = listeners.ToArray();
         bool reconnecting = false;
         while (!Exited)
         {
             await Task.Delay(1100, cancel);
+            if (Exited) break;
+            bridgeLost = ListenerOwner.AreReady(expected) ? 0 : bridgeLost + 1;
+            if (bridgeLost >= 3)
+                throw new ClientException(meeting != null ? "Локальный канал olcRTC закрылся." : "Локальный прокси остановлен.");
             if (meeting != null)
             {
                 signals.RequireLive();
                 if (meeting.HasExited)
                     break;
-                bridgeLost = ListenerOwner.IsReady(meetingPort, meeting.Id) ? 0 : bridgeLost + 1;
-                if (bridgeLost >= 3)
-                    throw new ClientException("Локальный канал olcRTC закрылся.");
                 bool repair = signals.Phase == MeetingPhase.Recovering;
                 if (repair != reconnecting && changed != null)
                     await changed(repair);
@@ -305,9 +327,10 @@ internal sealed class TransportHost : IAsyncDisposable
                 {
                     if (child.HasExited)
                         continue;
-                    InterruptOnlyThisConsole(child);
+                    if (!InterruptOnlyThisConsole(child))
+                        continue; // No signal was sent. The private job below owns termination.
                     using var timeout = new CancellationTokenSource(3500);
-                    await child.WaitForExitAsync(timeout.Token);
+                    await child.WaitForExitAsync(timeout.Token).ConfigureAwait(false);
                 }
                 catch (Exception e) when (e is OperationCanceledException or InvalidOperationException or System.ComponentModel.Win32Exception) { }
             }
@@ -328,7 +351,7 @@ internal sealed class TransportHost : IAsyncDisposable
                 }
                 // On Windows a listening socket can disappear slightly later
                 // than its process. Never kill a process that reused the port.
-                await ListenerOwner.WaitForRelease(proxyPort, meetingPort, stop.Token).ConfigureAwait(false);
+                await ListenerOwner.WaitForRelease(listeners.Select(binding => binding.Port).ToArray(), stop.Token).ConfigureAwait(false);
                 if (collectors.Count > 0) await Task.WhenAll(collectors).WaitAsync(stop.Token).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
@@ -344,19 +367,43 @@ internal sealed class TransportHost : IAsyncDisposable
             }
         }
     }
-    private static void InterruptOnlyThisConsole(Process child)
+    private delegate bool ControlHandler(uint control);
+    // A null handler sets an inheritable process flag. Subsequent cores would
+    // then ignore Ctrl+C and reach the forced-shutdown timeout on every retry.
+    // A registered callback is local to this process and its attached console.
+    private static readonly ManualResetEventSlim InterruptReceived = new();
+    private static readonly ControlHandler IgnoreInterrupt = control =>
     {
-        // Only a private console consisting of the helper and its single child is eligible.
-        if (!AttachConsole((uint)child.Id))
-            return;
-        try
+        if (control != 0) return false;
+        InterruptReceived.Set();
+        return true;
+    };
+    private static readonly Lock ConsoleGate = new();
+    private static bool InterruptOnlyThisConsole(Process child)
+    {
+        lock (ConsoleGate)
         {
-            var processes = new uint[4];
-            if (GetConsoleProcessList(processes, 4) == 2 && processes.Contains((uint)Environment.ProcessId) &&
-                processes.Contains((uint)child.Id) && SetConsoleCtrlHandler(0, true))
-                GenerateConsoleCtrlEvent(0, 0);
+            // Only a private console consisting of this helper and its single
+            // child is eligible. Never signal an inherited or shared console.
+            if (child.HasExited || !AttachConsole((uint)child.Id))
+                return false;
+            try
+            {
+                var processes = new uint[4];
+                if (GetConsoleProcessList(processes, 4) != 2 || !processes.Contains((uint)Environment.ProcessId) ||
+                    !processes.Contains((uint)child.Id) || child.HasExited ||
+                    !SetConsoleCtrlHandler(IgnoreInterrupt, true))
+                    return false;
+                InterruptReceived.Reset();
+                if (!GenerateConsoleCtrlEvent(0, 0))
+                    return false;
+                // Delivery is asynchronous. FreeConsole resets the handler
+                // table, so keep our callback registered until it runs.
+                InterruptReceived.Wait(TimeSpan.FromSeconds(2));
+                return true;
+            }
+            finally { FreeConsole(); }
         }
-        finally { FreeConsole(); }
     }
     [StructLayout(LayoutKind.Sequential)]
     private struct BasicLimits
@@ -374,6 +421,6 @@ internal sealed class TransportHost : IAsyncDisposable
     [DllImport("kernel32.dll")] private static extern bool GenerateConsoleCtrlEvent(uint type, uint group);
     [DllImport("kernel32.dll")] private static extern bool AttachConsole(uint id);
     [DllImport("kernel32.dll")] private static extern bool FreeConsole();
-    [DllImport("kernel32.dll")] private static extern bool SetConsoleCtrlHandler(nint handler, bool add);
+    [DllImport("kernel32.dll")] private static extern bool SetConsoleCtrlHandler(ControlHandler handler, bool add);
     [DllImport("kernel32.dll")] private static extern uint GetConsoleProcessList([Out] uint[] ids, uint count);
 }

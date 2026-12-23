@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <OutputType>WinExe</OutputType>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <StartupObject>Zelyonka.Perf.Program</StartupObject>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/Zelyonka.Windows/Zelyonka.Windows.csproj" />
+    <Using Remove="System.Windows.Forms" />
+    <Using Remove="System.Drawing" />
+    <Using Include="System.IO" />
+    <Using Include="System.Net.Http" />
+    <Using Include="Zelyonka.Core" />
+    <ApplicationDefinition Include="$(BaseIntermediateOutputPath)HeadlessApp.xaml" Link="HeadlessApp.xaml" />
+  </ItemGroup>
+  <!-- WPF requires resources and their root instance to belong to the same assembly.
+       Compile the real styles with a private Application class and no client startup. -->
+  <Target Name="PrepareOfflineResources" BeforeTargets="PrepareForBuild">
+    <PropertyGroup>
+      <Template>$([System.IO.File]::ReadAllText('$(MSBuildProjectDirectory)/../../src/Zelyonka.Windows/App.xaml').Replace('Zelyonka.Windows.App','Zelyonka.Perf.HeadlessApp'))</Template>
+    </PropertyGroup>
+    <WriteLinesToFile File="$(BaseIntermediateOutputPath)HeadlessApp.xaml" Lines="$([MSBuild]::Escape($(Template)))" Overwrite="true" WriteOnlyWhenDifferent="true" Encoding="UTF-8" />
+  </Target>
+</Project>

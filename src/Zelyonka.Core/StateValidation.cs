@@ -6,6 +6,12 @@ namespace Zelyonka.Core;
 // structurally consistent client state before it can replace the active vault.
 public static class StateValidation
 {
+    private static readonly JsonSerializerOptions ProposalOptions = new()
+    {
+        AllowDuplicateProperties = false,
+        RespectNullableAnnotations = true
+    };
+
     private static ClientException Invalid() =>
         new("В копии есть повреждённые или несовместимые настройки. Выберите другую версию.");
 
@@ -28,7 +34,7 @@ public static class StateValidation
         CheckRules(state.Rules);
         var hosts = new HashSet<Guid>();
         var providers = new HashSet<Guid>();
-        var profiles = new HashSet<Guid>();
+        var profiles = new Dictionary<Guid, Profile>(state.Profiles.Count);
         foreach (var host in state.Servers)
         {
             if (host == null || host.Id == Guid.Empty || !hosts.Add(host.Id) || !Enum.IsDefined(host.Login))
@@ -46,8 +52,7 @@ public static class StateValidation
                 SubscriptionPolicy.ValidateOffer(source.Policy, active: true);
             if (source.PendingPolicy == null)
                 continue;
-            var proposals = JsonSerializer.Deserialize<List<PolicyProposal>>(source.PendingPolicy,
-                new JsonSerializerOptions { AllowDuplicateProperties = false, RespectNullableAnnotations = true });
+            var proposals = JsonSerializer.Deserialize<List<PolicyProposal>>(source.PendingPolicy, ProposalOptions);
             if (proposals == null || proposals.Count is < 1 or > 8)
                 throw Invalid();
             foreach (var offer in proposals)
@@ -55,7 +60,7 @@ public static class StateValidation
         }
         foreach (var profile in state.Profiles)
         {
-            if (profile == null || profile.Id == Guid.Empty || !profiles.Add(profile.Id) ||
+            if (profile == null || profile.Id == Guid.Empty || !profiles.TryAdd(profile.Id, profile) ||
                 !Enum.IsDefined(profile.Engine) || !Enum.IsDefined(profile.Access) || !Enum.IsDefined(profile.Driver) ||
                 profile.ServerId is { } server && !hosts.Contains(server) ||
                 profile.SubscriptionId is { } sub && (!providers.Contains(sub) || profile.Engine != Engine.Xray) ||
@@ -102,14 +107,13 @@ public static class StateValidation
             throw Invalid();
         foreach (var user in state.Users)
         {
-            var parent = state.Profiles.SingleOrDefault(p => p.Id == user.Parent);
-            if (parent == null || !parent.Managed || parent.Rtc?.Guest == true)
+            if (!profiles.TryGetValue(user.Parent, out var parent) || !parent.Managed || parent.Rtc?.Guest == true)
                 throw new ClientException("Сначала сохраните профиль VPS, к которому привязаны ключи пользователей.");
             user.Check(parent);
         }
         // An archived or removed profile can leave a stale UI selection.
         foreach (var (tab, id) in state.Selected.ToArray())
-            if (!state.Profiles.Any(p => p.Id == id && p.Tab == tab && !p.Archived))
+            if (!profiles.TryGetValue(id, out var selected) || selected.Tab != tab || selected.Archived)
                 state.Selected.Remove(tab);
     }
 

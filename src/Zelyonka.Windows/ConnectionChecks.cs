@@ -11,17 +11,44 @@ internal sealed partial class MainWindow
     // Never persist traces, IP addresses, timings or credentials.
     private sealed record ProbeResult(string Label, string Message, bool Success = false, bool Skipped = false);
     private readonly Dictionary<(Guid Id, bool Ping), (int Revision, long At, ProbeResult Result)> measurements = [];
+    private const long ProbeLifetimeMs = 300_000;
+    private long nextProbeSweep;
+
+    private void RemoveExpiredProbes(long now)
+    {
+        if (measurements.Count == 0 || now < nextProbeSweep) return;
+        nextProbeSweep = now + 60_000;
+        int before = measurements.Count;
+        foreach (var item in measurements)
+            if (now - item.Value.At >= ProbeLifetimeMs)
+                measurements.Remove(item.Key);
+        if (before >= 128 && measurements.Count < before / 4)
+            measurements.TrimExcess();
+    }
+
+    private static IEnumerable<int[]> ProbeGroups(IReadOnlyList<Profile> targets, bool icmp)
+    {
+        var indices = Enumerable.Range(0, targets.Count);
+        // Only a direct ICMP echo measures the host alone. A proxy or HTTPS
+        // check must use the exact profile, even for an identical address.
+        return icmp
+            ? indices.GroupBy(i => targets[i].Host, StringComparer.OrdinalIgnoreCase).Select(group => group.ToArray())
+            : indices.Select(i => new[] { i });
+    }
 
     private static int ProbeRevision(Profile p) =>
         HashCode.Combine(p.Host, p.Port, p.Payload, p.Rtc?.Room, p.Rtc?.Service, p.Rtc?.Transport, p.Rtc?.Key, p.PendingInstall);
 
     private FrameworkElement? ProbeResults(Profile p)
     {
-        var labels = V();
-        foreach (bool ping in new[] { true, false })
+        if (measurements.Count == 0) return null;
+        StackPanel? labels = null;
+        ReadOnlySpan<bool> kinds = [true, false];
+        foreach (bool ping in kinds)
         {
             if (!measurements.TryGetValue((p.Id, ping), out var saved) ||
-                saved.Revision != ProbeRevision(p) || Environment.TickCount64 - saved.At >= 300_000) continue;
+                saved.Revision != ProbeRevision(p) || Environment.TickCount64 - saved.At >= ProbeLifetimeMs) continue;
+            labels ??= V();
             var result = saved.Result;
             string text = (ping ? "Пинг " : "HTTPS ") + result.Label;
             if (ping && result.Success && result.Label.EndsWith(" мс", StringComparison.Ordinal))
@@ -43,7 +70,7 @@ internal sealed partial class MainWindow
             else labels.AddViews(Txt(text, 12, result.Success ? "Accent" : result.Skipped ? "Muted" : "Warn", true)
                 .Tip(text + " · " + result.Message));
         }
-        return labels.Children.Count == 0 ? null : labels.MarginOf(5, 0, 5, 0);
+        return labels?.MarginOf(5, 0, 5, 0);
     }
 
     private FrameworkElement ProbeActions(int index, bool compactHome = false)
@@ -102,15 +129,19 @@ internal sealed partial class MainWindow
                 };
                 try
                 {
-                    await Parallel.ForEachAsync(Enumerable.Range(0, targets.Count), options, async (i, token) =>
+                    await Parallel.ForEachAsync(ProbeGroups(targets, icmp), options, async (group, token) =>
                     {
-                        token.ThrowIfCancellationRequested();
-                        var p = targets[i];
-                        results[i] = ProbeUnavailable(p, status) ??
-                            await MeasureProfile(state, status, p, ping, icmp, token);
-                        int done = Interlocked.Increment(ref completed);
-                        if (targets.Count < 100 || done % 10 == 0 || done == targets.Count)
-                            progress.Report(done);
+                        ProbeResult? measured = null;
+                        foreach (var i in group)
+                        {
+                            token.ThrowIfCancellationRequested();
+                            var p = targets[i];
+                            results[i] = ProbeUnavailable(p, status) ??
+                                (measured ??= await MeasureProfile(state, status, p, ping, icmp, token));
+                            int done = Interlocked.Increment(ref completed);
+                            if (targets.Count < 100 || done % 10 == 0 || done == targets.Count)
+                                progress.Report(done);
+                        }
                     });
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested) { }

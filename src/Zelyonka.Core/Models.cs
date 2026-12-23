@@ -61,9 +61,19 @@ public sealed class ClientState
     public Dictionary<int, Guid> Selected { get; set; } = [];
     public Profile? Pick(int tab)
     {
-        var list = Profiles.Where(p => p.Tab == tab && !p.Archived);
-        return list.FirstOrDefault(p => p.Id == Selected.GetValueOrDefault(tab)) ??
-            list.OrderByDescending(p => tab == 1 && p.Managed).ThenByDescending(p => p.Favorite).FirstOrDefault();
+        Guid selected = Selected.GetValueOrDefault(tab);
+        Profile? first = null;
+        int best = -1;
+        foreach (var profile in Profiles)
+        {
+            if (profile.Tab != tab || profile.Archived) continue;
+            if (profile.Id == selected) return profile;
+            int priority = (tab == 1 && profile.Managed ? 2 : 0) + (profile.Favorite ? 1 : 0);
+            if (priority <= best) continue;
+            best = priority;
+            first = profile;
+        }
+        return first;
     }
     public void Add(Profile profile)
     {
@@ -72,6 +82,23 @@ public sealed class ClientState
     }
     public RoutingPolicy Policy(Profile p) => SubscriptionPolicy.Resolve(this, p);
     public T Copy<T>(T obj)
+    {
+        if (typeof(T) == typeof(Profile) && obj is Profile profile)
+            return (T)(object)profile.CopyForEdit();
+        if (typeof(T) == typeof(ClientState) && obj is ClientState state && state.Profiles != null)
+        {
+            // A UI edit takes a snapshot of the entire state. Do not encode
+            // thousands of immutable outbound strings (and secrets) to JSON.
+            var shell = (ClientState)state.MemberwiseClone();
+            shell.Profiles = [];
+            var copy = CopyJson(shell);
+            copy.Profiles = state.Profiles.ConvertAll(p => p?.CopyForEdit()!);
+            return (T)(object)copy;
+        }
+        return CopyJson(obj);
+    }
+
+    internal static T CopyJson<T>(T obj)
     {
         var buffer = JsonSerializer.SerializeToUtf8Bytes(obj);
         try
@@ -179,6 +206,13 @@ public sealed class Preferences
 
 public sealed class Profile
 {
+    // Apart from these three optional objects, a Profile holds only value
+    // types and immutable strings. Regression.ValidateClones checks the list.
+    internal Profile CopyForEdit() =>
+        Rtc == null && PendingMeeting == null && CustomRules == null
+            ? (Profile)MemberwiseClone()
+            : ClientState.CopyJson(this);
+
     public Guid Id { get; set; } = Guid.NewGuid();
     public Engine Engine
     {

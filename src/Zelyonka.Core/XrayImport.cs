@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Globalization;
 using System.Net;
 using System.Security.Cryptography;
@@ -62,7 +63,24 @@ public static partial class XrayImport
     private static readonly JsonDocumentOptions Options = new() { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip, MaxDepth = 40, AllowDuplicateProperties = false };
     internal static string Str(JsonNode? n, string key, string fallback = "") =>
         n is JsonObject obj && obj[key] is JsonValue value ? value.ToString() : fallback;
-    internal static string Digest(string text) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
+    internal static string Digest(string text)
+    {
+        int size = Encoding.UTF8.GetByteCount(text);
+        byte[]? rented = null;
+        Span<byte> data = size <= 512 ? stackalloc byte[size] : (rented = ArrayPool<byte>.Shared.Rent(size));
+        Span<byte> digest = stackalloc byte[SHA256.HashSizeInBytes];
+        try
+        {
+            int written = Encoding.UTF8.GetBytes(text, data);
+            SHA256.HashData(data[..written], digest);
+            return Convert.ToHexString(digest);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(data);
+            if (rented != null) ArrayPool<byte>.Shared.Return(rented);
+        }
+    }
 
     public static ImportResult Parse(string input)
     {
@@ -79,7 +97,7 @@ public static partial class XrayImport
         if (raw.Length == 0)
             throw new ClientException("Список серверов пуст.");
         var result = new ImportResult();
-        var seen = new Dictionary<string, Profile>(StringComparer.Ordinal);
+        Dictionary<string, Profile>? seen = null;
         int count = 0;
         void Node(Func<Profile> make)
         {
@@ -88,6 +106,14 @@ public static partial class XrayImport
             try
             {
                 var profile = make();
+                if (result.Profiles.Count == 0)
+                {
+                    // The vault validates one canonical outbound at a time.
+                    // Build the deduplication index only when a second node arrives.
+                    result.Profiles.Add(profile);
+                    return;
+                }
+                seen ??= new(StringComparer.Ordinal) { [result.Profiles[0].Payload] = result.Profiles[0] };
                 if (seen.TryAdd(profile.Payload, profile))
                     result.Profiles.Add(profile);
                 else if (profile.NodeTcpOnly)

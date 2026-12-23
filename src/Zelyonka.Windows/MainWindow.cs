@@ -125,6 +125,8 @@ internal sealed partial class MainWindow : Window
             started = true;
             ConfigureTray();
             pulse.Tick += (_, _) => Tick();
+            IsVisibleChanged += (_, _) => SchedulePulse();
+            StateChanged += (_, _) => SchedulePulse();
             pulse.Start();
             if (session.RecoverProxy())
                 Toast("Восстановлены прежние настройки прокси Windows.");
