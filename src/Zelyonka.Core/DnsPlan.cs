@@ -27,7 +27,21 @@ public static class DnsPlan
     internal static Profile ForLaunch(Profile profile, Preferences settings)
     {
         var dns = NormalizeGlobal(settings.GlobalDns, settings.UseIPv6);
-        if (dns.Length == 0) return profile;
+        if (dns.Length == 0)
+        {
+            // Keep the stock resolver on the same address, but reuse HTTPS
+            // connections for VP8 tunnels. Never override a configured resolver.
+            if (profile is not { Access: AccessMode.Adapter, Engine: Engine.OlcRtc, Driver: TunDriver.Xray,
+                    Rtc: { Service: ServiceKind.Telemost, Transport: RtcTransport.Vp8 } }
+                || Intercept(profile) || !string.IsNullOrWhiteSpace(profile.Dns)
+                || profile.UseTcpDns || settings.DefaultDns != "1.1.1.1, 1.0.0.1")
+                return profile;
+            var meeting = new ClientState().Copy(profile);
+            meeting.LocalResolver = true;
+            meeting.DnsHttps = "https://1.1.1.1/dns-query";
+            if (meeting.DnsTimeout == 5) meeting.DnsTimeout = 12;
+            return meeting;
+        }
         var p = new ClientState().Copy(profile);
         p.LocalResolver = true;
         p.SplitDns = "";

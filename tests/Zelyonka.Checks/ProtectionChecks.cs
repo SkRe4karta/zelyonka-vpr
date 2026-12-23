@@ -22,6 +22,7 @@ static partial class Checks
                     Transport = RtcTransport.Vp8, Udp = true
                 });
                 p.Access = AccessMode.Adapter;
+                p.Dns = "9.9.9.9";
                 var config = JsonNode.Parse(XrayConfig.Build(p, new Preferences(), new RoutingPolicy(),
                     LocalBridge.Ephemeral(19096), @"C:\Test\olcrtc.exe"))!;
                 var rules = config["routing"]!["rules"]!.AsArray();
@@ -34,6 +35,23 @@ static partial class Checks
             }
         });
         SubscriptionChecks();
+        Check("Telemost TUN reuses DoH in the VPN only for the stock DNS and preserves saved settings", () =>
+        {
+            var p = RtcConfig.Create("Telemost", new RtcOptions { Room = "12345678901234", Key = RtcConfig.NewKey() });
+            p.Access = AccessMode.Adapter;
+            string Build(Preferences settings) => XrayConfig.Build(p, settings, new RoutingPolicy(),
+                LocalBridge.Ephemeral(19096), @"C:\Test\olcrtc.exe");
+            var cfg = JsonNode.Parse(Build(new Preferences()))!;
+            var dns = cfg["dns"]!["servers"]![0]!;
+            Expect(dns["address"]!.ToString() == "https://1.1.1.1/dns-query" && dns["timeoutMs"]!.GetValue<int>() == 12000);
+            var rules = cfg["routing"]!["rules"]!.AsArray();
+            Expect(rules.Any(n => n!["inboundTag"]?[0]?.ToString() == "resolver" && n["outboundTag"]?.ToString() == "vpn"));
+            Expect(!p.LocalResolver && p.DnsHttps.Length == 0 && p.DnsTimeout == 5);
+            Expect(Build(new Preferences { GlobalDns = "dns.adguard.com" }).Contains("https://dns.adguard-dns.com/dns-query"));
+            Expect(!Build(new Preferences { DefaultDns = "9.9.9.9" }).Contains("https://1.1.1.1/dns-query"));
+            p.UseTcpDns = true;
+            Expect(!Build(new Preferences()).Contains("https://1.1.1.1/dns-query"));
+        });
         Check("Selective recovery keeps provable exceptions only", () =>
         {
             var client = new RouteRule { Kind = RuleKind.Application, Action = PathChoice.Tunnel, Value = @"C:\Apps\Work.exe" };
