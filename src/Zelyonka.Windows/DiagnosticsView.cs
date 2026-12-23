@@ -57,7 +57,7 @@ internal sealed record ComponentInfo(string File, string Name, string Version)
         var assembly = typeof(App).Assembly;
         var ver = assembly.GetName().Version!.ToString(3);
         var revision = assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+').LastOrDefault();
-        report.AppendLine($"zelyonka vpr {ver}" + (demo ? " · демо" : ""));
+        report.AppendLine($"zelenoglasska {ver}" + (demo ? " · демо" : ""));
         if (revision is { Length: 40 } && revision.All(char.IsAsciiHexDigit))
             report.AppendLine("Git " + revision[..12]);
         report.AppendLine($"Windows {Environment.OSVersion.Version} · {RuntimeInformation.OSArchitecture}");

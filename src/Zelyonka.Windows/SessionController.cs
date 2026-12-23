@@ -110,7 +110,7 @@ internal sealed class SessionController : IDisposable
         bool elevated = data.Profile.Access == AccessMode.Adapter && !data.Audit &&
             !new System.Security.Principal.WindowsPrincipal(System.Security.Principal.WindowsIdentity.GetCurrent())
                 .IsInRole(System.Security.Principal.WindowsBuiltInRole.Administrator);
-        var start = new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, "Zelyonka.exe"))
+        var start = new ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, "zelenoglasska.exe"))
         {
             WorkingDirectory = AppContext.BaseDirectory,
             UseShellExecute = elevated,
@@ -127,7 +127,7 @@ internal sealed class SessionController : IDisposable
         {
             var wait = pipe.WaitForConnectionAsync(handshake.Token);
             if (await Task.WhenAny(wait, broker.WaitForExitAsync(handshake.Token)) != wait)
-                throw new ClientException("Помощник не смог открыть защищённый канал. Запустите Zelyonka.exe от своей учётной записи.");
+                throw new ClientException("Помощник не смог открыть защищённый канал. Запустите zelenoglasska.exe от своей учётной записи.");
             await wait;
             if (!ChannelIdentity.ClientIs(pipe, broker.Id))
                 throw new ClientException("Идентификатор помощника не совпал.");

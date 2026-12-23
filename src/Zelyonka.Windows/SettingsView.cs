@@ -491,7 +491,7 @@ internal sealed partial class MainWindow
             Option("Показывать избранное первым", Pref.ShowFavoritesFirst, on => Pref.ShowFavoritesFirst = on),
             Caption("Соединение"), ReconnectOptions(), Gap(9),
             Note("Ctrl+1…4 — вкладки   ·   Ctrl+M — размер окна\nCtrl+N — добавить   ·   Ctrl+O — открыть файл\nEsc — назад   ·   Ctrl+Q — выход", "monitor"),
-            Gap(15), Btn(Detail($"zelyonka vpr  ·  {typeof(App).Assembly.GetName().Version!.ToString(3)}  ·  Windows x64"),
+            Gap(15), Btn(Detail($"zelenoglasska  ·  {typeof(App).Assembly.GetName().Version!.ToString(3)}  ·  Windows x64"),
                 VersionTap, "bare", "Версия приложения"),
             DeveloperMode ? Row("skre4karta", demo ? "Офлайн-демо" : "Режим разработчика", DeveloperPanel, "code") : null);
     }

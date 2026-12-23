@@ -47,7 +47,7 @@ internal sealed partial class MainWindow : Window
         demo = demoMode;
         tab = Pref.LastTab;
         ApplyTheme(Pref.Theme);
-        Title = demo ? "zelyonka vpr · Демо" : store?.IsLab == true ? "zelyonka vpr · Стенд" : "zelyonka vpr";
+        Title = demo ? "zelenoglasska · Демо" : store?.IsLab == true ? "zelenoglasska · Стенд" : "zelenoglasska";
         FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI");
         FontSize = 14;
         Foreground = Ink();
@@ -136,7 +136,7 @@ internal sealed partial class MainWindow : Window
     {
         tray = new Forms.NotifyIcon
         {
-            Text = "zelyonka vpr",
+            Text = "zelenoglasska",
             Visible = true,
             Icon = System.Drawing.Icon.ExtractAssociatedIcon(Environment.ProcessPath!) ?? System.Drawing.SystemIcons.Application
         };
@@ -168,7 +168,7 @@ internal sealed partial class MainWindow : Window
             if (Pref.ShowNotifications && !trayTipShown)
             {
                 trayTipShown = true;
-                tray.ShowBalloonTip(2000, "zelyonka vpr", "Клиент остался в трее. Для завершения выберите «Выход».", Forms.ToolTipIcon.Info);
+                tray.ShowBalloonTip(2000, "zelenoglasska", "Клиент остался в трее. Для завершения выберите «Выход».", Forms.ToolTipIcon.Info);
             }
             return;
         }
@@ -335,7 +335,7 @@ internal sealed partial class MainWindow : Window
     }
     private void RenderChrome()
     {
-        var title = H(Icon("logo", 23, "Accent"), Gap(11), Txt(vault?.IsLab == true ? "zelyonka vpr · Стенд" : "zelyonka vpr",
+        var title = H(Icon("logo", 23, "Accent"), Gap(11), Txt(vault?.IsLab == true ? "zelenoglasska · Стенд" : "zelenoglasska",
             vault?.IsLab == true && !Wide ? 15 : 19.5).MarginOf(0, 0, 0, 2));
         if (DeveloperMode)
         {
@@ -406,7 +406,7 @@ internal sealed partial class MainWindow : Window
             return;
         Safe(() =>
         {
-            var start = new System.Diagnostics.ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, "Zelyonka.exe")) { UseShellExecute = false };
+            var start = new System.Diagnostics.ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, "zelenoglasska.exe")) { UseShellExecute = false };
             start.ArgumentList.Add("--demo");
             using var child = System.Diagnostics.Process.Start(start);
         });
