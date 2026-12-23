@@ -16,18 +16,11 @@ internal sealed partial class MainWindow
     private void EditProfile(Profile item)
     {
         if (!VisibleProfile(item)) return;
-        if (item.Id == session.ProfileId)
-        {
-            Toast("Остановите подключение перед изменением активного профиля.", true);
-            return;
-        }
         var edits = new ProfileEdits(item);
         Push(() => ProfilePage(item.Id, edits));
     }
     private void Replace(Profile draft, string message = "Настройки сохранены.")
     {
-        if (draft.Id == session.ProfileId)
-            throw new ClientException("Остановите подключение перед изменением активного профиля.");
         Commit(state =>
         {
             int idx = state.Profiles.FindIndex(p => p.Id == draft.Id);
@@ -36,7 +29,8 @@ internal sealed partial class MainWindow
             state.Profiles[idx] = draft;
         });
         Back();
-        Toast(message);
+        Toast(draft.Id == session.ProfileId && session.RunningRequest?.PendingChanges(Data) == true
+            ? "Сохранено. Переподключитесь, чтобы применить изменения." : message);
     }
 
     private sealed class ProfileEdits(Profile original)
@@ -163,6 +157,7 @@ internal sealed partial class MainWindow
         }
         var fields = V(p.PendingMeeting != null ? Note("Смена встречи не подтверждена. Нажмите «Статус», чтобы сверить конфигурацию с VPS.", "info", "Warn", "WarnTint").MarginOf(0, 0, 0, 10) : null,
             p.PendingInstall ? Note("Статус установки не подтверждён. Проверьте службу на VPS.", "info", "Warn", "WarnTint").MarginOf(0, 0, 0, 10) : null,
+            p.Id == session.ProfileId ? Note("Настройки соединения изменятся после переподключения.").MarginOf(0, 0, 0, 10) : null,
             Card(summary), Gap(14), segment, Gap(14), content);
         return Editor("Профиль", fields, ActionButton("Сохранить", () => Safe(SaveForm), "check"));
     }

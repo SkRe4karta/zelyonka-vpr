@@ -23,6 +23,46 @@ internal sealed record SessionRequest(Profile Profile, Preferences Settings, Rou
         return new(profile, settings, state.Copy(state.Policy(source)), false, GuestChannel.Resolve(state, profile));
     }
 
+    // Compare the frozen launch plan with what the next connection would use.
+    // Keep view preferences, names, notes and usage statistics out of this check.
+    internal bool PendingChanges(ClientState state)
+    {
+        var saved = state.Profiles.FirstOrDefault(x => x.Id == Profile.Id);
+        if (saved == null || saved.Archived) return true;
+        static byte[] Plan(SessionRequest r)
+        {
+            var p = r.Profile;
+            var s = r.Settings;
+            return System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new
+            {
+                p.Engine, p.Payload, p.Protocol, p.Host, p.Port, p.Dns, p.Mtu, p.Access, p.Driver,
+                p.LocalResolver, p.WireWebCompatibility, p.Mux, p.MuxConcurrency, p.FragmentTls,
+                p.FragmentBytes, p.FragmentDelayMs, p.TcpKeepAlive, p.BlockQuic, p.NodeTcpOnly,
+                p.RouteOnly, p.GuestRecoveryDns, p.UseTcpDns, p.DisableDnsCache, p.DnsTimeout,
+                p.DnsHttps, p.SplitDns, p.QueryStrategy, p.SniffRoutes, p.DomainStrategy, p.Rtc,
+                r.Rules, Wire = r.GuestWire?.Payload, s.AutoReconnect, s.ReconnectLimit,
+                s.AllowLan, s.UseIPv6, s.DefaultDns, s.GlobalDns, s.UpstreamInterface,
+                Proxy = p.Access == AccessMode.Adapter ? null : new
+                {
+                    s.LocalPort, s.ProxyUdp, s.ProxyAuthentication, s.ProxyUser, s.ProxyPassword
+                }
+            });
+        }
+        byte[]? before = null, after = null;
+        try
+        {
+            before = Plan(this);
+            after = Plan(Capture(state, saved));
+            return !before.AsSpan().SequenceEqual(after);
+        }
+        catch (ClientException) { return true; }
+        finally
+        {
+            if (before != null) Array.Clear(before);
+            if (after != null) Array.Clear(after);
+        }
+    }
+
     internal void ValidateConfiguration(CoreKit kit)
     {
         var bridge = Profile.Engine == Engine.OlcRtc

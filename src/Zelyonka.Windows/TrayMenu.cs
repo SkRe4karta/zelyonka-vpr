@@ -55,9 +55,10 @@ internal sealed partial class MainWindow
         int index = selected?.Tab ?? trayLastTab;
         bool canEdit = !TrayEditing && !state.Busy;
 
-        void Change(Action action, bool reveal = false)
+        bool canConfigure = !TrayEditing && (!state.Busy || state.Stage == ConnectionStage.Running);
+        void Change(Action action, bool reveal = false, bool configure = false)
         {
-            if (TrayEditing || session.Busy || !ReferenceEquals(snapshot, Data) || developerMenu != DeveloperMode ||
+            if (TrayEditing || session.Busy && !configure || !ReferenceEquals(snapshot, Data) || developerMenu != DeveloperMode ||
                 !ReferenceEquals(state, session.Status))
             {
                 Reveal();
@@ -116,9 +117,9 @@ internal sealed partial class MainWindow
                 Chosen: selected?.SubscriptionId == id, Children: () => Servers(groups[id].ToArray()));
             IEnumerable<TrayAction> Sources()
             {
-                yield return Source("Конфигурации", null);
                 foreach (var source in snapshot.Subscriptions.OrderByDescending(s => s.Favorite))
                     yield return Source((source.Favorite ? "★  " : "") + TrayLabel(source.Name, "Подписка"), source.Id);
+                yield return Source("Конфигурации", null);
             }
             actions.Add(new("Подписка Xray", "link", Enabled: canEdit, Children: Sources));
             all = groups[selected?.SubscriptionId].ToArray();
@@ -133,18 +134,18 @@ internal sealed partial class MainWindow
         }
         actions.Add(new("Сменить сервер", "node", Enabled: canEdit && all.Length != 0, Children: ServerGroups));
         if (selected is { Engine: not Engine.OlcRtc })
-            actions.Add(new("Режим  ·  " + ConnectionLabel(selected), "monitor",
-                () => Change(() => PickTunnel(selected), reveal: true), canEdit));
+            actions.Add(new((state.Busy ? "Следующий режим  ·  " : "Режим  ·  ") + ConnectionLabel(selected), "monitor",
+                () => Change(() => PickTunnel(selected), reveal: true, configure: true), canConfigure));
 
         IEnumerable<TrayAction> Routes()
         {
-            yield return new("Общие правила", "routes", () => Change(() => OpenRules(), reveal: true),
+            yield return new("Общие правила", "routes", () => Change(() => OpenRules(), reveal: true, configure: true),
                 Chosen: selected?.CustomRules == null);
             if (selected != null)
-                yield return new("Правила профиля", "file", () => Change(() => OpenRules(selected.Id), reveal: true),
+                yield return new("Правила профиля", "file", () => Change(() => OpenRules(selected.Id), reveal: true, configure: true),
                     Chosen: selected.CustomRules != null);
         }
-        actions.Add(new("Маршрутизация", "routes", Enabled: canEdit, Children: Routes));
+        actions.Add(new("Маршрутизация", "routes", Enabled: canConfigure, Children: Routes));
         return new(snapshot, state, developerMenu, TrayEditing, selected, index, power, actions,
             new("Показать окно", "arrow", Reveal), new("Выход", "cross", () =>
             {

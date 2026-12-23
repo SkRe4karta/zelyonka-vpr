@@ -100,7 +100,9 @@ internal sealed partial class MainWindow
             9 => AppSettings(),
             _ => ComponentsSettings()
         };
-        return Frame(Scroll(inside.MarginOf(21, 3, 21, 21)), head.MarginOf(21, 18, 21, 14));
+        var top = V(head, session.Busy && settingsIndex is 5 or 6 or 9
+            ? Detail("Настройки соединения вступят в силу после переподключения.", "Accent").MarginOf(0, 9, 0, 0) : null);
+        return Frame(Scroll(inside.MarginOf(21, 3, 21, 21)), top.MarginOf(21, 18, 21, 14));
     }
 
     private FrameworkElement ProtocolSettings(int index)

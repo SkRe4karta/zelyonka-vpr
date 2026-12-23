@@ -438,6 +438,10 @@ internal sealed partial class MainWindow : Window
     {
         var updated = Data.Copy(Data);
         edit(updated);
+        if (session.RunningRequest is { } active &&
+            (!updated.Profiles.Any(p => p.Id == active.Profile.Id && !p.Archived) ||
+             active.GuestWire is { } wire && !updated.Profiles.Any(p => p.Id == wire.Id && !p.Archived)))
+            throw new ClientException("Перед удалением или архивацией используемого профиля отключите VPN.");
         if (updated.Users.Any(u => !updated.Profiles.Any(p => p.Id == u.Parent && p.Managed)))
             throw new ClientException("Нельзя удалить профиль с ключами пользователей VPS.");
         vault?.Save(updated);

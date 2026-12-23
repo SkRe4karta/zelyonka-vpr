@@ -274,7 +274,9 @@ internal sealed partial class MainWindow
             counters = Txt("00:00:00", 12, "Muted").Centered();
             group.AddViews(Gap(6), counters);
         }
-        if (!state.Busy && current != null)
+        if (ready && session.RunningRequest?.PendingChanges(Data) == true)
+            group.AddViews(Gap(6), Txt("Изменения после переподключения", 12, "Warn").Centered());
+        if ((!state.Busy || ready && index != 2) && current != null)
         {
             var guard = Data.Policy(current).OnFailure;
             string hint = current.Access switch
@@ -287,10 +289,11 @@ internal sealed partial class MainWindow
             else
             {
                 var mode = Btn(H(Icon(current.Access == AccessMode.Adapter ? "routes" : "globe", 15, "Accent"),
-                    Gap(7), Txt(ConnectionLabel(current), 13, "Accent", true), Gap(9), Icon("next", 13, "Accent")),
+                    Gap(7), Txt((ready ? "Режим · " : "") + ConnectionLabel(current), 13, "Accent", true), Gap(9), Icon("next", 13, "Accent")),
                     () => Safe(() => PickTunnel(current)), "selected", "Режим подключения");
                 mode.Padding = new Thickness(12, 6, 12, 6);
-                group.AddViews(Gap(12), mode.Centered(), Gap(6),
+                group.AddViews(Gap(12), mode.Centered());
+                if (!ready) group.AddViews(Gap(6),
                     Txt(current.Access == AccessMode.Adapter ? guard == FailPolicy.Off ? "Без защиты при обрыве" :
                         Protection[(int)guard] : "127.0.0.1:" + Pref.LocalPort, 12, "Muted").Centered());
             }

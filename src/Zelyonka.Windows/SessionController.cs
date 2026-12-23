@@ -25,6 +25,8 @@ internal sealed class SessionController : IDisposable
     internal SessionStatus Status => current;
     internal bool Busy => current.Busy;
     internal Guid? ProfileId => current.ProfileId;
+    internal SessionRequest? RunningRequest { get { lock (gate) return runningRequest; } }
+    private SessionRequest? runningRequest;
     internal bool RecoverProxy() => SystemProxy.Recover();
 
     internal void Start(SessionRequest request)
@@ -34,6 +36,7 @@ internal sealed class SessionController : IDisposable
             if (active != null)
                 throw new ClientException("Уже есть активное подключение.");
             active = new CancellationTokenSource();
+            runningRequest = request;
             var token = active.Token;
             current = new(ConnectionStage.Starting, "Подготовка", null, request.Profile.Id,
                 request.Profile.Access, request.Settings.LocalPort);
@@ -59,6 +62,7 @@ internal sealed class SessionController : IDisposable
             {
                 active?.Dispose();
                 active = null;
+                runningRequest = null;
                 current = new(problem == null ? ConnectionStage.Idle : ConnectionStage.Failed, "Отключено", problem,
                     FilterError: filterError ?? current.FilterError);
             }

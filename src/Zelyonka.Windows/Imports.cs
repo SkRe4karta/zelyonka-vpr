@@ -436,8 +436,6 @@ internal sealed partial class MainWindow
             Gap(12), Card(Detail(policy.Summary())));
         void SetPolicy(bool remove)
         {
-            if (Data.Profiles.Any(p => p.SubscriptionId == id && p.Id == session.ProfileId))
-                throw new ClientException("Сначала отключите профиль этой подписки.");
             Commit(state =>
             {
                 var stored = state.Subscriptions.Single(x => x.Id == id);
@@ -452,6 +450,8 @@ internal sealed partial class MainWindow
                 stored.ReviewedDigest = null;
             });
             Back();
+            if (session.RunningRequest?.PendingChanges(Data) == true)
+                Toast("Изменения вступят в силу после переподключения.");
         }
         void Remove() => PopUp(V(Caption("Удалить правила и DNS подписки?"),
             Detail("Личные настройки и серверы сохранятся. При обновлении поставщик может предложить правила снова."),
@@ -513,11 +513,6 @@ internal sealed partial class MainWindow
         var pane = PolicyChoices(form, offers, () => affected, subscription: true);
         void Apply(bool yes)
         {
-            if (yes && affected.Any(p => p.Id == session.ProfileId))
-            {
-                Toast("Сначала отключите профиль этой подписки.", true);
-                return;
-            }
             var selected = pane.Read();
             if (yes && !selected.Proposal.Disable && !selected.Routes && !selected.Dns && !selected.Direct)
             {
@@ -526,7 +521,9 @@ internal sealed partial class MainWindow
             }
             Commit(state => Subscriptions.Review(state, state.Subscriptions.Single(s => s.Id == id), yes ? selected.Proposal : null, selected.Dns, selected.Routes, selected.Direct));
             Go(0);
-            Toast(yes ? "Выбранные настройки применены." : "Сохранены прежние правила и DNS.");
+            Toast(!yes ? "Сохранены прежние правила и DNS." :
+                session.RunningRequest?.PendingChanges(Data) == true ? "Сохранено. Изменения вступят в силу после переподключения." :
+                "Выбранные настройки применены.");
         }
         return Editor("Проверка изменений", form, Pair(ActionButton("Отклонить", () => Safe(() => Apply(false)), style: "soft"),
             ActionButton("Применить", () => Safe(() => Apply(true)), "check")));

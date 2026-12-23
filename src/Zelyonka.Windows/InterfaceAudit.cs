@@ -72,6 +72,18 @@ internal sealed partial class MainWindow
         Click("Добавить выбранные");
         var first = app.Data.Pick(0)!;
         Expect("Xray import and selection", first.Title == "Local sample" && app.Data.Profiles.Count == 1);
+        var staged = app.Data.Copy(app.Data);
+        var captured = SessionRequest.Capture(staged, staged.Profiles[0]);
+        staged.Settings.Theme = Theme.Light;
+        staged.Profiles[0].Alias = "Renamed";
+        Expect("cosmetic edits do not prompt for a restart", !captured.PendingChanges(staged));
+        staged.Settings.GlobalDns = "dns.adguard.com";
+        staged.Profiles[0].Access = AccessMode.LocalProxy;
+        Expect("active session keeps DNS and adapter until reconnect", captured.PendingChanges(staged) &&
+            captured.Settings.GlobalDns == "" && captured.Profile.Access == AccessMode.Adapter);
+        var reconnect = SessionRequest.Capture(staged, staged.Profiles[0]);
+        Expect("next connection applies profile and DNS changes", !reconnect.PendingChanges(staged) &&
+            reconnect.Profile.Access == AccessMode.LocalProxy && reconnect.Settings.GlobalDns == "dns.adguard.com");
         app.ToggleWindow();
         Arrange();
         Expect("same selection in wide view", app.Wide && app.Data.Pick(0)?.Id == first.Id);
@@ -531,6 +543,10 @@ internal sealed partial class MainWindow
         app.OpenDiagnostics(coreStates);
         Click("Готово");
         app.OpenDemoCabinet();
+        Click("Создать участника");
+        Expect("shared meeting offers all invitation formats", new[] { "QR-код", "Ссылка", "Копировать текст", "Сохранить файл" }
+            .All(label => Walk<Button>(app.modal).Any(b => AutomationProperties.GetName(b) == label)));
+        Click("Закрыть");
         Click("Добавить");
         Find<TextBox>(v => AutomationProperties.GetName(v) == "Имя пользователя").Text = "Alice";
         Find<ComboBox>(v => AutomationProperties.GetName(v) == "Протокол").SelectedIndex = 1;
