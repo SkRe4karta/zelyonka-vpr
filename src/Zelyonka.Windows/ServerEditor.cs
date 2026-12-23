@@ -114,7 +114,7 @@ internal sealed partial class MainWindow
         bool saved = current != null && local?.Has(original) == true;
         bool replacing = false;
         bool UseSaved() => saved && !replacing;
-        var remember = Switch("Запомнить вход на этом компьютере", false);
+        var remember = Switch("Запомнить вход на этом компьютере", current == null && !Previewing);
         var publicAddr = Box(original.EndpointOverride);
         var prompt = Txt("", 13.5, "Ink", true, true);
         var choose = IconButton("folder", "Открыть файл", () =>
