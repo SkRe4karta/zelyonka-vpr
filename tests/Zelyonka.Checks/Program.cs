@@ -58,9 +58,19 @@ static partial class Checks
     }
     public static int Main(string[] args)
     {
-        if (args is ["--transport-matrix", string transportKit, string fixture])
+        if (args is ["--transport-matrix", ..])
         {
-            CheckTransportMatrix(new CoreKit(transportKit), fixture);
+            if (args.Length != 3)
+            {
+                Console.Error.WriteLine("Usage: --transport-matrix <cores> <zv-loopback.exe>");
+                return 2;
+            }
+            try { CheckTransportMatrix(new CoreKit(args[1]), args[2]); }
+            catch (Exception e)
+            {
+                Console.Error.WriteLine($"FAIL  Transport fixture setup  {e.GetType().Name} {(e is ClientException ? e.Message : "")}");
+                return 1;
+            }
             Console.WriteLine($"{ok} passed, {failed} failed");
             return failed == 0 ? 0 : 1;
         }
