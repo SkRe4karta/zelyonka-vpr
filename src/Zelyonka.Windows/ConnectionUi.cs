@@ -44,6 +44,12 @@ internal sealed partial class MainWindow
             _ => $"Для доступа через прокси настройте приложение на 127.0.0.1:{settings.LocalPort}. Остальная система выходит напрямую."
         };
         bool protectedAdapter = p.Access == AccessMode.Adapter && policy.OnFailure != FailPolicy.Off;
+        if (p.Engine != Engine.OlcRtc)
+        {
+            coverage = ConnectionLabel(p) + ". " + coverage;
+            if (p.WireTcpFallback)
+                coverage += " Совместимость с Chrome временно блокирует UDP/443 для приложений.";
+        }
         if (p.Access != AccessMode.Adapter)
             coverage += p.Access == AccessMode.LocalProxy && settings.ProxyAuthentication ?
                 " Включён вход по логину и паролю." : " Порт доступен всем локальным процессам без пароля.";
