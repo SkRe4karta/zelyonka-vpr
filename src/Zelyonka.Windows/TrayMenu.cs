@@ -29,7 +29,15 @@ internal sealed partial class MainWindow
         icon.MouseClick += (_, e) =>
         {
             if (e.Button != Forms.MouseButtons.Right || lifetime.IsCancellationRequested) return;
-            var point = Forms.Control.MousePosition;
+            // NotifyIcon does not supply screen coordinates in MouseEventArgs.
+            // Resolve the original notification before deferring to WPF.
+            var raw = GetMessagePos();
+            var origin = new System.Drawing.Point(unchecked((short)raw), unchecked((short)(raw >> 16)));
+            var cursor = Forms.Control.MousePosition;
+            var monitor = Forms.Screen.FromPoint(origin);
+            var primary = Forms.Screen.PrimaryScreen ?? monitor;
+            var point = TrayOrigin(origin, monitor.Bounds, monitor.WorkingArea, cursor,
+                Forms.Screen.FromPoint(cursor).Bounds, primary.Bounds, primary.WorkingArea);
             Dispatcher.BeginInvoke(() =>
             {
                 if (lifetime.IsCancellationRequested) return;
@@ -43,6 +51,25 @@ internal sealed partial class MainWindow
             });
         };
         icon.Disposed += (_, _) => trayWindow?.Close();
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern uint GetMessagePos();
+
+    internal static System.Drawing.Point TrayOrigin(System.Drawing.Point message, System.Drawing.Rectangle monitor,
+        System.Drawing.Rectangle work, System.Drawing.Point cursor, System.Drawing.Rectangle cursorBounds,
+        System.Drawing.Rectangle primary, System.Drawing.Rectangle area)
+    {
+        static bool Usable(System.Drawing.Point p, System.Drawing.Rectangle screen) =>
+            !p.IsEmpty && p != new System.Drawing.Point(-1, -1) && screen.Contains(p);
+        if (Usable(message, monitor) && !work.Contains(message)) return message;
+        if (Usable(cursor, cursorBounds)) return cursor;
+        if (Usable(message, monitor)) return message;
+        // Keyboard activation and a failed cursor lookup may supply (0,0) or
+        // (-1,-1). Anchor to the notification end of the taskbar in that case.
+        int x = area.Left > primary.Left ? area.Left : area.Right - 8;
+        int y = area.Top > primary.Top ? area.Top : area.Bottom;
+        return new(x, y);
     }
 
     private TraySnapshot CaptureTray()

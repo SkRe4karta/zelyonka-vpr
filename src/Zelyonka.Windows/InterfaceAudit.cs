@@ -744,6 +744,15 @@ internal sealed partial class MainWindow
         app.Hide();
         var area = System.Windows.Forms.Screen.PrimaryScreen!.WorkingArea;
         var nearTray = new System.Drawing.Point(area.Right - 48, area.Bottom - 2);
+        var display = new System.Drawing.Rectangle(0, 0, 2560, 1440);
+        var workArea = new System.Drawing.Rectangle(0, 0, 2560, 1380);
+        Expect("missing tray coordinates use the taskbar instead of the desktop origin",
+            TrayOrigin(default, display, workArea, default, display, display, workArea) == new System.Drawing.Point(2552, 1380) &&
+            TrayOrigin(new(-1,-1), display, workArea, default, display, display, new(0,60,2560,1380)).Y == 60 &&
+            TrayOrigin(new(-1,-1), display, workArea, default, display, display, new(60,0,2500,1440)).X == 60);
+        Expect("tray click survives movement to another monitor",
+            TrayOrigin(new(-40,1410), new(-2560,0,2560,1440), new(-2560,0,2560,1380),
+                new(20,50), display, display, workArea) == new System.Drawing.Point(-40,1410));
         app.OpenTrayWindow(nearTray);
         Dispatch();
         var menuWindow = app.trayWindow!;
