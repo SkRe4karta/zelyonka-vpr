@@ -69,6 +69,28 @@ static partial class Checks
             Reject(() => RemoteHost.ValidateServer(new Server { Name = "test", Address = "test.example", Username = "x;id" }));
             Reject(() => RemoteHost.ValidateServer(new Server { Name = "test", Address = "test.example", KeyPath = @"\\remote\key" }));
         });
+        Check("A wire deployment pins the single approved input chain and its chosen port", () =>
+        {
+            foreach (var engine in new[] { Engine.WireGuard, Engine.AmneziaWG })
+            {
+                var plan = ProvisionPlan.Prepare(host, new DeployChoice { Engine = engine, Name = "VPN", Port = 57432 });
+                var report = plan.Review(output + "\ningress=service_filter/input");
+                Expect(report.Summary(plan).Contains("inet service_filter input") && report.Summary(plan).Contains("UDP 57432"));
+                Expect(report.Summary(plan) != plan.Review(output).Summary(plan));
+                Expect(plan.CheckCommand().Contains("nft -j list chains"));
+                string cmd = plan.InstallCommand([1], report);
+                Expect(cmd.Contains("ingress=service_filter/input") && !cmd.Contains("@APPROVED_INGRESS@") &&
+                    !cmd.Contains("@NFT_PROBE@") && cmd.Contains("iptables -w 5 -C INPUT") &&
+                    cmd.Contains("ingress.py\" check") && cmd.Contains("ss -H -4 -uan"));
+                string original = ProvisionPlan.NetworkScript(plan.Profile, report.Forwarding);
+                string extended = ProvisionPlan.NetworkScript(plan.Profile, report.Forwarding, true);
+                const string hook = "python3 -I \"$folder/ingress.py\" \"$op\" \"$unit\" \"$wan\" \"$port\"\n";
+                Expect(extended.Contains("port=57432\n") && extended.Contains(hook) &&
+                    extended.Replace(hook, "") == original && !original.Contains("ingress.py"));
+                foreach (var bad in new[] { "nft", "a/b/c", "-a/b", "a/b;exit", "a/b\ningress=x/y", "a/$(id)", "a/", "" })
+                    Reject(() => plan.Review(output + "\ningress=" + bad));
+            }
+        });
         Profile Deployed()
         {
             var plan = ProvisionPlan.Prepare(host, new DeployChoice
@@ -214,6 +236,8 @@ static partial class Checks
                 Expect(ManagedService.Digest(files["config"]) == plan.Profile.ServiceDigest);
                 if (engine == Engine.OlcRtc)
                 {
+                    Reject(() => plan.Review(output + "\ningress=service_filter/input"));
+                    Expect(!files.ContainsKey("ingress.py"));
                     Expect(files["config"].Contains(opt.Meeting.Key) && files.ContainsKey("engine") && !files.ContainsKey("network"));
                     Expect(files["unit"].Contains("DynamicUser=yes") && !files["unit"].Contains(opt.Meeting.Key));
                     Expect(files["unit"].Contains("After=network-online.target") &&
@@ -222,6 +246,18 @@ static partial class Checks
                 }
                 else
                 {
+                    Expect(!files.ContainsKey("ingress.py") && !files["network"].Contains("ingress.py"));
+                    var ingress = plan.Review(output + "\ningress=service_filter/input");
+                    using var withFilter = new TarReader(new MemoryStream(plan.Package(kit, ingress)));
+                    var hooks = new Dictionary<string, string>();
+                    while (withFilter.GetNextEntry() is { } entry)
+                    {
+                        if (entry.Name is not ("network" or "ingress.py")) continue;
+                        using var hook = new StreamReader(entry.DataStream!, Encoding.UTF8, leaveOpen: true);
+                        hooks.Add(entry.Name, hook.ReadToEnd());
+                    }
+                    Expect(hooks["ingress.py"] == RemoteHost.IngressScript("service_filter", "input"));
+                    Expect(hooks["network"] == ProvisionPlan.NetworkScript(plan.Profile, ingress.Forwarding, true));
                     var cfg = WireConfig.Parse(plan.Profile.Payload);
                     string key = cfg.Interface["PrivateKey"];
                     Expect(!files["config"].Contains(key) && !cmd.Contains(key) && !System.Text.RegularExpressions.Regex.IsMatch(files["network"], "@[A-Z]+@"));
