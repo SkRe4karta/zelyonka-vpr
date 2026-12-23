@@ -31,7 +31,10 @@ public static class XrayConfig
         AlternateTun.Check(p, settings, policy);
         bool rtc = p.Engine == Engine.OlcRtc;
         bool udpLimited = p.NodeTcpOnly || rtc && p.Rtc?.Udp != true;
-        bool tcpDns = udpLimited || p.UseTcpDns;
+        // A lossy VP8 datagram can stall name resolution and HTTP/3 while TCP
+        // is usable. Keep DNS in the tunnel and leave other UDP flows alone.
+        bool telemostVp8 = rtc && p.Rtc is { Service: ServiceKind.Telemost, Transport: RtcTransport.Vp8 };
+        bool tcpDns = udpLimited || p.UseTcpDns || telemostVp8;
         bool ipv6 = settings.UseIPv6;
         if (policy.Items.Count > 1024)
             throw new ClientException("Допустимо не более 1024 правил на профиль.");
@@ -208,7 +211,7 @@ public static class XrayConfig
                 outboundTag = redirect ? "dns-resolver" : tcpDns ? "dns-tcp" : "vpn"
             }));
         }
-        if (p.RejectClientQuic)
+        if (p.RejectClientQuic || telemostVp8)
             rules.Add(Node(new
             {
                 type = "field",

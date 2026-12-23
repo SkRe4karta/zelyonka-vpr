@@ -11,6 +11,27 @@ static partial class Checks
     static partial void Further(string[] args)
     {
         BootstrapChecks(args);
+        Check("Telemost VP8 uses tunnel TCP DNS and rejects QUIC without changing other meeting profiles", () =>
+        {
+            foreach (var service in new[] { ServiceKind.Telemost, ServiceKind.Jitsi })
+            {
+                var p = RtcConfig.Create("Test", new RtcOptions
+                {
+                    Room = "12345678901234", Key = RtcConfig.NewKey(), Service = service,
+                    Transport = RtcTransport.Vp8, Udp = true
+                });
+                p.Access = AccessMode.Adapter;
+                var config = JsonNode.Parse(XrayConfig.Build(p, new Preferences(), new RoutingPolicy(),
+                    LocalBridge.Ephemeral(19096), @"C:\Test\olcrtc.exe"))!;
+                var rules = config["routing"]!["rules"]!.AsArray();
+                var tcp = config["outbounds"]!.AsArray().SingleOrDefault(n => n!["tag"]!.ToString() == "dns-tcp");
+                Expect((tcp != null) == (service == ServiceKind.Telemost));
+                if (tcp != null) Expect(tcp["streamSettings"]!["sockopt"]!["dialerProxy"]!.ToString() == "vpn");
+                Expect(rules.Any(n => n!["port"]?.ToString() == "443" && n["network"]?.ToString() == "udp"
+                    && n["outboundTag"]?.ToString() == "block") == (service == ServiceKind.Telemost));
+                Expect(!p.UseTcpDns && !p.BlockQuic && p.Rtc!.Udp);
+            }
+        });
         SubscriptionChecks();
         Check("Selective recovery keeps provable exceptions only", () =>
         {
