@@ -5,9 +5,11 @@ $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $stage = Join-Path $repo ('artifacts/' + $Label)
-$folder = Join-Path $stage 'Zelyonka-VPR'
-$version = ([xml](Get-Content -LiteralPath "$repo/Directory.Build.props" -Raw)).Project.PropertyGroup.VersionPrefix
-$archive = Join-Path $stage "Zelyonka-VPR-$version-Windows-x64.zip"
+$folder = Join-Path $stage 'zelenoglasska'
+$props = ([xml](Get-Content -LiteralPath "$repo/Directory.Build.props" -Raw)).Project.PropertyGroup
+$version = $props.VersionPrefix
+$display = $version + $(if ($props.VersionSuffix) { '-' + $props.VersionSuffix } else { '' })
+$archive = Join-Path $stage "zelenoglasska-$display-Windows-x64.zip"
 if (!$IsWindows -or ![Environment]::Is64BitProcess) { throw 'Use PowerShell 7 x64 on Windows.' }
 if (Test-Path -LiteralPath $stage) { throw "Folder $stage already exists. Supply a new -Label." }
 Push-Location -LiteralPath $repo
@@ -66,18 +68,18 @@ try {
         if (!(Get-ChildItem -LiteralPath $notices -File -Filter $pattern)) { throw "Missing $pattern" }
     }
 
-    & "$PSScriptRoot/Check-Desktop.ps1" -Executable "$folder/Zelyonka-VPR.exe" -Render -Loopback:$Loopback
+    & "$PSScriptRoot/Check-Desktop.ps1" -Executable "$folder/zelenoglasska.exe" -Render -Loopback:$Loopback
     $hashes = [ordered]@{}
     foreach ($file in (Get-ChildItem -LiteralPath $folder -Recurse -File | Sort-Object FullName)) {
         $relative = [IO.Path]::GetRelativePath($folder, $file.FullName).Replace('\','/')
-        if ($relative -cnotmatch '^(Zelyonka-VPR\.exe|README\.md|THIRD-PARTY\.md|scripts/xray-awg\.patch|licenses/[\w.-]+|cores/(?:LICENSE[\w.-]*|NOTICE[\w.-]*|xray\.exe|sing-box\.exe|tun2proxy\.dll|zv-awg\.exe|olcrtc\.exe|wintun\.dll|olcrtc-linux-amd64|zv-telemost\.exe|zv-telemost-linux-amd64|amneziawg-go))$') {
+        if ($relative -cnotmatch '^(zelenoglasska\.exe|README\.md|THIRD-PARTY\.md|scripts/xray-awg\.patch|licenses/[\w.-]+|cores/(?:LICENSE[\w.-]*|NOTICE[\w.-]*|xray\.exe|sing-box\.exe|tun2proxy\.dll|zv-awg\.exe|olcrtc\.exe|wintun\.dll|olcrtc-linux-amd64|zv-telemost\.exe|zv-telemost-linux-amd64|amneziawg-go))$') {
             throw "Unexpected file $relative in output"
         }
         $hashes[$relative] = (Get-FileHash -LiteralPath $file.FullName).Hash.ToLowerInvariant()
     }
     # Keep immutable build inputs separate from measurement reports and the final wrapper.
-    $exe = [Diagnostics.FileVersionInfo]::GetVersionInfo((Join-Path $folder 'Zelyonka-VPR.exe'))
-    if ($exe.FileVersion -ne "$version.0" -or $exe.ProductName -cne 'Zelyonka VPR') { throw 'Incorrect release metadata' }
+    $exe = [Diagnostics.FileVersionInfo]::GetVersionInfo((Join-Path $folder 'zelenoglasska.exe'))
+    if ($exe.FileVersion -ne "$version.0" -or $exe.ProductName -cne 'zelenoglasska') { throw 'Incorrect release metadata' }
     $manifest = Join-Path $folder 'SHA256SUMS.txt'
     @($hashes.GetEnumerator() | ForEach-Object { $_.Value + '  ' + $_.Key }) | Set-Content -LiteralPath $manifest -Encoding ascii
     $hashes['SHA256SUMS.txt'] = (Get-FileHash -LiteralPath $manifest).Hash.ToLowerInvariant()

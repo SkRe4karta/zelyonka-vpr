@@ -52,7 +52,7 @@
         "resolved": "0.16.11",
         "contentHash": "OZfAVu88hl87BffQ+rlWCj/vLvAhhCK4QnFaoveeF/MY8SjHNSYBQ3qyUEWlPKNgBQGh1syXhCDg10vUnCsqkg=="
       },
-      "Zelyonka-VPR": {
+      "zelenoglasska": {
         "type": "Project",
         "dependencies": {
           "FlashCap": "[1.14.0, )",

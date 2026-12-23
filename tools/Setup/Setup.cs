@@ -8,15 +8,15 @@ using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Windows.Forms;
 
-[assembly: AssemblyTitle("Zelyonka VPR Setup")]
-[assembly: AssemblyProduct("Zelyonka VPR")]
+[assembly: AssemblyTitle("zelenoglasska Setup")]
+[assembly: AssemblyProduct("zelenoglasska")]
 [assembly: AssemblyCompany("SkRe4karta")]
 
 internal static class Setup
 {
-    const string Product = "Zelyonka VPR";
-    const string MainFile = "Zelyonka-VPR.exe";
-    const string Prefix = "Zelyonka-VPR/";
+    const string Product = "zelenoglasska";
+    const string MainFile = Product + ".exe";
+    const string Prefix = Product + "/";
     static readonly string Title = Product + " " + Package.Version;
 
     [STAThread]
@@ -30,7 +30,7 @@ internal static class Setup
             AppContext.SetSwitch("Switch.System.IO.BlockLongPaths", false);
             var root = verify ? Path.GetFullPath(args[1]) :
                 Path.Combine(LocalFolder(Environment.SpecialFolder.LocalApplicationData), "Programs");
-            string destination = Path.Combine(root, "Zelyonka-VPR", Package.Version);
+            string destination = Path.Combine(root, Product, Package.Version);
             if (!verify)
             {
                 Application.EnableVisualStyles();

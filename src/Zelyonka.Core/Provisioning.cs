@@ -277,7 +277,7 @@ public sealed class ProvisionPlan
         };
         return $"""
             [Unit]
-            Description=zelyonka vpr {id}
+            Description={ClientProduct.Title} {id}
             After=network-online.target{after}
             Wants=network-online.target
 

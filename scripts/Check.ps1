@@ -43,6 +43,6 @@ try {
             dotnet "$repo/tests/Zelyonka.Checks/bin/$Configuration/net10.0-windows/Zelyonka.Checks.dll" --transport-matrix (Join-Path $repo 'artifacts/cores') $peer
         }
         & (Join-Path $PSScriptRoot 'Check-Deploy.ps1')
-        & (Join-Path $PSScriptRoot 'Check-Desktop.ps1') -Executable "$repo/src/Zelyonka.Windows/bin/$Configuration/net10.0-windows/Zelyonka-VPR.exe" -Loopback:$Loopback
+        & (Join-Path $PSScriptRoot 'Check-Desktop.ps1') -Executable "$repo/src/Zelyonka.Windows/bin/$Configuration/net10.0-windows/zelenoglasska.exe" -Loopback:$Loopback
     }
 } finally { Pop-Location }

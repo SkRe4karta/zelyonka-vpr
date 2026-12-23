@@ -13,7 +13,7 @@ internal sealed partial class MainWindow
     {
         if (!Path.IsPathFullyQualified(executable) || executable.Contains('"') ||
             !string.Equals(Path.GetFileName(executable), ClientProduct.Executable, StringComparison.OrdinalIgnoreCase))
-            throw new ClientException("Для автозапуска откройте Zelyonka-VPR.exe из папки приложения.");
+            throw new ClientException("Для автозапуска откройте zelenoglasska.exe из папки приложения.");
         var line = "\"" + executable + "\" --startup" + (stand ? " --stand" : "");
         if (line.Length > 260)
             throw new ClientException("Для автозапуска переместите приложение в папку с более коротким путём.");

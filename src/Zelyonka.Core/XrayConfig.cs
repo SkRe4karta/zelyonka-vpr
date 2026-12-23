@@ -102,7 +102,7 @@ public static class XrayConfig
                 settings = new
                 {
                     name = p.TunnelName,
-                    desc = "zelyonka vpr",
+                    desc = ClientProduct.Title,
                     mtu,
                     gateway,
                     dns,

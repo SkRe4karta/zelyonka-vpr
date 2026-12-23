@@ -151,7 +151,7 @@ internal sealed class SessionController : IDisposable
             if (await Task.WhenAny(wait, broker.WaitForExitAsync(handshake.Token)) != wait)
             {
                 handshake.Token.ThrowIfCancellationRequested();
-                throw new ClientException("Помощник не смог открыть защищённый канал. Запустите Zelyonka-VPR.exe от своей учётной записи.");
+                throw new ClientException("Помощник не смог открыть защищённый канал. Запустите zelenoglasska.exe от своей учётной записи.");
             }
             await wait;
             if (!ChannelIdentity.ClientIs(pipe, broker.Id))

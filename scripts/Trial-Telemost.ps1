@@ -128,7 +128,7 @@ function Write-TrialStatus([string]$Message){
     Add-Content -LiteralPath $status -Value $Message -Encoding ascii
     Write-Host $Message
 }
-$Host.UI.RawUI.WindowTitle='zelyonka vpr | OpenSSH | olcRTC'
+$Host.UI.RawUI.WindowTitle='zelenoglasska | OpenSSH | olcRTC'
 Write-Host "Тест обычного olcRTC на VPS  root@$address"
 Write-Host "Проверенный ключ SSH  $Fingerprint"
 Write-Host 'Введите пароль VPS в запросе OpenSSH. При вводе символы не видны.'

@@ -13,19 +13,19 @@ $props = ([xml](Get-Content -Raw -LiteralPath "$repo/Directory.Build.props")).Pr
 $v = $props.VersionPrefix
 $display = $v + $(if ($props.VersionSuffix) { '-' + $props.VersionSuffix } else { '' })
 if ($display -cnotmatch '^\d+\.\d+\.\d+(-rc\.\d+)?$') { throw 'Unexpected release version' }
-$exe = 'Zelyonka-VPR.exe'
-$zip = "Zelyonka-VPR-$v-Windows-x64.zip"
-$setup = "Zelyonka-VPR-Setup-$v.exe"
+$exe = 'zelenoglasska.exe'
+$zip = "zelenoglasska-$display-Windows-x64.zip"
+$setup = "zelenoglasska-Setup-$display.exe"
 $out = if ($Label) { "$repo/artifacts/$Label" } else { "$repo/Release" }
 if (Test-Path -LiteralPath $out) { throw 'Destination exists. Select a fresh label.' }
 $work = (New-Item -ItemType Directory -Path "$repo/artifacts/package-$([guid]::NewGuid().ToString('N'))").FullName
-$stage = Join-Path $work 'Zelyonka-VPR'
+$stage = Join-Path $work 'zelenoglasska'
 $null = New-Item -ItemType Directory -Path $stage
 $hashes = [Collections.Generic.SortedDictionary[string,string]]::new([StringComparer]::Ordinal)
 $names = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
 function Get-Digest([string]$Path) { (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash }
 function Add-Checked([string]$Source,[string]$Relative,[string]$Digest) {
-    if ($Relative -cnotmatch '^(?:Zelyonka-VPR\.exe|(?:README|THIRD-PARTY|CHANGELOG|RELEASE_NOTES|TEST_REPORT|PROTOCOLS_REPORT|PERFORMANCE_REPORT|COMMITS)\.md|scripts/xray-awg\.patch|licenses/[a-zA-Z0-9._-]+\.(?:txt|TXT|md)|licenses/microsoft.windowsdesktop.app.runtime.win-x64-LICENSE|cores/(?:LICENSE(?:-(?:Wintun|Telemost|olcRTC|tun2proxy|sing-box|amneziawg-go))?|NOTICE-(?:olcRTC|Go\.txt)|xray\.exe|sing-box\.exe|tun2proxy\.dll|zv-awg\.exe|olcrtc\.exe|wintun\.dll|olcrtc-linux-amd64|zv-telemost\.exe|zv-telemost-linux-amd64|amneziawg-go))$' -or
+    if ($Relative -cnotmatch '^(?:zelenoglasska\.exe|(?:README|THIRD-PARTY|CHANGELOG|RELEASE_NOTES|TEST_REPORT|PROTOCOLS_REPORT|PERFORMANCE_REPORT|COMMITS)\.md|scripts/xray-awg\.patch|licenses/[a-zA-Z0-9._-]+\.(?:txt|TXT|md)|licenses/microsoft.windowsdesktop.app.runtime.win-x64-LICENSE|cores/(?:LICENSE(?:-(?:Wintun|Telemost|olcRTC|tun2proxy|sing-box|amneziawg-go))?|NOTICE-(?:olcRTC|Go\.txt)|xray\.exe|sing-box\.exe|tun2proxy\.dll|zv-awg\.exe|olcrtc\.exe|wintun\.dll|olcrtc-linux-amd64|zv-telemost\.exe|zv-telemost-linux-amd64|amneziawg-go))$' -or
         $Relative.Contains('..') -or !$names.Add($Relative)) { throw "Unexpected or duplicate entry $Relative" }
     $sourceFile = Get-Item -LiteralPath $Source
     if ($sourceFile.LinkType -or $sourceFile.PSIsContainer -or $sourceFile.Length -eq 0 -or
@@ -68,7 +68,7 @@ foreach ($doc in 'README.md','CHANGELOG.md','RELEASE_NOTES.md','TEST_REPORT.md',
     Add-Checked $source ([IO.Path]::GetFileName($doc)) (Get-Digest $source)
 }
 $info = [Diagnostics.FileVersionInfo]::GetVersionInfo("$stage/$exe")
-if ($info.ProductName -cne 'Zelyonka VPR' -or $info.FileVersion -cne "$v.0" -or $info.ProductVersion.Split('+')[0] -cne $display) {
+if ($info.ProductName -cne 'zelenoglasska' -or $info.FileVersion -cne "$v.0" -or $info.ProductVersion.Split('+')[0] -cne $display) {
     throw 'Wrong application metadata'
 }
 # Only the explicit release documentation, pinned engines and notices can enter the package.
@@ -87,7 +87,7 @@ $archive = Join-Path $work $zip
 $zipHash = Get-Digest $archive
 $unpack = Join-Path $work 'unpacked'
 [IO.Compression.ZipFile]::ExtractToDirectory($archive,$unpack)
-Confirm-Tree "$unpack/Zelyonka-VPR"
+Confirm-Tree "$unpack/zelenoglasska"
 $lines = foreach ($entry in $hashes.GetEnumerator()) { '        {"' + $entry.Key + '","' + $entry.Value + '"},' }
 $code = @"
 using System.Collections.Generic;
@@ -135,12 +135,12 @@ try {
     # Include spaces, Cyrillic and deep nesting to exercise the longest licence name.
     $testInstall = Join-Path $work 'install-test/проверка установки Windows'
     & "$PSScriptRoot/Invoke-IsolatedCheck.ps1" -Executable $installer -Mode '--verify-package' -OutputDirectory $testInstall
-    Confirm-Tree "$testInstall/Zelyonka-VPR/$display"
-    foreach ($folder in "$unpack/Zelyonka-VPR","$testInstall/Zelyonka-VPR/$display") {
+    Confirm-Tree "$testInstall/zelenoglasska/$display"
+    foreach ($folder in "$unpack/zelenoglasska","$testInstall/zelenoglasska/$display") {
         & "$PSScriptRoot/Check-Desktop.ps1" -Executable "$folder/$exe" -Loopback
     }
-    Confirm-Tree "$unpack/Zelyonka-VPR"
-    Confirm-Tree "$testInstall/Zelyonka-VPR/$display"
+    Confirm-Tree "$unpack/zelenoglasska"
+    Confirm-Tree "$testInstall/zelenoglasska/$display"
 } finally { foreach ($key in $before.Keys) { [Environment]::SetEnvironmentVariable($key,$before[$key]) } }
 $hashes.Remove('SHA256SUMS.txt') | Out-Null
 $hashes.Add($zip,$zipHash)

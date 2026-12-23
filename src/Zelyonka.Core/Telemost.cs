@@ -87,9 +87,9 @@ public static class Telemost
         string reply = code == null ? "400 Bad Request" : "200 OK";
         string msg = code switch
         {
-            null => "Не удалось подтвердить ответ. Вернитесь в zelyonka vpr.",
-            "" => "Вход отменён. В zelyonka vpr можно вставить готовую ссылку на встречу.",
-            _ => "Ответ Яндекс ID получен. Вернитесь в zelyonka vpr, чтобы проверить создание встречи. Эту вкладку можно закрыть."
+            null => "Не удалось подтвердить ответ. Вернитесь в zelenoglasska.",
+            "" => "Вход отменён. В zelenoglasska можно вставить готовую ссылку на встречу.",
+            _ => "Ответ Яндекс ID получен. Вернитесь в zelenoglasska, чтобы проверить создание встречи. Эту вкладку можно закрыть."
         };
         int length = Encoding.UTF8.GetByteCount(msg);
         return Encoding.UTF8.GetBytes($"HTTP/1.1 {reply}\r\nConnection: close\r\nContent-Type: text/plain; charset=utf-8\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: default-src 'none'\r\nContent-Length: {length}\r\n\r\n{msg}");

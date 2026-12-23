@@ -81,6 +81,8 @@ static partial class Checks
                 OperationalStatus state = OperationalStatus.Down, int type = 53, bool v4 = false, bool v6 = false) =>
                 AdapterSlot.Retired(name, desc, state, (NetworkInterfaceType)type, v4, v6);
             Expect(Retired() && Retired(desc: "zelyonka vpr Tunnel #2"));
+            Expect(Retired(desc: "zelenoglasska Tunnel") && Retired(desc: "zelenoglasska Tunnel #2"));
+            Expect(!Retired(desc: "zelenoglasska Tunnel", v4: true) && !Retired(desc: "zelenoglasska backup Tunnel"));
             Expect(!Retired(state: OperationalStatus.Up) && !Retired(state: OperationalStatus.Dormant));
             Expect(!Retired(type: 6) && !Retired(v4: true) && !Retired(v6: true));
             Expect(!Retired(name: "Wi-Fi") && !Retired(desc: "other Tunnel"));

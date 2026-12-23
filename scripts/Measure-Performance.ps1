@@ -62,7 +62,7 @@ if ($Bundle) {
     # A release folder can contain a second copy of the app in its ZIP and
     # installer. Compare the unpacked files only, and the EXE plus cores alone.
     $bundleFiles = Get-ChildItem -LiteralPath $Bundle -Recurse -File | Where-Object {
-        $_.Extension -ne '.zip' -and $_.Name -notlike 'Zelyonka-VPR-Setup-*.exe'
+        $_.Extension -ne '.zip' -and $_.Name -notlike 'Zelyonka-VPR-Setup-*.exe' -and $_.Name -notlike 'zelenoglasska-Setup-*.exe'
     }
     $coreFiles = Get-ChildItem -LiteralPath (Join-Path $Bundle 'cores') -Recurse -File
     $package = @{

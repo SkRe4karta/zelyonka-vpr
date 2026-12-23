@@ -289,10 +289,14 @@ internal sealed partial class MainWindow
             catch (ObjectDisposedException) { Expect("disposed session cannot restart", !closed.Busy); }
         }
         launch.Settings.ConnectAtLaunch = true;
+        Expect("permanent brand, executable and product metadata agree",
+            ClientProduct.Title == "zelenoglasska" && ClientProduct.Executable == "zelenoglasska.exe" &&
+            typeof(MainWindow).Assembly.GetName().Name == ClientProduct.Title &&
+            System.Diagnostics.FileVersionInfo.GetVersionInfo(Environment.ProcessPath!).ProductName == ClientProduct.Title);
         Expect("startup uses quoted path and the exact selected profile",
             StartupProfile(launch) == launchProfile &&
-            StartupCommand(@"C:\Program Files\Zelyonka-VPR\Zelyonka-VPR.exe", true) ==
-                "\"C:\\Program Files\\Zelyonka-VPR\\Zelyonka-VPR.exe\" --startup --stand");
+            StartupCommand(@"C:\Program Files\zelenoglasska\zelenoglasska.exe", true) ==
+                "\"C:\\Program Files\\zelenoglasska\\zelenoglasska.exe\" --startup --stand");
         launchProfile.Archived = true;
         Expect("no auto substitution for an archived profile", StartupProfile(launch) == null);
         Expect("source actions and network probes on dashboard",

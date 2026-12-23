@@ -5,8 +5,8 @@
     <UseWPF>true</UseWPF>
     <UseWindowsForms>true</UseWindowsForms>
     <ApplicationIcon Condition="Exists('Assets/zelyonka.ico')">Assets/zelyonka.ico</ApplicationIcon>
-    <AssemblyName>Zelyonka-VPR</AssemblyName>
-    <AssemblyTitle>Zelyonka VPR</AssemblyTitle>
+    <AssemblyName>$(Product)</AssemblyName>
+    <AssemblyTitle>$(Product)</AssemblyTitle>
     <Description>VPN-клиент для Windows x64</Description>
     <RootNamespace>Zelyonka.Windows</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>

@@ -12,8 +12,11 @@ internal static class AdapterSlot
         status == OperationalStatus.Down && (int)type == 53 /* IF_TYPE_PROP_VIRTUAL */ &&
         !ipv4 && !ipv6 && name.Length == 15 && name.StartsWith("zv", StringComparison.Ordinal) &&
         name[2..].All(char.IsAsciiHexDigit) &&
-        (description.Equals("zelyonka vpr Tunnel", StringComparison.OrdinalIgnoreCase) ||
-         description.StartsWith("zelyonka vpr Tunnel #", StringComparison.OrdinalIgnoreCase));
+        (OwnedDescription(description, ClientProduct.Title) || OwnedDescription(description, "zelyonka vpr"));
+
+    private static bool OwnedDescription(string description, string product) =>
+        description.Equals(product + " Tunnel", StringComparison.OrdinalIgnoreCase) ||
+        description.StartsWith(product + " Tunnel #", StringComparison.OrdinalIgnoreCase);
 
     internal static bool Retired(NetworkInterface n) => Retired(n.Name, n.Description, n.OperationalStatus,
         n.NetworkInterfaceType, n.Supports(NetworkInterfaceComponent.IPv4), n.Supports(NetworkInterfaceComponent.IPv6));
