@@ -6,6 +6,8 @@
 | --- | --- | --- |
 | [Xray-core](https://github.com/XTLS/Xray-core/tree/676eaf66f8f05d4d558ee7a74b4736623d3feeb9) | v26.11.9, MPL 2.0 | Официальная Windows-сборка для Xray, WireGuard и локального моста olcRTC |
 | [Wintun](https://www.wintun.net/) | Из того же архива Xray, условия в LICENSE-Wintun | Только режим адаптера |
+| [sing-box](https://github.com/SagerNet/sing-box/tree/v1.14.10) | v1.14.10, GPL-3.0-or-later, см. LICENSE-sing-box | Отдельный процесс для TUN, [официальный выпуск Windows x64](https://github.com/SagerNet/sing-box/releases/tag/v1.14.10) без изменений |
+| [tun2proxy](https://github.com/tun2proxy/tun2proxy/tree/v0.8.10) | v0.8.10, MIT, см. LICENSE-tun2proxy | Библиотека Windows x64 для TUN в процессе подключения |
 | [amneziawg-go](https://github.com/amnezia-vpn/amneziawg-go/tree/08fe3d33bbb116be09a6183d02609311b8b0c9e8) | v3.1.20261116, MIT | Движок AmneziaWG для клиента и сервера |
 | [wireguard-go](https://git.zx2c4.com/wireguard-go/) | Ревизия f333402bd9cb, MIT | Входит в Xray. Проверка пар использует тестовые каналы обоих проектов |
 | [olcRTC](https://github.com/ghostlane-project/olcrtc/tree/8e99b6fc6fe2d7ac4a57c82471a0ff6eb0060ec9) | v0.18.0, Apache 2.0 | Самостоятельные процессы Windows и Linux. NOTICE приложен к сборке |

@@ -446,6 +446,8 @@ internal sealed partial class MainWindow
             if (network == "hysteria")
             {
                 Property(transport, "auth", "Пароль Hysteria 2", true);
+                if (stream["finalmask"]?["udp"]?[0]?["settings"] is JsonObject sal)
+                    Property(sal, "password", "Пароль Salamander", true);
                 var idle = Box(transport["udpIdleTimeout"]?.ToString() ?? "0", 3);
                 main.AddViews(Field("Таймаут UDP, с", idle, "2–600 секунд. Значение 0 оставляет настройку ядра."));
                 edits.Add(() => transport["udpIdleTimeout"] = Validate.Number(idle.Text, "Таймаут UDP", 0, 600));

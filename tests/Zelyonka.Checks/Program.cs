@@ -58,6 +58,13 @@ static partial class Checks
     }
     public static int Main(string[] args)
     {
+        if (args is ["--hy2-loopback", string kit])
+        {
+            foreach (bool masked in new[] { false, true })
+                Check("Hysteria 2 Xray to sing-box on loopback " + (masked ? "Salamander" : "TLS"),
+                    () => Hy2Loopback(new CoreKit(kit), masked).GetAwaiter().GetResult());
+            return failed == 0 ? 0 : 1;
+        }
         if (args is ["--ssh", string cores, string server])
         {
             CheckSsh(new CoreKit(cores), server);

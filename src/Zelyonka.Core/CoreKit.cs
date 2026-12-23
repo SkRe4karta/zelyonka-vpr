@@ -6,6 +6,7 @@ namespace Zelyonka.Core;
 
 public sealed class CoreKit(string root)
 {
+    public const string SingBox = "sing-box.exe", Tun2Proxy = "tun2proxy.dll";
     public const string Xray = "xray.exe", Awg = "zv-awg.exe", Wintun = "wintun.dll", Rtc = "olcrtc.exe",
         RtcServer = "olcrtc-linux-amd64", AwgServer = "amneziawg-go",
         Guest = "zv-telemost.exe", GuestServer = "zv-telemost-linux-amd64";
@@ -17,6 +18,8 @@ public sealed class CoreKit(string root)
     public static string EngineFile(Engine engine) => engine == Engine.AmneziaWG ? Awg : Xray;
     private static readonly Dictionary<string, string> Pinned = new()
     {
+        [SingBox] = "60B7336156E510111D69EBE58A82D3CEF4F96450EE1C4AA65927BD2C4BF4F663",
+        [Tun2Proxy] = "32B5A6BC2F06B675867F1F41C5A65DE2CD74EB06B467FEF37D57B7AD663A8FA7",
         [Guest] = "EE54208E25A80AFDCFBF3EED7B73B039A70112899A72E9E63BCD5AAB1CB506B2",
         [GuestServer] = "D91FB909D6EBA56726618B81D7F64833BFBD18E66DA544A1009F0F82F3E6EBC3",
         [Xray] = "1CA7A2CF61BA2C5D20B21A80D405B57933939751081CB289F07BD8DDF7CC3185",
@@ -49,7 +52,7 @@ public sealed class CoreKit(string root)
 
     public ProcessStartInfo StartInfo(string file, params string[] args)
     {
-        if (file != Xray && file != Awg && file != Rtc && file != Guest)
+        if (file != Xray && file != Awg && file != Rtc && file != Guest && file != SingBox)
             throw new ClientException("Ядро не поддерживается в Windows.");
         var info = new ProcessStartInfo(Location(file))
         {
@@ -69,7 +72,7 @@ public sealed class CoreKit(string root)
                 name.EndsWith("_proxy", StringComparison.OrdinalIgnoreCase) || name.StartsWith("olcrtc", StringComparison.OrdinalIgnoreCase) ||
                 name.Equals("ZV_TELEMOST_RECOVERY_DOH", StringComparison.OrdinalIgnoreCase) ||
                 name.Equals("ZV_TELEMOST_UPLINK", StringComparison.OrdinalIgnoreCase) ||
-                name.Equals("GODEBUG", StringComparison.OrdinalIgnoreCase))
+                name.Equals("GODEBUG", StringComparison.OrdinalIgnoreCase) || name.StartsWith("SING_", StringComparison.OrdinalIgnoreCase))
                 info.Environment.Remove(name);
         return info;
     }

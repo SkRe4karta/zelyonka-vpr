@@ -6,6 +6,15 @@ internal sealed partial class MainWindow
     {
         yield return ("import", false, false, 0, w => w.AddProfile(0));
         yield return ("proxy", false, true, 3, w => w.Push(w.ProxySettings));
+        yield return ("quick-tun", true, true, 1, w => w.PickTunnel(w.Data.Pick(1)!));
+        yield return ("hy2", false, true, 0, w => w.Keep(w.HysteriaForm));
+        yield return ("xray-source", true, true, 0, w =>
+        {
+            var source = w.PreviewSubscription();
+            source.Favorite = true;
+            w.Data.Selected[0] = w.Data.Profiles.Single(p => p.SubscriptionId == source.Id).Id;
+            w.Go(0);
+        });
         yield return ("cabinet", true, true, 3, w => w.OpenDemoCabinet());
         yield return ("member", false, true, 3, w => { w.OpenDemoCabinet(); w.OpenMember(w.Data.Servers[0].Id); });
         yield return ("diagnostics", true, true, 3, w => w.OpenDiagnostics(ComponentInfo.Inspect(w.kit, default)));

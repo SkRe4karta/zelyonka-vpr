@@ -28,7 +28,7 @@ public static class RoutePreview
             return new(PathChoice.Direct, "Фильтры защиты отключены. До запуска адаптера возможен прямой выход.");
         if (flow.Ip?.AddressFamily == AddressFamily.InterNetworkV6 && !settings.UseIPv6)
             return new(PathChoice.Block, "IPv6 отключён в параметрах сети.");
-        if (profile?.BlockQuic == true && flow is { Transport: "udp", Port: 443 })
+        if (profile?.RejectClientQuic == true && flow is { Transport: "udp", Port: 443 })
             return new(PathChoice.Block, "В профиле заблокирован UDP на порту 443.");
         if (stage == PreviewStage.Restarting)
             return GuardRules.DuringRecovery(policy, flow, settings.AllowLan);

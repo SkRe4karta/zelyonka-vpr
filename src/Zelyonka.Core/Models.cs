@@ -27,6 +27,10 @@ public enum AccessMode
 {
     Adapter, SystemProxy, LocalProxy
 }
+public enum TunDriver
+{
+    Xray, SingBox, Tun2Proxy
+}
 public enum ServiceKind
 {
     Telemost, Jitsi, WbStream
@@ -58,7 +62,7 @@ public sealed class ClientState
     {
         var list = Profiles.Where(p => p.Tab == tab && !p.Archived);
         return list.FirstOrDefault(p => p.Id == Selected.GetValueOrDefault(tab)) ??
-            list.OrderByDescending(p => p.Favorite).FirstOrDefault();
+            list.OrderByDescending(p => tab == 1 && p.Managed).ThenByDescending(p => p.Favorite).FirstOrDefault();
     }
     public void Add(Profile profile)
     {
@@ -240,6 +244,13 @@ public sealed class Profile
         get; set;
     }
     public AccessMode Access { get; set; } = AccessMode.Adapter;
+    public TunDriver Driver { get; set; }
+    public bool LocalResolver { get; set; }
+    public bool WireWebCompatibility { get; set; } = true;
+    [JsonIgnore] public bool WireTcpFallback => Access == AccessMode.Adapter &&
+        Engine is Engine.WireGuard or Engine.AmneziaWG && WireWebCompatibility;
+    [JsonIgnore] public bool RejectClientQuic => BlockQuic || WireTcpFallback;
+    [JsonIgnore] public bool SeparateTun => Access == AccessMode.Adapter && Driver != TunDriver.Xray;
     public bool Mux
     {
         get; set;
@@ -300,6 +311,7 @@ public sealed class Profile
 
 public sealed class Subscription
 {
+    public bool Favorite { get; set; }
     public Guid Id { get; set; } = Guid.NewGuid();
     public string Name { get; set; } = "";
     public string Url { get; set; } = "";

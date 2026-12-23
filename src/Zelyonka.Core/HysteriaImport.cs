@@ -7,7 +7,38 @@ public static partial class XrayImport
 {
     // Only the TLS-verified, single-port Hysteria 2 format maps to this adapter.
     // Reject pinning and nonportable transport options instead of dropping them.
-    private static Profile HysteriaNode(string name, string host, int port, string auth, string sni, JsonNode? alpn, bool tcpOnly = false)
+    public static Profile CreateHysteria(string name, string host, int port, string auth, string sni, string salamander = "") =>
+        HysteriaNode(Validate.Text(name, "Название"), Validate.Host(host), Validate.Port(port.ToString()), auth,
+            string.IsNullOrWhiteSpace(sni) ? "" : Validate.Host(sni), JsonValue.Create("h3"),
+            obfs: salamander.Length == 0 ? "" : "salamander", password: salamander);
+
+    private static JsonObject HysteriaMask(string type, string password)
+    {
+        if (!type.Equals("salamander", StringComparison.OrdinalIgnoreCase) || string.IsNullOrWhiteSpace(password) ||
+            password.Length > 4096 || password.Any(char.IsControl))
+            throw new ClientException("Для obfs Hysteria 2 нужны Salamander и отдельный пароль.");
+        return new JsonObject
+        {
+            ["udp"] = new JsonArray(new JsonObject
+            {
+                ["type"] = "salamander", ["settings"] = new JsonObject { ["password"] = password }
+            })
+        };
+    }
+
+    private static JsonObject SafeHysteriaMask(JsonObject mask)
+    {
+        Only(mask, "udp");
+        if (mask["udp"] is not JsonArray { Count: 1 } entries || entries[0] is not JsonObject item)
+            throw new ClientException("Проверьте параметры obfs Hysteria 2.");
+        Only(item, "type", "settings");
+        var settings = Map(item, "settings");
+        Only(settings, "password");
+        return HysteriaMask(Str(item, "type"), Str(settings, "password"));
+    }
+
+    private static Profile HysteriaNode(string name, string host, int port, string auth, string sni, JsonNode? alpn,
+        bool tcpOnly = false, string obfs = "", string password = "")
     {
         var tls = new JsonObject { ["serverName"] = sni };
         if (alpn is JsonArray protocols)
@@ -28,6 +59,8 @@ public static partial class XrayImport
                 ["hysteriaSettings"] = new JsonObject { ["version"] = 2, ["auth"] = auth }
             }
         };
+        if (obfs.Length > 0 || password.Length > 0)
+            node["streamSettings"]!["finalmask"] = HysteriaMask(obfs, password);
         var result = FromJson(node, name);
         result.NodeTcpOnly = tcpOnly;
         return result;
@@ -44,7 +77,7 @@ public static partial class XrayImport
                 continue;
             switch (key.ToLowerInvariant())
             {
-                case "sni" or "alpn":
+                case "sni" or "alpn" or "obfs" or "obfs-password" or "obfspassword":
                     break;
                 case "insecure" or "allowinsecure" or "skip-cert-verify" when value.ToLowerInvariant() is "0" or "false":
                 case "security" when value.Equals("tls", StringComparison.OrdinalIgnoreCase):
@@ -54,7 +87,6 @@ public static partial class XrayImport
                 default:
                     throw new ClientException(key.ToLowerInvariant() switch
                     {
-                        "obfs" or "obfs-password" or "obfspassword" => "Транспорт Hysteria 2 с obfs не поддерживается.",
                         "pinsha256" or "pin" => "Hysteria 2 требует закрепления сертификата.",
                         "mport" or "ports" or "hopinterval" => "Hysteria 2 требует смены портов.",
                         "fp" or "fingerprint" => "Hysteria 2 задаёт отпечаток клиента TLS.",
@@ -72,8 +104,12 @@ public static partial class XrayImport
         if (!endpoint.Contains(':') || endpoint.EndsWith(']'))
             endpoint += ":443";
         var (host, port) = Validate.ParseEndpoint(endpoint);
+        if (options.ContainsKey("obfs-password") && options.ContainsKey("obfsPassword"))
+            throw new ClientException("Пароль obfs указан дважды.");
         return HysteriaNode(name, host, port, Decode(authority[..sep]), options.GetValueOrDefault("sni", ""),
-            options.TryGetValue("alpn", out var valueAlpn) ? JsonValue.Create(valueAlpn) : null);
+            options.TryGetValue("alpn", out var valueAlpn) ? JsonValue.Create(valueAlpn) : null,
+            obfs: options.GetValueOrDefault("obfs", ""),
+            password: options.GetValueOrDefault("obfs-password", options.GetValueOrDefault("obfsPassword", "")));
     }
 
     private static Profile ForeignHysteria(JsonObject node, bool mihomo)
@@ -81,19 +117,22 @@ public static partial class XrayImport
         string server = Str(node, "server"), password = Str(node, "password");
         if (mihomo)
         {
-            Only(node, "name", "type", "server", "port", "password", "sni", "servername", "alpn", "skip-cert-verify", "udp", "tls");
+            Only(node, "name", "type", "server", "port", "password", "sni", "servername", "alpn", "skip-cert-verify", "udp", "tls", "obfs", "obfs-password");
             if (Flag(node, "skip-cert-verify") || !Flag(node, "tls", true))
                 throw new ClientException("Для Hysteria 2 нужна проверка TLS.");
             return HysteriaNode(Str(node, "name"), server, Validate.Port(Str(node, "port")), password,
-                Str(node, "sni", Str(node, "servername")), node["alpn"], !Flag(node, "udp", true));
+                Str(node, "sni", Str(node, "servername")), node["alpn"], !Flag(node, "udp", true),
+                Str(node, "obfs"), Str(node, "obfs-password"));
         }
-        Only(node, "tag", "type", "server", "server_port", "password", "tls", "network");
+        Only(node, "tag", "type", "server", "server_port", "password", "tls", "network", "obfs");
+        var obfs = Map(node, "obfs");
+        Only(obfs, "type", "password");
         var tls = Map(node, "tls");
         Only(tls, "enabled", "server_name", "insecure", "disable_sni", "alpn");
         if (!Flag(tls, "enabled") || Flag(tls, "insecure") || Flag(tls, "disable_sni") || Str(node, "network") is not ("" or "tcp"))
             throw new ClientException("Проверьте параметры TLS и передачи Hysteria 2.");
         return HysteriaNode(Str(node, "tag"), server, Validate.Port(Str(node, "server_port")), password,
-            Str(tls, "server_name"), tls["alpn"], Str(node, "network") == "tcp");
+            Str(tls, "server_name"), tls["alpn"], Str(node, "network") == "tcp", Str(obfs, "type"), Str(obfs, "password"));
     }
 
     private static JsonObject HysteriaTransport(JsonObject transport)

@@ -128,7 +128,7 @@ public static partial class XrayImport
         {
             if (net != "hysteria" || proto != "hysteria" || security != "tls")
                 throw new ClientException("Hysteria 2 требует транспорт Hysteria и TLS.");
-            Only(src, "network", "security", "hysteriaSettings", "tlsSettings");
+            Only(src, "network", "security", "hysteriaSettings", "tlsSettings", "finalmask");
             var tls = Map(src, "tlsSettings");
             Only(tls, "serverName", "allowInsecure", "alpn", "minVersion", "maxVersion");
             if (Flag(tls, "allowInsecure") || Str(tls, "maxVersion") is not ("" or "1.3"))
@@ -183,6 +183,7 @@ public static partial class XrayImport
         if (net == "hysteria")
         {
             stream["hysteriaSettings"] = HysteriaTransport(Map(src, "hysteriaSettings"));
+            if (src["finalmask"] != null) stream["finalmask"] = SafeHysteriaMask(Map(src, "finalmask"));
             return stream;
         }
         if (net == "tcp" && (src["tcpSettings"]?["header"]?["type"]?.ToString() ?? "none") != "none")
