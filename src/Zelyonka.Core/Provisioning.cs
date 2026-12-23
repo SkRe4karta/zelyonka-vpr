@@ -66,7 +66,7 @@ public sealed class HostReport
             plan.Profile.Rtc is { Guest: true } g ? $"Гость Телемоста передаёт пакеты локальному WireGuard на 127.0.0.1:{g.WirePort}. Новый внешний порт не открывается." : null,
             "/etc/zelyonka-vpr/"+plan.Profile.TunnelName,
             wire?$"UDP {plan.Profile.Port} · {plan.Profile.Network}":$"Сервис — {plan.Profile.TypeLabel}. Убедитесь, что обе стороны могут войти во встречу.",
-            wire?"Клиент разрешит входящий UDP на внешнем интерфейсе VPS и настроит пересылку IPv4 и NAT.":null,
+            wire?"Клиент добавит в iptables правила для входящего UDP на внешнем интерфейсе VPS, пересылки IPv4 и NAT.":null,
             wire && Ingress != null ? $"В nftables (inet {Ingress.Table} {Ingress.Chain}) служба откроет UDP {plan.Profile.Port} для всех IPv4-адресов. При остановке её правило удалится." : null,
             wire?"Правила в панели хостинга останутся без изменений.":null,
             wire&&!Forwarding?"Будет включена системная пересылка IPv4. Это влияет и на другие интерфейсы VPS.":null,
