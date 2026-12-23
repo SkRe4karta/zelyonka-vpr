@@ -46,6 +46,7 @@ internal sealed partial class MainWindow : Window
         vault = store;
         demo = demoMode;
         tab = Pref.LastTab;
+        trayLastTab = Pref.LastProtocolTab is >= 0 and < 3 ? Pref.LastProtocolTab : 0;
         ApplyTheme(Pref.Theme);
         Title = demo ? "zelenoglasska · Демо" : store?.IsLab == true ? "zelenoglasska · Стенд" : "zelenoglasska";
         FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI");
@@ -430,6 +431,7 @@ internal sealed partial class MainWindow : Window
     private static Grid Pair(UIElement a, UIElement b) => Columns(new Border { Child = a, Margin = new Thickness(0, 0, 5, 0) }, new Border { Child = b, Margin = new Thickness(5, 0, 0, 0) });
     private void Save()
     {
+        if (tab < 3) trayLastTab = Pref.LastProtocolTab = tab;
         vault?.Save(Data);
     }
     private void Commit(Action<ClientState> edit)

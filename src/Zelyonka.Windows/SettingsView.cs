@@ -472,6 +472,7 @@ internal sealed partial class MainWindow
         {
             foreach (var sub in loaded.Subscriptions)
                 sub.AutoUpdate = false;
+            loaded.Settings.ConnectAtLaunch = false;
             vault?.Save(loaded);
             Data = loaded;
             ApplyTheme(Pref.Theme);
@@ -497,7 +498,7 @@ internal sealed partial class MainWindow
             Option("Уведомления Windows", Pref.ShowNotifications, on => Pref.ShowNotifications = on), Line(),
             Option("Свернуть после запуска подключения", Pref.MinimizeOnConnect, on => Pref.MinimizeOnConnect = on), Line(),
             Option("Показывать избранное первым", Pref.ShowFavoritesFirst, on => Pref.ShowFavoritesFirst = on),
-            Caption("Соединение"), ReconnectOptions(), Gap(9),
+            StartupOptions(), Gap(9), Caption("Соединение"), ReconnectOptions(), Gap(9),
             Note("Ctrl+1…4 — вкладки   ·   Ctrl+M — размер окна\nCtrl+N — добавить   ·   Ctrl+O — открыть файл\nEsc — назад   ·   Ctrl+Q — выход", "monitor"),
             Gap(15), Btn(Detail($"zelenoglasska  ·  {typeof(App).Assembly.GetName().Version!.ToString(3)}  ·  Windows x64"),
                 VersionTap, "bare", "Версия приложения"),
