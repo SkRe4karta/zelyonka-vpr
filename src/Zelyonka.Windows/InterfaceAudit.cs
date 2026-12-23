@@ -590,15 +590,30 @@ internal sealed partial class MainWindow
         Expect("live resize restores the profile list", app.Wide && app.Pref.Expanded && app.Data.Pick(2)?.Id == restored.Selected[2]);
         app.Hide();
         var area = System.Windows.Forms.Screen.PrimaryScreen!.WorkingArea;
-        var nearTray = new System.Drawing.Point(area.Right - 48, area.Bottom + 8);
+        var nearTray = new System.Drawing.Point(area.Right - 48, area.Bottom - 2);
         app.OpenTrayWindow(nearTray);
         Dispatch();
         var menuWindow = app.trayWindow!;
         var hwnd = new System.Windows.Interop.WindowInteropHelper(menuWindow).Handle;
-        Expect("tray opens next to the click with the main window hidden",
-            GetTrayBounds(hwnd, out var actual) && Math.Abs(actual.Right - nearTray.X) <= 1 &&
-            Math.Abs(actual.Bottom - area.Bottom + 4) <= 1);
+        bool AtClick() => GetTrayBounds(hwnd, out var actual) &&
+            Math.Abs(actual.Right - nearTray.X) <= 1 && Math.Abs(actual.Bottom - (nearTray.Y - 6)) <= 1;
+        Expect("tray opens next to the click with the main window hidden", AtClick());
+        menuWindow.SizeToContent = SizeToContent.Manual;
+        menuWindow.Height = 195;
+        Dispatch();
+        Expect("tray keeps the click anchor when a shorter menu opens", AtClick());
         menuWindow.Close();
+        foreach (var scale in new[] { 1.0, 1.25, 1.5, 2.0 })
+        {
+            int width = (int)Math.Ceiling(328 * scale);
+            int height = (int)Math.Ceiling(347 * scale);
+            var anchor = TrayAnchor(new(2302, 1410), new(0, 0, 2560, 1380), width, height);
+            var left = TrayAnchor(new(-26, 1410), new(-2560, 0, 2560, 1380), width, height);
+            var top = TrayAnchor(new(32, -1420), new(0, -1380, 2560, 1380), width, height);
+            Expect($"tray respects 1440p work areas and signed coordinates at {scale:P0}",
+                anchor.X + width == 2302 && anchor.Y + height == 1376 &&
+                left.X + width == -26 && left.Y + height == 1376 && top.X == 32 && top.Y == -1376);
+        }
         app.ClosingViaShortcut();
         Dispatch();
         Expect("closing demo window releases timers and cancels work", !app.IsVisible && app.lifetime.IsCancellationRequested &&

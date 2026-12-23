@@ -56,35 +56,49 @@ internal sealed partial class MainWindow
         var view = new Border();
         popup.Content = Card(Scroll(view), "Surface", 12, 9, "Line");
 
-        // Mouse coordinates and monitor work areas are pixels, WPF uses DIPs.
-        // Move the HWND onto the target display before measuring at its DPI.
+        // Use the physical HWND rectangle throughout. Loaded can fire before
+        // SizeToContent has committed the final height, especially from the tray.
+        IntPtr handle = IntPtr.Zero;
+        bool queued = false;
+        void Constrain()
+        {
+            var dpi = VisualTreeHelper.GetDpi(popup);
+            popup.MaxHeight = Math.Max(1, (screen.Height - 12) / dpi.DpiScaleY);
+            popup.MaxWidth = Math.Max(1, (screen.Width - 12) / dpi.DpiScaleX);
+        }
         void Position()
         {
-            if (closing || !popup.IsLoaded) return;
-            var dpi = VisualTreeHelper.GetDpi(popup);
-            int w = (int)Math.Ceiling(popup.ActualWidth * dpi.DpiScaleX);
-            int h = (int)Math.Ceiling(popup.ActualHeight * dpi.DpiScaleY);
-            int x = cursor.X > screen.Left + screen.Width / 2 ? cursor.X - w : cursor.X;
-            int y = cursor.Y > screen.Top + screen.Height / 2 ? cursor.Y - h - 6 : cursor.Y + 6;
-            MoveTrayHandle(new WindowInteropHelper(popup).Handle,
-                Math.Clamp(x, screen.Left + 4, Math.Max(screen.Left + 4, screen.Right - w - 4)),
-                Math.Clamp(y, screen.Top + 4, Math.Max(screen.Top + 4, screen.Bottom - h - 4)));
+            if (closing || handle == IntPtr.Zero || !GetTrayBounds(handle, out var bounds)) return;
+            var point = TrayAnchor(cursor, screen, bounds.Right - bounds.Left, bounds.Bottom - bounds.Top);
+            if (bounds.Left != point.X || bounds.Top != point.Y)
+                MoveTrayHandle(handle, point.X, point.Y);
+        }
+        void AfterLayout()
+        {
+            if (queued || closing) return;
+            queued = true;
+            popup.Dispatcher.InvokeAsync(() =>
+            {
+                queued = false;
+                if (closing) return;
+                Constrain();
+                Position();
+            }, DispatcherPriority.Loaded);
         }
         popup.SourceInitialized += (_, _) =>
         {
-            var handle = new WindowInteropHelper(popup).Handle;
-            MoveTrayHandle(handle, screen.Left + 4, screen.Top + 4);
-            var dpi = VisualTreeHelper.GetDpi(popup);
-            popup.MaxHeight = Math.Max(100, (screen.Height - 12) / dpi.DpiScaleY);
-            popup.MaxWidth = Math.Max(100, (screen.Width - 12) / dpi.DpiScaleX);
+            handle = new WindowInteropHelper(popup).Handle;
+            Position();
+            Constrain();
             if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000))
             {
                 int rounded = 2;
                 DwmSetWindowAttribute(handle, 33, ref rounded, 4);
             }
         };
-        popup.SizeChanged += (_, _) => Position();
-        popup.Loaded += (_, _) => Position();
+        popup.SizeChanged += (_, _) => AfterLayout();
+        popup.DpiChanged += (_, _) => AfterLayout();
+        popup.ContentRendered += (_, _) => Position();
         popup.Closing += (_, _) => closing = true;
         popup.Deactivated += (_, _) => { if (!closing) popup.Close(); };
         popup.Closed += (_, _) =>
@@ -160,8 +174,20 @@ internal sealed partial class MainWindow
         tick();
         popup.Show();
         if (closing) return;
+        Position();
+        AfterLayout();
         if (!Previewing) popup.Activate();
         timer.Start();
+    }
+
+    private static System.Drawing.Point TrayAnchor(System.Drawing.Point cursor,
+        System.Drawing.Rectangle area, int width, int height)
+    {
+        const int edge = 4;
+        int x = cursor.X > area.Left + area.Width / 2 ? cursor.X - width : cursor.X;
+        int y = cursor.Y > area.Top + area.Height / 2 ? cursor.Y - height - 6 : cursor.Y + 6;
+        return new(Math.Clamp(x, area.Left + edge, Math.Max(area.Left + edge, area.Right - width - edge)),
+            Math.Clamp(y, area.Top + edge, Math.Max(area.Top + edge, area.Bottom - height - edge)));
     }
 
     private static void MoveTrayHandle(IntPtr handle, int x, int y)
