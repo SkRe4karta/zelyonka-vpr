@@ -21,7 +21,7 @@ try {
     $flags = @()
     if ($WithCores) {
         $helper = Join-Path $repo 'artifacts/zv-verify.exe'
-        if ((Get-FileHash -LiteralPath $helper).Hash -ne '2A60558627261CAA10010681ACA4C0291C3B064A1C47807CA49A582A7A4AF1E8') {
+        if ((Get-FileHash -LiteralPath $helper).Hash -ne 'E1318D7CFBE670A4AA7B14BE685553370CF1CC76710126EB6D38FCF95932D32A') {
             throw 'Unexpected olcRTC validator. Build with the pinned Go toolchain.'
         }
         $pair = Join-Path $repo 'artifacts/zv-pair.exe'

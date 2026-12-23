@@ -58,6 +58,7 @@ if ! command -v sha256sum >/dev/null; then
     sha256sum() { printf '%s  -\n' "$(cat "$@")"; }
 fi
 old=$(printf old | sha256sum | cut -d' ' -f1)
+rc5=$(printf rc5 | sha256sum | cut -d' ' -f1)
 stock=$(printf stock | sha256sum | cut -d' ' -f1)
 main=$(printf current | sha256sum | cut -d' ' -f1)
 guest=$(printf guest | sha256sum | cut -d' ' -f1)
@@ -79,6 +80,8 @@ for action in start restart meeting status members; do
     printf old > engine
     expect 0 rtc "$main"
     expect 22 guest "$guest" "$old_guest" "$old_guest"
+    printf rc5 > engine
+    expect 0 rtc "$main"
     printf stock > engine
     expect 0 rtc "$main"
     printf current > engine
@@ -105,7 +108,7 @@ code=0
 call=$(restore_guard) || code=$?
 test "$code" = 22 && test "$call" = stop || exit 1
 '@
-$fixture = $fixture.Replace('@IMAGE@', $imageCheck.Replace('@RTC019@', '$stock').Replace('@RTC018@', '$old').Replace('@GUESTRC1@', '$rc1_guest')).Replace('@RESTORE@', $restoreCheck)
+$fixture = $fixture.Replace('@IMAGE@', $imageCheck.Replace('@RTCRC5@', '$rc5').Replace('@RTC019@', '$stock').Replace('@RTC018@', '$old').Replace('@GUESTRC1@', '$rc1_guest')).Replace('@RESTORE@', $restoreCheck)
 $temp = [System.IO.Directory]::CreateTempSubdirectory('zv-image-check-')
 try {
     Push-Location -LiteralPath $temp.FullName

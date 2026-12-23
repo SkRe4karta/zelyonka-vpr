@@ -174,7 +174,8 @@ public static partial class RemoteHost
         if (values.Any(v => !Regex.IsMatch(v, @"\A[a-z0-9-]{1,64}\z")))
             throw new ClientException("Некорректный параметр установщика.");
         var script = ProvisionPlan.Resource(resource).Replace("@RTC018@", CoreKit.RtcServer018.ToLowerInvariant())
-            .Replace("@RTC019@", CoreKit.RtcServer019.ToLowerInvariant());
+            .Replace("@RTC019@", CoreKit.RtcServer019.ToLowerInvariant())
+            .Replace("@RTCRC5@", CoreKit.RtcServerRc5.ToLowerInvariant());
         if (resource is "check.sh" or "install.sh")
             script = script.Replace("@NFT_PROBE@", ProvisionPlan.Resource("ingress-target.sh").TrimEnd());
         if (resource == "manage.sh")

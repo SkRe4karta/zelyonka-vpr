@@ -163,8 +163,61 @@ index 1dc2de5..fa1b529 100644
  	if err != nil {
  		logger.Warnf("vp8channel: startKCP for peer control 0x%08x failed: %v", epoch, err)
  
+diff --git a/internal/transport/vp8channel/telemost_sample_test.go b/internal/transport/vp8channel/telemost_sample_test.go
+new file mode 100644
+index 0000000..0c70b0e
+--- /dev/null
++++ b/internal/transport/vp8channel/telemost_sample_test.go
+@@ -0,0 +1,47 @@
++// Tests for the zelenoglasska Telemost delta frame writer.
++package vp8channel
++
++import (
++	"bytes"
++	"testing"
++	"time"
++)
++
++func TestTelemostVP8Frames(t *testing.T) {
++	header := buildEpochHeaderTo(15, 11, 42)
++	original := append(header[:], bytes.Repeat([]byte{9}, 1040)...)
++	saved := bytes.Clone(original)
++	buf := vp8Sample(nil, original, true)
++	if !bytes.Equal(buf, original) {
++		t.Fatal("missing initial keyframe")
++	}
++	buf = vp8Sample(buf, original, false)
++	token, peer, dst, ok := parseEpochHeader(buf)
++	if !ok || token != 15 || peer != 11 || dst != 42 || buf[0]&1 == 0 || !bytes.Equal(buf[epochHdrLen:], original[epochHdrLen:]) {
++		t.Fatal("bad delta frame")
++	}
++	if !bytes.Equal(saved, original) {
++		t.Fatal("input frame was mutated")
++	}
++	if len(buf)+wireCRCLen+12+4 >= 1200 {
++		t.Fatal("RTP payload too large")
++	}
++	buf = vp8Sample(buf, header[:], true)
++	if !bytes.Equal(buf, header[:]) {
++		t.Fatal("request for keyframe ignored")
++	}
++}
++
++// ai-generated: keep MTU protection independent of the rate and bound the queue.
++func TestTelemostSchedule(t *testing.T) {
++	for _, tt := range []struct{ batch, slots, window, want int }{
++		{1, 1, 16, 16}, {3, 3, 4096, 64}, {64, 6, 512, 64}, {256, 6, 4096, 64},
++	} {
++		p := &streamTransport{frameInterval: time.Second / 60, sendWindow: tt.window, data: newDataPlane(2, nil), control: newKCPPlane(2, nil)}
++		p.scheduleTelemost(tt.batch)
++		if p.frameInterval != time.Second/60/time.Duration(tt.slots) || p.batchSize != 1 ||
++			p.sendWindow != tt.want || p.data.sndWnd != tt.want || p.control.sndWnd != tt.want {
++			t.Errorf("wrong Telemost schedule for %+v", tt)
++		}
++	}
++}
 diff --git a/internal/transport/vp8channel/transport.go b/internal/transport/vp8channel/transport.go
-index 084f476..0f68035 100644
+index 084f476..640159a 100644
 --- a/internal/transport/vp8channel/transport.go
 +++ b/internal/transport/vp8channel/transport.go
 @@ -1,3 +1,4 @@
@@ -188,7 +241,7 @@ index 084f476..0f68035 100644
 +	if _, ok := session.(interface{ TelemostVP8() }); ok && ride.dress == nil {
 +		// Keep each KCP segment within one RTP payload. The configured
 +		// batch is an upper bound, not an instruction to fragment frames.
-+		tr.batchSize = 1
++		tr.scheduleTelemost(opts.BatchSize)
 +		const telemostMTU = 1040
 +		tr.videoMTU, tr.data.mtu, tr.control.mtu = telemostMTU, telemostMTU, telemostMTU
 +		ride.keyframes = true
@@ -197,7 +250,7 @@ index 084f476..0f68035 100644
  	tr.carrier = ride
  	if ride.answersKeyframeRequests() {
  		stream.SetKeyframeRequestHandler(tr.requestKeyframe)
-@@ -569,3 +581,21 @@ func (p *streamTransport) CanSend() bool {
+@@ -569,3 +581,33 @@ func (p *streamTransport) CanSend() bool {
  func (p *streamTransport) Features() transport.Features {
  	return p.shaper.Features(transport.Features{MaxPayloadSize: defaultMaxPayloadSize, Datagram: true})
  }
@@ -218,6 +271,18 @@ index 084f476..0f68035 100644
 +	}
 +	dst = append(dst[:0], vp8Interframe[:]...)
 +	return append(dst, frame[tokenOff:]...)
++}
++
++// ai-generated: pace each Telemost batch as individual RTP samples, retaining
++// the provider limiter. A 4096 segment KCP window can otherwise queue tens of
++// seconds of data behind one busy connection before a DNS reply gets a turn.
++func (p *streamTransport) scheduleTelemost(batch int) {
++	const maxSlots = 6
++	const maxOutstanding = 64
++	p.frameInterval /= time.Duration(min(maxSlots, max(1, batch)))
++	p.batchSize = 1
++	p.sendWindow = min(p.sendWindow, maxOutstanding)
++	p.data.sndWnd, p.control.sndWnd = p.sendWindow, p.sendWindow
 +}
 diff --git a/internal/transport/vp8channel/writer.go b/internal/transport/vp8channel/writer.go
 index 8d14deb..53abe71 100644
@@ -246,41 +311,3 @@ index 8d14deb..53abe71 100644
  		p.limiter.Charge(len(data))
  	}
  	return written
-diff --git a/internal/transport/vp8channel/telemost_sample_test.go b/internal/transport/vp8channel/telemost_sample_test.go
-new file mode 100644
-index 0000000..3ee655e
---- /dev/null
-+++ b/internal/transport/vp8channel/telemost_sample_test.go
-@@ -0,0 +1,32 @@
-+// Tests for the zelenoglasska Telemost delta frame writer.
-+package vp8channel
-+
-+import (
-+	"bytes"
-+	"testing"
-+)
-+
-+func TestTelemostVP8Frames(t *testing.T) {
-+	header := buildEpochHeaderTo(15, 11, 42)
-+	original := append(header[:], bytes.Repeat([]byte{9}, 1040)...)
-+	saved := bytes.Clone(original)
-+	buf := vp8Sample(nil, original, true)
-+	if !bytes.Equal(buf, original) {
-+		t.Fatal("missing initial keyframe")
-+	}
-+	buf = vp8Sample(buf, original, false)
-+	token, peer, dst, ok := parseEpochHeader(buf)
-+	if !ok || token != 15 || peer != 11 || dst != 42 || buf[0]&1 == 0 || !bytes.Equal(buf[epochHdrLen:], original[epochHdrLen:]) {
-+		t.Fatal("bad delta frame")
-+	}
-+	if !bytes.Equal(saved, original) {
-+		t.Fatal("input frame was mutated")
-+	}
-+	if len(buf)+wireCRCLen+12+4 >= 1200 {
-+		t.Fatal("RTP payload too large")
-+	}
-+	buf = vp8Sample(buf, header[:], true)
-+	if !bytes.Equal(buf, header[:]) {
-+		t.Fatal("request for keyframe ignored")
-+	}
-+}
