@@ -98,6 +98,7 @@ internal static class ChannelIdentity
 
 internal static class Broker
 {
+    internal const int EmergencyExit = 72;
     internal const string Rejoining = "Телемост · восстановление через DNS over HTTPS";
     internal const string MediaRepair = "Телемост · повторный вход с сохранением адаптера";
     internal delegate Task ReportStatus(ConnectionStage stage, string caption, string? problem, WfpProblem? filterError = null,
@@ -140,6 +141,11 @@ internal static class Broker
         async Task Report(ConnectionStage stage, string caption, string? problem = null, WfpProblem? filterError = null,
             ulong dnsBlockV4 = 0) =>
             await output.WriteLineAsync(JsonSerializer.Serialize(new SessionReply(stage, caption, problem, filterError, dnsBlockV4)));
+        // This is the dedicated per-session process. Arm its last-resort
+        // shutdown only on a stop request or when the controller goes away.
+        // Never set a wall-clock limit on a healthy or protected session.
+        using var shutdownLimit = new System.Threading.Timer(_ => Environment.Exit(EmergencyExit), null,
+            Timeout.Infinite, Timeout.Infinite);
         async Task Watch()
         {
             try
@@ -147,7 +153,11 @@ internal static class Broker
                 _ = await channel.ReadAsync(new byte[1], cancel);
             }
             catch (Exception e) when (e is IOException or OperationCanceledException or ObjectDisposedException) { }
-            finally { try { shutdown.Cancel(); } catch (ObjectDisposedException) { } }
+            finally
+            {
+                shutdownLimit.Change(TimeSpan.FromSeconds(35), Timeout.InfiniteTimeSpan);
+                shutdown.Cancel();
+            }
         }
         var stop = Watch();
         try

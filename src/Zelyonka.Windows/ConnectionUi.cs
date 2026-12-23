@@ -28,6 +28,7 @@ internal sealed partial class MainWindow
 
     private void Power(int index, Profile? p)
     {
+        if (stoppingForExit || exiting) return;
         if (p == null)
         {
             AddProfile(index);

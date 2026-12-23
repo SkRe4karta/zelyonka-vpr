@@ -83,7 +83,7 @@ internal sealed class SessionController : IDisposable
     {
         lock (gate)
         {
-            if (active == null || active.IsCancellationRequested)
+            if (active == null || active.IsCancellationRequested && message.Stage != ConnectionStage.Stopping)
                 return;
             current = current with
             {
@@ -115,6 +115,12 @@ internal sealed class SessionController : IDisposable
         Changed?.Invoke();
     }
 
+    internal Task StopAsync()
+    {
+        Stop();
+        lock (gate) return pending ?? Task.CompletedTask;
+    }
+
     internal static async Task<SessionReply> Exchange(SessionRequest data, Action<SessionReply> report, CancellationToken cancel)
     {
         cancel.ThrowIfCancellationRequested();
@@ -135,11 +141,12 @@ internal sealed class SessionController : IDisposable
         };
         if (elevated)
             start.Verb = "runas";
-        using var broker = Process.Start(start) ?? throw new ClientException("Помощник подключения недоступен.");
         using var handshake = CancellationTokenSource.CreateLinkedTokenSource(cancel);
         handshake.CancelAfter(TimeSpan.FromSeconds(20));
+        using var broker = Process.Start(start) ?? throw new ClientException("Помощник подключения недоступен.");
         try
         {
+            handshake.Token.ThrowIfCancellationRequested();
             var wait = pipe.WaitForConnectionAsync(handshake.Token);
             if (await Task.WhenAny(wait, broker.WaitForExitAsync(handshake.Token)) != wait)
             {
@@ -163,6 +170,9 @@ internal sealed class SessionController : IDisposable
             finally { CryptographicOperations.ZeroMemory(packet); }
             using var reader = new StreamReader(pipe, new UTF8Encoding(false, true), false, 4096, true);
             using var exitTimeout = new CancellationTokenSource();
+            using var startup = new CancellationTokenSource(TimeSpan.FromMinutes(3));
+            using var read = CancellationTokenSource.CreateLinkedTokenSource(exitTimeout.Token, startup.Token);
+            var receive = read.Token;
             // A cancellation can be raised on the WPF dispatcher while the
             // helper is busy. Never perform synchronous pipe I/O on that thread.
             async Task RequestStop()
@@ -175,13 +185,27 @@ internal sealed class SessionController : IDisposable
                 exitTimeout.CancelAfter(TimeSpan.FromSeconds(15));
                 _ = RequestStop();
             });
-            while (await reader.ReadLineAsync(exitTimeout.Token) is { } line)
+            while (true)
             {
+                string? line;
+                try { line = await reader.ReadLineAsync(receive); }
+                catch (OperationCanceledException) when (startup.IsCancellationRequested && !cancel.IsCancellationRequested)
+                {
+                    if (data.Profile.Access != AccessMode.Adapter || data.Rules.OnFailure == FailPolicy.Off || data.Audit)
+                        throw new ClientException("Превышено время запуска подключения.");
+                    // Closing IPC here would discard an active WFP session.
+                    report(new(ConnectionStage.Repair, "Запуск затянулся", "Для завершения нажмите «Отключить»."));
+                    receive = exitTimeout.Token;
+                    continue;
+                }
+                if (line == null) break;
                 if (line.Length > 4096)
                     throw new ClientException("Неизвестный ответ помощника.");
                 var update = JsonSerializer.Deserialize<SessionReply>(line) ?? throw new ClientException("Пустой ответ помощника.");
                 if (update.Stage is ConnectionStage.Idle or ConnectionStage.Checked or ConnectionStage.Failed)
                     return update;
+                if (update.Stage is ConnectionStage.Running or ConnectionStage.Repair)
+                    startup.CancelAfter(Timeout.Infinite);
                 if (!cancel.IsCancellationRequested)
                     report(update);
             }
@@ -198,15 +222,21 @@ internal sealed class SessionController : IDisposable
             pipe.Close();
             if (!broker.HasExited)
             {
-                using var finish = new CancellationTokenSource(TimeSpan.FromSeconds(12));
+                using var finish = new CancellationTokenSource(TimeSpan.FromSeconds(15));
                 try
                 {
                     await broker.WaitForExitAsync(finish.Token);
                 }
-                catch (OperationCanceledException) { }
+                catch (OperationCanceledException)
+                {
+                    report(new(ConnectionStage.Stopping, "Ожидаем завершения помощника"));
+                    await broker.WaitForExitAsync();
+                }
             }
-            if (!data.Audit && data.Profile.Access == AccessMode.SystemProxy && broker.HasExited)
+            if (!data.Audit && data.Profile.Access == AccessMode.SystemProxy)
                 SystemProxy.Recover();
+            if (broker.ExitCode == Broker.EmergencyExit)
+                throw new ClientException("Помощник превысил время остановки. Проверьте сетевые параметры Windows.", false);
         }
     }
     public void Dispose()

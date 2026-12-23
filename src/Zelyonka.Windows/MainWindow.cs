@@ -28,7 +28,7 @@ internal sealed partial class MainWindow : Window
     private Button? cancelWork;
     private WeakReference<UIElement>? modalOrigin;
     private readonly CancellationTokenSource lifetime = new();
-    private bool exiting, started;
+    private bool exiting, started, stoppingForExit;
     private int tab, settingsIndex = 1;
     private bool Wide => Width >= 700 || WindowState == WindowState.Maximized && SystemParameters.WorkArea.Width >= 700;
     private bool Previewing => vault == null;
@@ -165,13 +165,22 @@ internal sealed partial class MainWindow : Window
         Activate();
         Focus();
     }
-    private void ExitApp()
+    private async void ExitApp()
     {
+        if (exiting || stoppingForExit) return;
+        if (session.Busy)
+        {
+            stoppingForExit = true;
+            try { await session.StopAsync(); }
+            catch (Exception ex) { Toast(Feedback.Explain(ex), true); return; }
+            finally { stoppingForExit = false; }
+        }
         exiting = true;
         Close();
     }
     private void ClosingWindow(object? sender, CancelEventArgs e)
     {
+        if (stoppingForExit) { e.Cancel = true; return; }
         if (Previewing)
             return;
         if (!exiting && Pref.TrayOnClose && tray != null)
