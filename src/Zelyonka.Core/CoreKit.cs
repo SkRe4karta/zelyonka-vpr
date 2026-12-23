@@ -79,21 +79,27 @@ public sealed class CoreKit(string root)
 
     public async Task ValidateAsync(Engine engine, string config, CancellationToken cancel)
     {
+        cancel.ThrowIfCancellationRequested();
         var file = EngineFile(engine);
         using var locked = OpenVerified(file);
+        cancel.ThrowIfCancellationRequested();
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancel);
         timeout.CancelAfter(TimeSpan.FromSeconds(15));
         using var process = new Process { StartInfo = StartInfo(file, "run", "-test", "-format", "json", "-config", "stdin:") };
         if (!process.Start())
             throw new ClientException("Не удалось запустить проверку ядра.");
+        // The synchronous StandardOutput/StandardError getters transfer
+        // ownership of the readers to the caller, even for asynchronous reads.
+        using var outputReader = process.StandardOutput;
+        using var errorReader = process.StandardError;
         try
         {
-            var output = process.StandardOutput.BaseStream.CopyToAsync(Stream.Null, timeout.Token);
-            var errors = process.StandardError.BaseStream.CopyToAsync(Stream.Null, timeout.Token);
-            await process.StandardInput.WriteAsync(config.AsMemory(), timeout.Token);
+            var output = outputReader.BaseStream.CopyToAsync(Stream.Null, 8192, timeout.Token);
+            var errors = errorReader.BaseStream.CopyToAsync(Stream.Null, 8192, timeout.Token);
+            await process.StandardInput.WriteAsync(config.AsMemory(), timeout.Token).ConfigureAwait(false);
             process.StandardInput.Close();
-            await process.WaitForExitAsync(timeout.Token);
-            await Task.WhenAll(output, errors);
+            await process.WaitForExitAsync(timeout.Token).ConfigureAwait(false);
+            await Task.WhenAll(output, errors).ConfigureAwait(false);
             if (process.ExitCode != 0)
                 throw new ClientException($"Ядро {file} отклонило настройки. Код {process.ExitCode}. Проверьте транспорт и маршруты.");
         }
@@ -101,6 +107,8 @@ public sealed class CoreKit(string root)
         {
             if (!process.HasExited)
                 process.Kill(entireProcessTree: true);
+            try { process.StandardInput.Dispose(); }
+            catch (IOException) { } // A canceled write can leave a broken pipe.
         }
     }
 }
