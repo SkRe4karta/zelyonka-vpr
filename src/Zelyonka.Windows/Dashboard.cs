@@ -270,7 +270,17 @@ internal sealed partial class MainWindow
                 AccessMode.SystemProxy => "Прокси Windows  ·  127.0.0.1:" + Pref.LocalPort,
                 _ => "Локальный прокси  ·  127.0.0.1:" + Pref.LocalPort
             };
-            group.AddViews(Gap(6), Txt(hint, 12.5, "Muted").Centered());
+            if (index == 2) group.AddViews(Gap(6), Txt(hint, 12.5, "Muted").Centered());
+            else
+            {
+                var mode = Btn(H(Icon(current.Access == AccessMode.Adapter ? "routes" : "globe", 15, "Accent"),
+                    Gap(7), Txt(ConnectionLabel(current), 13, "Accent", true), Gap(9), Icon("next", 13, "Accent")),
+                    () => Safe(() => PickTunnel(current)), "selected", "Режим подключения");
+                mode.Padding = new Thickness(12, 6, 12, 6);
+                group.AddViews(Gap(12), mode.Centered(), Gap(6),
+                    Txt(current.Access == AccessMode.Adapter ? guard == FailPolicy.Off ? "Без защиты при обрыве" :
+                        Protection[(int)guard] : "127.0.0.1:" + Pref.LocalPort, 12, "Muted").Centered());
+            }
         }
         group.Centered();
         var g = new Grid { ClipToBounds = true };
@@ -303,17 +313,22 @@ internal sealed partial class MainWindow
     private readonly string[] profileSearch = ["", "", ""];
     private readonly bool[] favoritesOnly = new bool[3];
     private Guid? filterSource;
-    private int wireFilter;
+    private Guid? sourceAnchor;
+    private Engine? wireFilter;
+    private Guid? wireAnchor;
     private FrameworkElement ProfileList(int index, bool compact = false)
     {
-        var all = Data.Profiles.Where(p => p.Tab == index && !p.Archived).OrderByDescending(x => Pref.ShowFavoritesFirst && x.Favorite).ToList();
+        var all = Data.Profiles.Where(p => p.Tab == index && !p.Archived)
+            .OrderByDescending(p => index == 1 && p.Managed)
+            .ThenByDescending(p => Pref.ShowFavoritesFirst && p.Favorite).ToList();
+        var current = Data.Pick(index);
+        var active = current?.Id;
         string title = index switch
         {
-            0 => "Серверы Xray",
-            1 => "Туннели WireGuard",
-            _ => "Профили olcRTC"
+            0 => "Серверы Xray", 1 => "Туннели", _ => "Профили olcRTC"
         };
-        var heading = Between(Txt(title, 18, "Ink", true), H(Badge(all.Count.ToString(), "Muted", "Soft"),
+        var count = new Border();
+        var heading = Between(Txt(title, 18, "Ink", true), H(count,
             IconButton("settings", "Настройки протокола", () => OpenSettings(index switch { 0 => 1, 1 => 3, _ => 0 })).MarginOf(7, 0, 0, 0)));
         var top = V(compact ? null : heading);
         var list = V();
@@ -321,74 +336,89 @@ internal sealed partial class MainWindow
         var pager = new Border();
         int page = 0;
         const int pageSize = 36;
-        var active = Data.Pick(index)?.Id;
-        if (all.Count < 5)
-        {
-            profileSearch[index] = "";
-            favoritesOnly[index] = false;
-        }
-        var search = Search("Поиск по профилям", v => { page = 0; Filter(v); }, profileSearch[index]);
-        var filterIcon = new Border();
-        void DrawFavorites()
-        {
-            bool only = favoritesOnly[index];
-            var button = IconButton(only ? "starOn" : "star", only ? "Показать все профили" : "Только избранные", () =>
-            {
-                favoritesOnly[index] = !favoritesOnly[index];
-                page = 0;
-                DrawFavorites();
-                Filter(profileSearch[index]);
-            }, only ? "Accent" : "Muted", 18);
-            filterIcon.Child = button;
-        }
-        DrawFavorites();
-        top.AddViews(all.Count >= 5 ? Between(search, filterIcon.MarginOf(6, 0, 0, 0)).MarginOf(0, 9, 0, 0) : null);
         if (index == 0)
         {
-            var groups = all.GroupBy(p => p.SubscriptionId ?? Guid.Empty).ToDictionary(g => g.Key, g => g.Count());
-            if (groups.Count < 2 || !groups.ContainsKey(filterSource ?? Guid.Empty))
-                filterSource = null;
-            if (groups.Count >= 2)
+            // Browsing another provider must not silently change the live selection.
+            if (sourceAnchor != active || filterSource == null || filterSource != Guid.Empty &&
+                !Data.Subscriptions.Any(s => s.Id == filterSource))
             {
-                var ids = new List<Guid?> { null };
-                var names = new List<string> { "Все источники  ·  " + all.Count };
-                foreach (var sub in Data.Subscriptions)
+                filterSource = current?.SubscriptionId ?? Guid.Empty;
+                sourceAnchor = active;
+            }
+            var selector = new Border();
+            void Sources()
+            {
+                var feeds = Data.Subscriptions.OrderByDescending(s => s.Favorite).ToArray();
+                var ids = new[] { Guid.Empty }.Concat(feeds.Select(s => s.Id)).ToList();
+                var totals = all.GroupBy(p => p.SubscriptionId ?? Guid.Empty).ToDictionary(g => g.Key, g => g.Count());
+                string Label(Subscription s)
                 {
-                    if (!groups.TryGetValue(sub.Id, out int count))
-                        continue;
-                    ids.Add(sub.Id);
-                    names.Add(sub.Name + "  ·  " + count);
+                    var value = s.Name;
+                    if (Uri.TryCreate(value, UriKind.Absolute, out var address)) value = address.IdnHost;
+                    return (s.Favorite ? "★  " : "") + value + "  ·  " + totals.GetValueOrDefault(s.Id);
                 }
-                if (groups.TryGetValue(Guid.Empty, out int standalone))
-                {
-                    ids.Add(Guid.Empty);
-                    names.Add("Без подписки  ·  " + standalone);
-                }
-                var sources = Select(ids.IndexOf(filterSource), names.ToArray());
+                var labels = feeds.Select(Label).Prepend("Конфигурации  ·  " + totals.GetValueOrDefault(Guid.Empty)).ToArray();
+                var sources = Select(ids.IndexOf(filterSource ?? Guid.Empty), labels);
                 System.Windows.Automation.AutomationProperties.SetName(sources, "Источник профилей");
                 sources.SelectionChanged += (_, _) =>
                 {
-                    if (sources.SelectedIndex < 0)
-                        return;
+                    if (sources.SelectedIndex < 0) return;
                     filterSource = ids[sources.SelectedIndex];
                     page = 0;
-                    Filter(profileSearch[index]);
+                    Sources();
+                    Filter("");
                 };
-                top.AddViews(sources.MarginOf(0, 7, 0, 0));
+                var selected = feeds.FirstOrDefault(s => s.Id == filterSource);
+                if (selected == null) { selector.Child = sources; return; }
+                var star = IconButton(selected.Favorite ? "starOn" : "star",
+                    selected.Favorite ? "Открепить подписку" : "Закрепить подписку", () => Safe(() =>
+                    {
+                        Commit(s => s.Subscriptions.Single(x => x.Id == selected.Id).Favorite = !selected.Favorite);
+                        RenderBody();
+                    }), selected.Favorite ? "Accent" : "Muted", 18);
+                selector.Child = Between(sources, star.MarginOf(6, 0, 0, 0));
             }
+            Sources();
+            top.AddViews(selector.MarginOf(0, 10, 0, 0));
         }
-        if (index == 1)
+        else if (index == 1)
         {
-            if (all.Select(p => p.Engine).Distinct().Count() == 2)
+            if (wireAnchor != active || wireFilter == null)
             {
-                var mode = new Border();
-                void Rebuild() => mode.Child = Segments(["Все", "WireGuard", "AmneziaWG 3.1"], wireFilter,
-                    i => { wireFilter = i; page = 0; Rebuild(); Filter(profileSearch[1]); });
-                Rebuild();
-                top.AddViews(mode.MarginOf(0, 8, 0, 0));
+                wireAnchor = active;
+                wireFilter = current?.Engine ?? Engine.WireGuard;
             }
-            else wireFilter = 0;
+            var mode = new Border();
+            void Rebuild() => mode.Child = Segments(["WireGuard", "AmneziaWG 3.1"],
+                wireFilter == Engine.WireGuard ? 0 : 1, i =>
+                {
+                    wireFilter = i == 0 ? Engine.WireGuard : Engine.AmneziaWG;
+                    page = 0;
+                    Rebuild();
+                    Filter("");
+                });
+            Rebuild();
+            top.AddViews(mode.MarginOf(0, 10, 0, 0));
         }
+        else if (all.Count >= 5)
+        {
+            var search = Search("Поиск по профилям", v => { page = 0; Filter(v); }, profileSearch[index]);
+            var filterIcon = new Border();
+            void DrawFavorites()
+            {
+                bool only = favoritesOnly[index];
+                filterIcon.Child = IconButton(only ? "starOn" : "star", only ? "Показать все профили" : "Только избранные", () =>
+                {
+                    favoritesOnly[index] = !only;
+                    page = 0;
+                    DrawFavorites();
+                    Filter(profileSearch[index]);
+                }, only ? "Accent" : "Muted", 18);
+            }
+            DrawFavorites();
+            top.AddViews(Between(search, filterIcon.MarginOf(6, 0, 0, 0)).MarginOf(0, 9, 0, 0));
+        }
+        else { profileSearch[index] = ""; favoritesOnly[index] = false; }
         top.AddViews(pager);
         void Filter(string query, bool scrollToSelected = false)
         {
@@ -396,47 +426,56 @@ internal sealed partial class MainWindow
             list.Children.Clear();
             pager.Child = null;
             viewport.ScrollToTop();
-            if (all.Count == 0)
-            {
-                var outline = Card(Icon(TabIcons[index], 28, "Accent"), "Tint", 17, 15).Centered();
-                string head = index switch
-                {
-                    0 => "Нет серверов",
-                    1 => "Нет туннелей",
-                    _ => "Нет встреч"
-                };
-                string msg = index switch
-                {
-                    0 => "Импортируйте подписку из 3x-ui или Remnawave, ссылку узла или JSON.",
-                    1 => "Импортируйте готовый профиль или установите WireGuard и AmneziaWG на свой VPS.",
-                    _ => "Добавьте встречу Яндекс Телемоста и подключите свой сервер olcRTC."
-                };
-                var sub = Detail(msg);
-                sub.TextAlignment = TextAlignment.Center;
-                sub.MaxWidth = 280;
-                var prompt = V(outline, Gap(13), Txt(head, 17, "Ink", true).Centered(), Gap(6), sub.Centered());
-                prompt.Margin = new Thickness(7, 54, 7, 0);
-                if (index < 2)
-                    prompt.AddViews(Gap(13), ActionButton("Открыть файл", () => ImportFile(index), "file", "text").Centered());
-                list.Children.Add(prompt);
-                return;
-            }
-            var matches = all.Where(p => (index != 0 || filterSource == null || (p.SubscriptionId ?? Guid.Empty) == filterSource) &&
-                (index != 1 || wireFilter == 0 || p.Engine == (wireFilter == 1 ? Engine.WireGuard : Engine.AmneziaWG)) &&
-                (!favoritesOnly[index] || p.Favorite) &&
+            var matches = all.Where(p => (index != 0 || (p.SubscriptionId ?? Guid.Empty) == filterSource) &&
+                (index != 1 || p.Engine == wireFilter) && (!favoritesOnly[index] || p.Favorite) &&
                 (query.Length == 0 || Friendly(p).Contains(query, StringComparison.OrdinalIgnoreCase) ||
                 Summary(p).Contains(query, StringComparison.OrdinalIgnoreCase))).ToList();
+            count.Child = Badge(matches.Count.ToString(), "Muted", "Soft");
+            if (matches.Count == 0)
+            {
+                string head = index switch
+                {
+                    0 when filterSource == Guid.Empty => "Нет отдельных конфигураций",
+                    0 => "В этой подписке нет серверов",
+                    1 => "Нет туннелей " + AccessName(wireFilter!.Value),
+                    _ => all.Count == 0 ? "Нет встреч" : "По этому запросу профилей нет."
+                };
+                var sub = Detail(index switch
+                {
+                    0 when filterSource == Guid.Empty => "Добавьте ссылку узла или откройте файл JSON, YAML или TXT.",
+                    0 => "Проверьте подписку или выберите другой источник.",
+                    1 => "Откройте файл .conf или установите туннель на VPS.",
+                    _ => "Добавьте встречу Яндекс Телемоста и подключите свой сервер olcRTC."
+                });
+                sub.TextAlignment = TextAlignment.Center;
+                sub.MaxWidth = 280;
+                var prompt = V(Card(Icon(TabIcons[index], 26, "Accent"), "Tint", 16, 13).Centered(), Gap(11),
+                    Txt(head, 16, "Ink", true, true).Centered(), Gap(6), sub.Centered()).MarginOf(8, 24);
+                if (index == 0 && filterSource != Guid.Empty)
+                    prompt.AddViews(Gap(12), ActionButton("Открыть подписку", () => Push(() => EditSource(filterSource!.Value)), "link", "text").Centered());
+                else if (index < 2)
+                    prompt.AddViews(Gap(12), ActionButton("Открыть файл", () => ImportFile(index), "file", "text").Centered());
+                if (index == 1)
+                    prompt.AddViews(Gap(8), ActionButton("Установить на VPS", () => NewWire(wireFilter!.Value), "node", "soft").Centered());
+                list.AddViews(prompt);
+                return;
+            }
             if (scrollToSelected)
                 page = Math.Max(0, matches.FindIndex(p => p.Id == active)) / pageSize;
-            page = Math.Clamp(page, 0, Math.Max(0, (matches.Count - 1) / pageSize));
-            if (matches.Count > pageSize)
+            int lastPage = (matches.Count - 1) / pageSize;
+            page = Math.Clamp(page, 0, lastPage);
+            if (lastPage > 0)
             {
-                var previous = IconButton("back", "Предыдущая страница", () => { page--; Filter(query); });
-                var next = IconButton("next", "Следующая страница", () => { page++; Filter(query); });
+                void Move(int to) { page = to; Filter(query); }
+                var previous = IconButton("back", "Предыдущая страница", () => Move(page - 1));
+                var next = IconButton("next", "Следующая страница", () => Move(page + 1));
                 previous.IsEnabled = page > 0;
-                next.IsEnabled = (page + 1) * pageSize < matches.Count;
-                pager.Child = Between(Detail($"{page * pageSize + 1}–{Math.Min(matches.Count, (page + 1) * pageSize)} из {matches.Count}").Centered(),
-                    next, previous).MarginOf(0, 5, 0, 0);
+                next.IsEnabled = page < lastPage;
+                var jump = Select(page, Enumerable.Range(0, lastPage + 1).Select(i =>
+                    $"{i * pageSize + 1}–{Math.Min(matches.Count, (i + 1) * pageSize)} из {matches.Count}").ToArray());
+                System.Windows.Automation.AutomationProperties.SetName(jump, "Страница профилей");
+                jump.SelectionChanged += (_, _) => { if (jump.SelectedIndex >= 0) Move(jump.SelectedIndex); };
+                pager.Child = Between(jump, next, previous).MarginOf(0, 6, 0, 0);
             }
             foreach (var p in matches.Skip(page * pageSize).Take(pageSize))
             {
@@ -445,32 +484,29 @@ internal sealed partial class MainWindow
                 {
                     Data.Selected[index] = p.Id;
                     Save();
-                    if (compact)
-                        Back();
-                    else
-                        RenderBody();
+                    if (compact) Back();
+                    else RenderBody();
                 });
                 select.MouseDoubleClick += (_, e) => { e.Handled = true; EditProfile(p); };
                 var edit = IconButton("edit", "Изменить профиль", () => EditProfile(p), "Muted", 16).MarginOf(2, 0, 0, 0);
-                list.AddViews(Between(select, edit).MarginOf(0, 0, 0, 5));
+                list.AddViews(Between(select, edit).MarginOf(0, 0, 0, 4));
             }
-            if (list.Children.Count == 0)
-                list.AddViews(Detail("По этому запросу профилей нет.").MarginOf(4, 10));
         }
         Filter(profileSearch[index], true);
         return Frame(viewport, top.MarginOf(22, compact ? 9 : 20, 19, 12));
     }
     private Button ProfileButton(Profile p, bool chosen, Action click)
     {
-        var end = H(p.Favorite ? Icon("starOn", 15, "Accent").MarginOf(4) : null, Icon(chosen ? "check" : "next", 17, chosen ? "Accent" : "Hint"));
+        var end = H(p.Tab == 1 && p.Managed ? Badge("VPS").Tip("Создано в приложении").MarginOf(5) : null,
+            p.Favorite ? Icon("starOn", 15, "Accent").MarginOf(4) : null, Icon(chosen ? "check" : "next", 17, chosen ? "Accent" : "Hint"));
         var content = Between(V(Txt(Friendly(p), 14.5, "Ink", true), Gap(3), Txt(Summary(p), 12, "Muted")), end,
             Mark(p, Wide ? 30 : 34).MarginOf(0, 0, 12, 0));
         var b = Btn(content, click, chosen ? "selected" : Wide ? "bare" : "line");
         b.HorizontalContentAlignment = HorizontalAlignment.Stretch;
-        b.Padding = new Thickness(12, 10, 12, 10);
+        b.Padding = new Thickness(12, 8, 12, 8);
         if (chosen)
             b.BorderBrush = Ink("Ring");
-        b.MinHeight = 62;
+        b.MinHeight = 56;
         System.Windows.Automation.AutomationProperties.SetName(b, Friendly(p));
         return b;
     }

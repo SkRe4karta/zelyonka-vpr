@@ -193,18 +193,25 @@ internal sealed partial class MainWindow
         var sources = Find<ComboBox>(v => AutomationProperties.GetName(v) == "Источник профилей");
         sources.SelectedIndex = 1;
         Arrange();
-        Expect("filter Xray by subscription without changing the selection", sources.Items.Count == 3 &&
+        Expect("filter Xray by subscription without changing the selection", sources.Items.Count == 2 &&
             app.Data.Pick(0)?.Favorite == true && Walk<Button>(app.body).Any(b => AutomationProperties.GetName(b) == checkedProfile.Title));
-        sources.SelectedIndex = 0;
+        Click("Закрепить подписку");
+        Expect("subscription star is separate from profile favorites", app.Data.Subscriptions.Single().Favorite &&
+            app.Data.Pick(0)?.Favorite == true && !Walk<TextBox>(app.body).Any(b => AutomationProperties.GetName(b) == "Поиск по профилям"));
+        Find<ComboBox>(v => AutomationProperties.GetName(v) == "Источник профилей").SelectedIndex = 0;
         Click("Следующая страница");
         Expect("paging keeps rendered servers bounded", Walk<Button>(app.body).Count() < 100);
-        Find<TextBox>(v => AutomationProperties.GetName(v) == "Поиск по профилям").Text = "Node 2048";
+        var pages = Find<ComboBox>(v => AutomationProperties.GetName(v) == "Страница профилей");
+        pages.SelectedIndex = pages.Items.Count - 1;
         Click("Node 2048");
-        Expect("search reaches the last of 2048 imported servers", app.Data.Pick(0)?.Title == "Node 2048");
-        Click("Очистить поиск");
-        Click("Только избранные");
+        Expect("page picker reaches the last of 2048 imported servers", app.Data.Pick(0)?.Title == "Node 2048");
+        Find<ComboBox>(v => AutomationProperties.GetName(v) == "Страница профилей").SelectedIndex = 0;
         Click("Edited sample");
         Expect("favorites selection", app.Data.Pick(0)?.Favorite == true);
+        app.PickTunnel(app.Data.Pick(0)!);
+        Click("Локальный SOCKS5 + HTTP");
+        Click("Применить");
+        Expect("quick mode selector persists without a live connection", app.Data.Pick(0)?.Access == AccessMode.LocalProxy && !app.session.Busy);
         var host = new Server { Name = "Local test", Address = "203.0.113.1", Login = LoginKind.Password };
         app.Data.Servers.Add(host);
         var managed = ProvisionPlan.Prepare(host, new DeployChoice
@@ -377,7 +384,7 @@ internal sealed partial class MainWindow
         app.Pref.ProxyPassword = "SENSITIVE_EXAMPLE";
         string report = ComponentInfo.Describe(app.Data, lastStatus, true, coreStates);
         Expect("local report verifies all cores and excludes user data",
-            coreStates.Count == 8 && CoreKit.Names.All(file => coreStates.TryGetValue(file, out var item) && item == ComponentState.Verified) &&
+            coreStates.Count == CoreKit.Names.Count() && CoreKit.Names.All(file => coreStates.TryGetValue(file, out var item) && item == ComponentState.Verified) &&
             !report.Contains("SENSITIVE_EXAMPLE") && !report.Contains("example.org") && !report.Contains("203.0.113"));
         var issue = new WfpProblem(0x80320002, WfpStep.Attach, 6);
         var reply = new SessionReply(ConnectionStage.Repair, "SENSITIVE_EXAMPLE", "SENSITIVE_EXAMPLE", issue);
