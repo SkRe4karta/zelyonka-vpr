@@ -42,6 +42,7 @@ function Build-Transport([string]$Folder,[string]$Package,[string]$Target) {
 }
 Build-Transport 'xray' './main' "$stage\zv-awg.exe"
 Build-Transport 'xray' "$PSScriptRoot\verify-wire.go" "$path\zv-pair.exe"
+Build-Transport 'xray' "$PSScriptRoot\verify-transport.go" "$path\zv-loopback.exe"
 Build-Transport 'xray' "$PSScriptRoot\verify-ssh.go" "$path\zv-ssh.exe"
 Build-Transport 'olcrtc' './cmd/olcrtc' "$stage\olcrtc.exe"
 Build-Transport 'olcrtc' './cmd/zv-verify' "$path\zv-verify.exe"
@@ -63,5 +64,6 @@ foreach ($id in $expected.Keys) {
 Copy-Item -Path "$stage\*" -Destination $Output -Force
 Copy-Item -LiteralPath "$path\zv-verify.exe" -Destination (Join-Path $Output '..\zv-verify.exe') -Force
 Copy-Item -LiteralPath "$path\zv-pair.exe" -Destination (Join-Path $Output '..\zv-pair.exe') -Force
+Copy-Item -LiteralPath "$path\zv-loopback.exe" -Destination (Join-Path $Output '..\zv-loopback.exe') -Force
 Copy-Item -LiteralPath "$path\zv-ssh.exe" -Destination (Join-Path $Output '..\zv-ssh.exe') -Force
 Write-Host "Verified Windows amd64 and Linux amd64 transports in $Output"

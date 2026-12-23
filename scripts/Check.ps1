@@ -37,6 +37,8 @@ try {
                 throw 'Unexpected SSH test fixture. Build with the pinned Go toolchain.'
             }
             dotnet run --project tests/Zelyonka.Checks --no-build --no-restore -- --ssh (Join-Path $repo 'artifacts/cores') $fixture
+            $peer = Join-Path $repo 'artifacts/zv-loopback.exe'
+            dotnet run --project tests/Zelyonka.Checks --no-build --no-restore -- --transport-matrix (Join-Path $repo 'artifacts/cores') $peer
         }
         & (Join-Path $PSScriptRoot 'Check-Deploy.ps1')
         & (Join-Path $PSScriptRoot 'Check-Desktop.ps1') -Executable "$repo/src/Zelyonka.Windows/bin/Debug/net10.0-windows/Zelyonka-VPR.exe" -Loopback:$Loopback
