@@ -109,10 +109,9 @@ internal sealed partial class MainWindow
             var bodyView = V(Card(overview, "Raised", 14, 14, "Line"), Gap(16), setup);
             if (section == 1)
             {
-                var protocols = new AdaptiveGrid(310, DeveloperMode ? 3 : 2, 12);
+                var protocols = new AdaptiveGrid(310, 3, 12);
                 foreach (var engine in new[] { Engine.WireGuard, Engine.AmneziaWG, Engine.OlcRtc })
                 {
-                    if (engine == Engine.OlcRtc && !DeveloperMode) continue;
                     void Deploy()
                     {
                         if (engine == Engine.OlcRtc) Keep(() => MeetingForm(null, false, cabinetHost: host));

@@ -7,7 +7,7 @@ internal sealed partial class MainWindow
     private static readonly string[] ProviderLabels = ["Яндекс Телемост", "Jitsi Meet", "WB Stream"];
     private void OpenTelemost()
     {
-        if (Previewing || !DeveloperMode) return;
+        if (Previewing) return;
         Safe(() =>
         {
             using var browser = Process.Start(new ProcessStartInfo("https://telemost.yandex.ru/") { UseShellExecute = true });
@@ -15,16 +15,17 @@ internal sealed partial class MainWindow
     }
     private void NewRtc(bool auto = false)
     {
-        if (DeveloperMode) Keep(() => MeetingForm(null, auto));
+        Keep(() => MeetingForm(null, auto && DeveloperMode));
     }
     private void EditRtc(Profile p)
     {
-        if (DeveloperMode) Keep(() => MeetingForm(p, false));
+        if (VisibleProfile(p)) Keep(() => MeetingForm(p, false));
     }
     private FrameworkElement MeetingForm(Profile? source, bool auto, bool previewGuest = false, Server? cabinetHost = null,
         bool telemost = false, string? initialRoom = null)
     {
-        if (!DeveloperMode) throw new ClientException("olcRTC доступен в режиме разработчика.");
+        if (!DeveloperMode && (source?.Rtc?.Guest == true || previewGuest))
+            throw new ClientException("Связка с WireGuard доступна в режиме разработчика.");
         var old = source == null ? null : Data.Copy(source);
         var options = old?.Rtc ?? new RtcOptions
         {

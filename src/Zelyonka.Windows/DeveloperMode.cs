@@ -8,18 +8,20 @@ internal sealed partial class MainWindow
     private int versionTaps;
     private long lastVersionTap;
 
-    // Keep the persisted tab and settings IDs stable when the experimental tab disappears.
-    private bool VisibleProfile(Profile p) => DeveloperMode || p.Engine != Engine.OlcRtc;
-    private bool VisibleTab(int index) => index is 0 or 1 or 3 || index == 2 && DeveloperMode;
-    private bool VisibleSection(int index) => index != 0 || DeveloperMode;
-    private int ProtocolCount => DeveloperMode ? 3 : 2;
-    private int ShortcutTab(int position) => position == 2 && !DeveloperMode ? 3 : position;
+    // Only the experimental paired WireGuard guest needs developer tools.
+    private bool VisibleProfile(Profile p) => DeveloperMode || p.Rtc?.Guest != true;
+    private static bool VisibleTab(int index) => index is >= 0 and <= 3;
+    private static bool VisibleSection(int index) => index >= 0;
+    private const int ProtocolCount = 3;
+    private static int ShortcutTab(int position) => position;
 
     private Profile? CurrentProfile(int index)
     {
         if (!VisibleTab(index)) return null;
         var saved = Data.Pick(index);
-        return saved != null && VisibleProfile(saved) ? saved : null;
+        if (saved == null || VisibleProfile(saved)) return saved;
+        return Data.Profiles.Where(p => p.Tab == index && !p.Archived && VisibleProfile(p))
+            .OrderByDescending(p => p.Favorite).FirstOrDefault();
     }
 
     private void VersionTap()
@@ -43,20 +45,19 @@ internal sealed partial class MainWindow
         if (!developer) return;
         PopUp(V(Txt("skre4karta", 21, "Accent", true), Gap(6),
             Txt("Режим разработчика", 16, "Ink", true), Gap(10),
-            Detail("Открыт раздел olcRTC / WebRTC. Здесь используются сохранённые профили и реальная сеть. После выхода из режима или перезапуска раздел снова скроется."),
+            Detail("Доступны создание встреч через Яндекс ID, связка Телемоста с WireGuard и AmneziaWG 2.0. Для проверки интерфейса без подключения откройте офлайн-демо."),
             Gap(15), ActionButton("Продолжить", Dismiss), Gap(8),
             ActionButton("Открыть офлайн-демо", () => { Dismiss(); DemoInfo(); }, style: "soft"),
             Gap(6), Detail("Отдельное окно с примерами без подключения к сети и входа в аккаунт."),
             Gap(15), ActionButton("Выйти из режима разработчика", () =>
             {
-                if (session.Busy && Data.Profiles.Any(p => p.Id == session.ProfileId && p.Engine == Engine.OlcRtc))
+                if (session.Busy && Data.Profiles.Any(p => p.Id == session.ProfileId && p.Rtc?.Guest == true))
                 {
                     Dismiss();
-                    Toast("Сначала отключите olcRTC.", true);
+                    Toast("Сначала отключите Телемост с WireGuard.", true);
                     return;
                 }
                 developer = false;
-                if (trayLastTab == 2) trayLastTab = 0;
                 settingsQuery = "";
                 OpenSettings(9);
             }, style: "soft")));

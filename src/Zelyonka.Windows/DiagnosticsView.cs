@@ -25,7 +25,7 @@ internal sealed record ComponentInfo(string File, string Name, string Version)
     ];
 
     internal static IEnumerable<ComponentInfo> Visible(bool developerMode) =>
-        developerMode ? All : All.Where(i => i.File is not (CoreKit.Guest or CoreKit.GuestServer or CoreKit.Rtc or CoreKit.RtcServer));
+        developerMode ? All : All.Where(i => i.File is not (CoreKit.Guest or CoreKit.GuestServer));
 
     internal static Dictionary<string, ComponentState> Inspect(CoreKit kit, CancellationToken cancel, bool developerMode = true)
     {
@@ -90,12 +90,11 @@ internal sealed record ComponentInfo(string File, string Name, string Version)
         report.AppendLine($"Общие правила — {state.Rules.Effective().Count()} · {state.Rules.Mode} · {state.Rules.OnFailure}");
         foreach (var kind in Enum.GetValues<Engine>())
         {
-            if (!developerMode && kind == Engine.OlcRtc) continue;
-            int count = state.Profiles.Count(p => p.Engine == kind && !p.Archived);
+            int count = state.Profiles.Count(p => p.Engine == kind && !p.Archived && (developerMode || p.Rtc?.Guest != true));
             report.AppendLine($"{kind} — {count}");
         }
         report.AppendLine("Незавершённые операции VPS — " + state.Profiles.Count(p =>
-            (developerMode || p.Engine != Engine.OlcRtc) && (p.PendingInstall || p.PendingMeeting != null)));
+            (developerMode || p.Rtc?.Guest != true) && (p.PendingInstall || p.PendingMeeting != null)));
         return report.ToString().TrimEnd();
     }
 }

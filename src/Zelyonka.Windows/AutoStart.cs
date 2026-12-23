@@ -97,7 +97,8 @@ internal sealed partial class MainWindow
     // Do not silently substitute a fallback profile if a feed was removed or
     // a developer-only profile was last selected.
     private static bool CanLaunch(Profile profile) =>
-        profile is { Archived: false, PendingInstall: false, PendingMeeting: null, Engine: not Engine.OlcRtc };
+        profile is { Archived: false, PendingInstall: false, PendingMeeting: null } &&
+        (profile.Engine != Engine.OlcRtc || profile.Rtc is { Guest: false });
 
     internal static Profile? StartupProfile(ClientState data)
     {

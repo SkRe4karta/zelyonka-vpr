@@ -419,8 +419,7 @@ internal sealed partial class MainWindow
             Gap(8), Note("При смене IP откройте нужный VPS и введите новый адрес. Клиент проверит сохранённый ключ хоста до обновления связанных профилей."));
         var install = FormGroup("Установка на сервер", "node", Row("WireGuard", "Системный интерфейс Linux", () => NewWire(Engine.WireGuard), "wg"), Line(),
             Row("AmneziaWG 3.1", "Ядро amneziawg-go", () => NewWire(Engine.AmneziaWG), "awg"),
-            DeveloperMode ? Line() : null,
-            DeveloperMode ? Row("olcRTC", "Яндекс Телемост, Jitsi Meet или WB Stream", () => NewRtc(), "rtc") : null);
+            Line(), Row("olcRTC", "Яндекс Телемост, Jitsi Meet или WB Stream", () => NewRtc(), "rtc"));
         return new AdaptiveGrid(324).AddViews(group, install);
     }
     private FrameworkElement SafetySettings()
