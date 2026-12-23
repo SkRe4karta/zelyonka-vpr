@@ -136,6 +136,18 @@ try {
     $testInstall = Join-Path $work 'install-test/проверка установки Windows'
     & "$PSScriptRoot/Invoke-IsolatedCheck.ps1" -Executable $installer -Mode '--verify-package' -OutputDirectory $testInstall
     Confirm-Tree "$testInstall/zelenoglasska/$display"
+    # A previous installation with unknown content must remain untouched.
+    # Only the installer runs. The placeholder is an inert text file in a new tree.
+    $conflict = Join-Path $work 'install-refusal'
+    $other = (New-Item -ItemType Directory -Path "$conflict/zelenoglasska/$display").FullName
+    $placeholder = (New-Item -ItemType File -Path "$other/$exe" -Value 'unrecognized test file').FullName
+    $original = Get-Digest $placeholder
+    $refusal = [Zelyonka.IsolatedCheck]::Run($installer, '--verify-package', $conflict, 90)
+    if ($refusal -ne 11 -or (Get-Digest $placeholder) -cne $original -or
+        @(Get-ChildItem -LiteralPath $conflict -File -Recurse -Force).Count -ne 1) {
+        throw 'Installer did not preserve the unknown file in the simulated installation.'
+    }
+    Write-Host 'PASS  installer rejects a conflicting destination without overwriting its contents'
     foreach ($folder in "$unpack/zelenoglasska","$testInstall/zelenoglasska/$display") {
         & "$PSScriptRoot/Check-Desktop.ps1" -Executable "$folder/$exe" -Loopback
     }
