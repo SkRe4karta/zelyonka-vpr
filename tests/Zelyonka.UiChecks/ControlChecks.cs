@@ -23,6 +23,24 @@ internal static class ControlChecks
     internal static void VerifyControls(FrameworkElement root, string scene)
     {
         var views = Elements(root).ToArray();
+        if (scene is "proxy-system" or "proxy-local" or "running-short" or "stopping" or "setup" or "starting" or "repair")
+        {
+            var labels = views.OfType<TextBlock>().Select(t => t.Text).ToHashSet();
+            bool good = scene switch
+            {
+                "proxy-system" or "proxy-local" => labels.Contains("127.0.0.1:9000") && !labels.Contains("127.0.0.1:8000") &&
+                    !labels.Contains("Подключено") && !labels.Contains("Приём") && !labels.Contains("Отдача"),
+                "running-short" => labels.Contains("Подключено") && labels.Any(t => t.StartsWith("00:42:")) &&
+                    views.OfType<TextBlock>().Count(t => AutomationProperties.GetHelpText(t).StartsWith("Скорость ")) == 2,
+                "stopping" => labels.Contains("Отключение") && views.OfType<Button>().Any(b =>
+                    AutomationProperties.GetName(b) == "Отключение" && !b.IsEnabled),
+                "starting" => labels.Contains("Отменить") && labels.Contains("Настройка защиты Windows"),
+                "repair" => labels.Contains(Broker.MediaRepair) && labels.Contains("Отключить"),
+                "setup" => labels.Contains("Требуется настройка") && labels.Contains("Настроить"),
+                _ => false
+            };
+            if (!good) throw new InvalidOperationException("The view does not reflect the supplied connection state.");
+        }
         if (scene == "failure-details" && (!views.Any(v => KeyboardNavigation.GetTabNavigation(v) == KeyboardNavigationMode.Cycle) ||
             !views.OfType<Button>().Any(b => b.IsEnabled && AutomationProperties.GetName(b) == "Закрыть")))
             throw new InvalidOperationException("The problem dialog must have contained keyboard navigation and a close action.");

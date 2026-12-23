@@ -31,6 +31,22 @@ internal static class Program
         }
     }
 
+    // The connection presenter consumes immutable broker snapshots. No session is started.
+    private static Scene Connection(string name, ConnectionStage stage, string caption,
+        AccessMode access = AccessMode.Adapter, bool table = false, bool pending = false) =>
+        new(name, 408, table ? 170 : 266, 0, table ? Theme.Light : Theme.Dark, w =>
+        {
+            var engine = pending ? Engine.WireGuard : stage == ConnectionStage.Repair ? Engine.OlcRtc : Engine.Xray;
+            var profile = w.Data.Profiles.First(p => p.Engine == engine);
+            profile.Access = access;
+            profile.PendingInstall = pending;
+            w.Data.Settings.TableLayout = table;
+            w.Data.Settings.LocalPort = 8000;
+            var state = new SessionStatus(stage, caption, ProfileId: pending ? null : profile.Id, Access: access, Port: 9000,
+                Since: stage == ConnectionStage.Running ? DateTimeOffset.UtcNow.AddMinutes(-42) : null);
+            w.Content = w.ConnectionDisplay(profile.Tab, profile, state);
+        }, Demo: false);
+
     private static IEnumerable<Scene> Scenes()
     {
         yield return new("first", 408, 536, 0, Theme.Dark, Empty: true, Demo: false);
@@ -67,9 +83,18 @@ internal static class Program
         yield return new("table", 408, 536, 0, Theme.Light, w => w.PreviewServers("DE", true));
         yield return new("active", 408, 536, 0, Theme.Dark, w => w.PreviewActiveTable());
         yield return new("active-mid", 700, 536, 0, Theme.Light, w => w.PreviewActiveTable());
+        yield return Connection("starting", ConnectionStage.Starting, "Настройка защиты Windows");
+        yield return Connection("running-short", ConnectionStage.Running, "Адаптер активен");
+        yield return Connection("proxy-system", ConnectionStage.Running, "Прокси Windows включён", AccessMode.SystemProxy, true);
+        yield return Connection("proxy-local", ConnectionStage.Running, "SOCKS5 + HTTP · 9000", AccessMode.LocalProxy);
+        yield return Connection("repair", ConnectionStage.Repair, Broker.MediaRepair, table: true);
+        yield return Connection("stopping", ConnectionStage.Stopping, "Отключение");
+        yield return Connection("setup", ConnectionStage.Idle, "Отключено", pending: true);
         foreach (var scene in MainWindow.Scenes())
-            if (scene.Name is "compact-feed" or "xray-source" or "split-lists" or "new-wire" or "routes" or "member")
-                yield return new(scene.Name, scene.Wide ? 1000 : 408, scene.Wide ? 710 : 536, scene.Tab,
+            if (scene.Name is "compact-feed" or "xray-source" or "split-lists" or "new-wire" or "routes" or "member"
+                or "dns" or "telemost" or "meeting" or "xhttp" or "peers" or "profile" or "proxy" or "long-rules" or "import"
+                || scene.Name.StartsWith("section-", StringComparison.Ordinal) || scene.Name.StartsWith("compact-", StringComparison.Ordinal))
+                yield return new(scene.Name, scene.Wide ? 700 : 408, 536, scene.Tab,
                     scene.Dark ? Theme.Dark : Theme.Light, scene.Show);
     }
 
@@ -92,18 +117,20 @@ internal static class Program
             Console.Error.WriteLine($"FAIL visual styles: {ex}");
             return 1;
         }
-        int count = 0;
+        int count = 0, failures = 0;
         foreach (var scene in Scenes())
             foreach (int percent in new[] { 100, 125, 150, 200 })
             {
                 try { Verify(scene, percent, output); }
                 catch (Exception ex)
                 {
-                    Console.Error.WriteLine($"FAIL {scene.Name} at {percent}%: {ex}");
-                    return 1;
+                    Console.Error.WriteLine($"FAIL {scene.Name} at {percent}%: {ex.Message}");
+                    failures++;
+                    break;
                 }
                 count++;
             }
+        if (failures != 0) return 1;
         Console.WriteLine($"PASS {count} offscreen WPF renders at 100%, 125%, 150% and 200%.");
         return 0;
     }
