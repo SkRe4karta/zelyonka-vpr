@@ -1,4 +1,26 @@
-# Коммиты Zelyonka VPR 1.0.0-rc.1
+# Коммиты zelenoglasska 1.0.0-rc.2
+
+Предыдущий кандидат помечен локальным тегом `v1.0.0-rc.1` на `6968903`. Ниже перечислены последующие изменения до коммита с этим перечнем. Исходники Windows-клиента и служб в проверенном EXE соответствуют `242f1ca`. Следующие коммиты затрагивают только средства тестирования и документацию.
+
+Ветки разработки — `feature/olcbox-client-server` и `release/zelenoglasska-1.0.0-rc.2`. Для проверки истории используйте `git log --reverse --oneline v1.0.0-rc.1..v1.0.0-rc.2`.
+
+| Дата | Коммит | Автор | Изменение |
+|---|---|---|---|
+| 2026-12-23 | 04b2446 | SkRe4karta | Identify guest participants as zelenoglasska and retain the previous server image pin |
+| 2026-12-23 | 4e29f79 | SkRe4karta | Use zelenoglasska throughout Windows UI, executable and RC2 packaging while preserving saved profiles |
+| 2026-12-23 | df91c44 | SkRe4karta | Check the OAuth completion page against the current product name |
+| 2026-12-23 | bb7caee | SkRe4karta | Keep ordinary olcRTC rooms online after process exits and tolerate short stats outages |
+| 2026-12-23 | f3a0b5e | SkRe4karta | Read live meeting membership separately from the service and verify the owner of the stats socket |
+| 2026-12-23 | 9c8eb39 | SkRe4karta | Add olcbox location import and sharing, Telemost VP8 and SEI tuning and a stable SOCKS startup check |
+| 2026-12-23 | 4d059b1 | SkRe4karta | Verify recovered olcRTC data paths and distinguish HTTPS reachability from exit IP verification |
+| 2026-12-23 | 242f1ca | SkRe4karta | Retry a failed rejoin within the configured budget and reject lossy olcbox batch exports |
+| 2026-12-23 | 9d635af | SkRe4karta | Test cancellation during meeting startup and restore repeatable performance measurements |
+| 2026-12-23 | 93980e2 | SkRe4karta | Resolve the renamed Windows client in the lab and verify its ZIP entry before a run |
+| 2026-12-23 | cd6cd67 | SkRe4karta | Explain the two-sided Telemost setup, profile sharing and limits of the Windows candidate |
+| 2026-12-23 | 1da7467 | SkRe4karta | Check that reinstalling refuses an unknown local file without touching it |
+| 2026-12-23 | f029197 | SkRe4karta | Record the live and isolated RC2 checks, olcbox server design and three controlled benchmarks |
+
+## Коммиты Zelyonka VPR 1.0.0-rc.1
 
 Основа выпуска — тег `v0.2.5` на `fb8aad6`. Для сборки EXE использован `2071e81`. После него обновлены отчёты, отдельный тест блокировки записи параметров и обработка длинных путей установщиком. Исполняемый файл клиента и ядра остались теми же. Итоговый коммит содержит этот перечень и обозначен локальным тегом.
 
