@@ -82,19 +82,42 @@ internal static class Loopback
         var hostType = Desktop("TransportHost");
         var reserve = hostType.GetMethod("NewBridge", System.Reflection.BindingFlags.NonPublic |
             System.Reflection.BindingFlags.Static)!.CreateDelegate<Func<int, LocalBridge>>();
+        var verify = hostType.GetMethod("RequirePort", System.Reflection.BindingFlags.NonPublic |
+            System.Reflection.BindingFlags.Static)!.CreateDelegate<Action<int>>();
+        LocalBridge FreeSocket()
+        {
+            // Before 1.0, ephemeral TCP selection didn't exclude a busy UDP
+            // port. Retry only fixture setup. Never retry a failed app launch.
+            for (int attempt = 0; ; ++attempt)
+            {
+                var candidate = reserve(targetPort);
+                try { verify(candidate.Port); return candidate; }
+                catch (ClientException) when (attempt < 7) { }
+            }
+        }
         var profile = new Profile { Engine = Engine.Xray, Access = AccessMode.LocalProxy };
         var connections = new List<double>();
         var launches = new List<double>();
         var releases = new List<double>();
+        var exits = new List<int>();
         var elapsed = new Stopwatch();
         int received = 0;
         var milestones = new List<object>();
         double cpu = 0, actual = 0;
         int handlesBefore = self.HandleCount;
         int checkedExits = 0;
+        var checks = new List<string>();
+        var owner = Desktop("ListenerOwner").GetMethod("IsReady")!.CreateDelegate<Func<int, int, bool>>();
+        Require(owner(targetPort, Environment.ProcessId), "fixture owner");
+        try { owner(targetPort, -1); throw new InvalidDataException("accepted foreign owner"); }
+        catch (ClientException) { }
+        try { verify(targetPort); throw new InvalidDataException("accepted occupied port"); }
+        catch (ClientException) { }
+        Require(owner(targetPort, Environment.ProcessId), "occupied port still belongs to original process");
+        checks.Add("ownership and occupied port");
         for (int round = 0; round < rounds; ++round)
         {
-            var proxy = reserve(targetPort);
+            var proxy = FreeSocket();
             string config = JsonSerializer.Serialize(new
             {
                 log = new { loglevel = "none" },
@@ -119,15 +142,31 @@ internal static class Loopback
                 {
                     var launched = timer.Elapsed.TotalMilliseconds;
                     var start = Method<Func<Profile, string, int, CancellationToken, AlternateTun?, Task>>(host, "StartXray");
+                    if (round == 0)
+                    {
+                        try
+                        {
+                            await start(profile, config, proxy.Port, new CancellationToken(true), null);
+                            throw new InvalidDataException("canceled start");
+                        }
+                        catch (OperationCanceledException) { }
+                        Require(hostType.GetField("children", Instance)!.GetValue(host) is List<Process> { Count: 0 },
+                            "canceled start launched a child");
+                        checks.Add("canceled start has no child");
+                    }
                     await start(profile, config, proxy.Port, timeout.Token, null);
                     Require(hostType.GetField("children", Instance)!.GetValue(host) is List<Process> { Count: 1 }, "unexpected children");
                     var engine = ((List<Process>)hostType.GetField("children", Instance)!.GetValue(host)!).Single();
                     monitor = Process.GetProcessById(engine.Id);
+                    _ = monitor.SafeHandle; // Pin this instance across PID reuse and disposal.
                     await Request(http, target, timeout.Token);
                     connections.Add(Rounded(timer.Elapsed.TotalMilliseconds));
                     launches.Add(Rounded(timer.Elapsed.TotalMilliseconds - launched));
                     if (round == rounds - 1)
                     {
+                        using var supervision = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
+                        var supervise = Method<Func<Profile, CancellationToken, Func<bool, Task>?, Task>>(host, "Supervise");
+                        var monitorTask = supervise(profile, supervision.Token, null);
                         TimeSpan begin = self.TotalProcessorTime + engine.TotalProcessorTime;
                         elapsed.Restart();
                         while (elapsed.Elapsed < TimeSpan.FromSeconds(seconds))
@@ -141,11 +180,17 @@ internal static class Loopback
                         actual = Rounded(elapsed.Elapsed.TotalSeconds);
                         cpu = Rounded((self.TotalProcessorTime + engine.TotalProcessorTime - begin).TotalSeconds * 100 / actual);
                         milestones.Add(Footprint(self, engine));
+                        await supervision.CancelAsync();
+                        try { await monitorTask; throw new InvalidDataException("supervision returned unexpectedly"); }
+                        catch (OperationCanceledException) when (!timeout.IsCancellationRequested) { }
+                        checks.Add("session supervision cancels cleanly");
                     }
                     timer.Restart();
                 }
                 releases.Add(Rounded(timer.Elapsed.TotalMilliseconds));
                 Require(monitor.HasExited, "child exit");
+                exits.Add(monitor.ExitCode);
+                Require(monitor.ExitCode == 0, "graceful exit");
                 var listeners = System.Net.NetworkInformation.IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners();
                 Require(!listeners.Any(e => e.Port == proxy.Port &&
                     (e.Address.Equals(IPAddress.Loopback) || e.Address.Equals(IPAddress.Any))), "listener cleanup");
@@ -153,10 +198,17 @@ internal static class Loopback
             }
             finally { monitor?.Dispose(); }
         }
+        if (rounds >= 3)
+        {
+            // A single busy run is possible. Consecutive 3.5 s timeouts on
+            // reconnect mean the next worker inherited ignored interrupts.
+            Require(releases.Skip(1).Any(ms => ms < 3500), "repeated forced-shutdown timeout");
+            checks.Add("repeated graceful shutdown");
+        }
         self.Refresh();
         return new
         {
-            rounds, checkedExits, connectMs = connections, launchMs = launches, closeMs = releases,
+            rounds, checkedExits, exits, checks, connectMs = connections, launchMs = launches, closeMs = releases,
             requests = received, duration = actual, MiB = Rounded(received * Body.Length / 1048576d),
             oneCpuPercent = cpu, handlesBefore, handlesAfter = self.HandleCount, milestones
         };
