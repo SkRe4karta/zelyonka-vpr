@@ -1,4 +1,4 @@
-# Проверка zelyonka vpr
+# Проверка zelenoglasska
 
 ## Что можно проверить локально
 
@@ -41,7 +41,7 @@
 ### Повторная проверка распакованного EXE
 
 ```powershell
-.\scripts\Check-Desktop.ps1 -Executable .\artifacts\release\zelyonka-vpr-win-x64\Zelyonka.exe -Capture -Loopback
+.\scripts\Check-Desktop.ps1 -Executable .\artifacts\release\zelenoglasska-win-x64\zelenoglasska.exe -Capture -Loopback
 ```
 
 Сценарий выводит путь к отдельному каталогу в `artifacts\checks`. В нём сохраняются `audit.log`, `loopback.log` и снимки интерфейса с тестовыми данными. Успешный разбор конфигурации не подтверждает доступ к сети, отсутствие утечек или успешную установку на сервере.

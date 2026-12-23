@@ -204,10 +204,10 @@ internal sealed partial class MainWindow
             app.Data.Profiles.Add(new Profile { Engine = Engine.Xray, Protocol = "vless", Name = $"Node {i:0000}" });
         app.ToggleWindow();
         app.Go(0);
-        var sources = Find<ComboBox>(v => AutomationProperties.GetName(v) == "Источник профилей");
-        sources.SelectedIndex = 1;
+        var sources = Find<ScrollViewer>(v => AutomationProperties.GetName(v) == "Источники Xray");
+        Click("Источник · " + ProviderName(pending));
         Arrange();
-        Expect("filter Xray by subscription without changing the selection", sources.Items.Count == 2 &&
+        Expect("filter Xray by chip without changing the selection", sources.Content is StackPanel { Children.Count: 2 } &&
             app.Data.Pick(0)?.Favorite == true && Walk<Button>(app.body).Any(b => AutomationProperties.GetName(b) == checkedProfile.Title));
         List<Profile> Batch(int index) => app.FilteredProfiles(index, app.ProfilesOnTab(index));
         Expect("both probe actions use the displayed subscription instead of the selected server",
@@ -229,7 +229,7 @@ internal sealed partial class MainWindow
                 Walk<Button>(app.body).Any(b => AutomationProperties.GetName(b) == label)));
         Expect("subscription star is separate from profile favorites", app.Data.Subscriptions.Single().Favorite &&
             app.Data.Pick(0)?.Favorite == true && !Walk<TextBox>(app.body).Any(b => AutomationProperties.GetName(b) == "Поиск по профилям"));
-        Find<ComboBox>(v => AutomationProperties.GetName(v) == "Источник профилей").SelectedIndex = 0;
+        Click("Источник · Конфигурации");
         Click("Следующая страница");
         Expect("batch scope spans every page of the selected source and no subscription rows",
             Batch(0).Count == 2049 && Batch(0).All(p => p.SubscriptionId == null));

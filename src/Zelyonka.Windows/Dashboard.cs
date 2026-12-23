@@ -393,24 +393,48 @@ internal sealed partial class MainWindow
             void Sources()
             {
                 var feeds = Data.Subscriptions.OrderByDescending(s => s.Favorite).ToArray();
-                var ids = new[] { Guid.Empty }.Concat(feeds.Select(s => s.Id)).ToList();
                 var totals = all.GroupBy(p => p.SubscriptionId ?? Guid.Empty).ToDictionary(g => g.Key, g => g.Count());
-                string Label(Subscription s)
+                var row = H();
+                var sources = new ScrollViewer
                 {
-                    var value = ProviderName(s);
-                    return (s.Favorite ? "★  " : "") + value + "  ·  " + totals.GetValueOrDefault(s.Id);
-                }
-                var labels = feeds.Select(Label).Prepend("Конфигурации  ·  " + totals.GetValueOrDefault(Guid.Empty)).ToArray();
-                var sources = Select(ids.IndexOf(filterSource ?? Guid.Empty), labels);
-                System.Windows.Automation.AutomationProperties.SetName(sources, "Источник профилей");
-                sources.SelectionChanged += (_, _) =>
-                {
-                    if (sources.SelectedIndex < 0) return;
-                    filterSource = ids[sources.SelectedIndex];
-                    page = 0;
-                    Sources();
-                    Filter("");
+                    Content = row, Focusable = false, CanContentScroll = false,
+                    HorizontalScrollBarVisibility = ScrollBarVisibility.Hidden,
+                    VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                    PanningMode = PanningMode.HorizontalOnly, VerticalAlignment = VerticalAlignment.Center
                 };
+                System.Windows.Automation.AutomationProperties.SetName(sources, "Источники Xray");
+                sources.PreviewMouseWheel += (_, e) =>
+                {
+                    if (sources.ScrollableWidth <= 0) return;
+                    sources.ScrollToHorizontalOffset(sources.HorizontalOffset - e.Delta * .88);
+                    e.Handled = true;
+                };
+                void AddSource(Subscription? source)
+                {
+                    var id = source?.Id ?? Guid.Empty;
+                    var name = source == null ? "Конфигурации" : ProviderName(source);
+                    bool chosen = filterSource == id;
+                    var label = Txt(name, 12.6, chosen ? "Accent" : "Ink", chosen).Limit(Wide ? 145 : 119);
+                    var chip = Btn(H(source?.Favorite == true ? Icon("starOn", 13, "Accent").MarginOf(0, 0, 5, 0) : null,
+                        label, Gap(7), Txt(totals.GetValueOrDefault(id).ToString(), 11.5, chosen ? "Accent" : "Muted")), () =>
+                    {
+                        if (filterSource == id) return;
+                        filterSource = id;
+                        page = 0;
+                        Sources();
+                        Filter("");
+                    }, chosen ? "selected" : "soft", name);
+                    chip.BorderBrush = Ink(chosen ? "Accent" : "Line");
+                    chip.Padding = new Thickness(10, 5, 10, 5);
+                    chip.MinHeight = 34;
+                    System.Windows.Automation.AutomationProperties.SetName(chip, "Источник · " + name);
+                    chip.GotKeyboardFocus += (_, _) => chip.BringIntoView();
+                    if (chosen) chip.Loaded += (_, _) => chip.BringIntoView();
+                    row.AddViews(chip.MarginOf(0, 0, 6, 0));
+                }
+                foreach (var feed in feeds.Where(s => s.Favorite)) AddSource(feed);
+                AddSource(null);
+                foreach (var feed in feeds.Where(s => !s.Favorite)) AddSource(feed);
                 var selected = feeds.FirstOrDefault(s => s.Id == filterSource);
                 if (selected == null) { selector.Child = sources; return; }
                 var star = IconButton(selected.Favorite ? "starOn" : "star",
