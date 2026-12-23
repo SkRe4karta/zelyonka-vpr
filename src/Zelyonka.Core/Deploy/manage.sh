@@ -67,7 +67,7 @@ verify_image() {
     case "$1" in
         rtc) test "$installed" = "$2" || test "$installed" = "@RTC018@" || exit 22 ;;
         guest)
-            if [ "$installed" != "$2" ]; then
+            if [ "$installed" != "$2" ] && [ "$installed" != "@GUESTRC1@" ]; then
                 test "$action" = status && { test "$installed" = "$3" || test "$installed" = "$4"; } || exit 22
             fi
             ;;
@@ -116,7 +116,7 @@ ZV_MEMBERS
         # of the Windows guest does not require replacing the Linux service.
         test "$pid" -gt 1 || exit 22
         live=$(sha256sum "/proc/$pid/exe" | cut -d' ' -f1)
-        test -n "$live" && { test "$live" = "$8" || test "$live" = "$9" || test "$live" = "${10}"; } || exit 22
+        test -n "$live" && { test "$live" = "$8" || test "$live" = "$9" || test "$live" = "${10}" || test "$live" = "@GUESTRC1@"; } || exit 22
         if systemctl is-enabled --quiet "$unit.service"; then echo enabled=1; else echo enabled=0; fi
         if systemctl is-enabled --quiet "$wire.service"; then echo wire_enabled=1; else echo wire_enabled=0; fi
         endpoint=$(wg show "$wire" endpoints | awk '

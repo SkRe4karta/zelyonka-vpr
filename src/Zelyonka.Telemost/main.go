@@ -192,9 +192,9 @@ func main() {
 	}
 	defer clear(key)
 	m := &manager{server: srv, port: cfg.Wire.Port}
-	name := "zelyonka vpr - PC"
+	name := "zelenoglasska - PC"
 	if srv {
-		name = "zelyonka vpr - VPS"
+		name = "zelenoglasska - VPS"
 	}
 	if !srv && retryInPlace != nil && retryInPlace(cfg, key, name, m) {
 		return

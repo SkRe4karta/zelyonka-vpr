@@ -300,7 +300,7 @@ func (j *TelemostHeadlessJoiner) sendHello() {
 			"participantId": j.peerID, "roomId": j.roomID,
 			"serviceName": j.serviceName, "credentials": j.credentials,
 			"capabilitiesOffer":   tmapi.CapabilitiesOffer,
-			"sdkInfo":             map[string]interface{}{"implementation": "zelyonka", "version": "0.1.0", "userAgent": "zelyonka-vpr/0.1", "hwConcurrency": 8},
+			"sdkInfo":             map[string]interface{}{"implementation": "zelenoglasska", "version": "0.1.0", "userAgent": "zelenoglasska/0.1", "hwConcurrency": 8},
 			"sdkInitializationId": uuid.New().String(),
 			"disablePublisher":    false, "disableSubscriber": false, "disableSubscriberAudio": false,
 		},
@@ -856,7 +856,7 @@ func (j *TelemostHeadlessJoiner) connectAndRun() {
 	}
 	wsHeader := http.Header{}
 	wsHeader.Set("Origin", TmOrigin)
-	wsHeader.Set("User-Agent", "zelyonka-vpr/0.1")
+	wsHeader.Set("User-Agent", "zelenoglasska/0.1")
 	dialer := websocket.Dialer{HandshakeTimeout: 12 * time.Second, ReadBufferSize: 65536, WriteBufferSize: 65536, NetDialContext: j.ControlDial}
 	ws, response, err := dialer.Dial(j.mediaURL, wsHeader)
 	if err != nil {

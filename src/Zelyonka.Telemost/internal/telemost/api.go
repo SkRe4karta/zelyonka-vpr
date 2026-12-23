@@ -197,7 +197,7 @@ func (c *Client) Do(method, path string, body interface{}) ([]byte, int, error) 
 	if instanceID == "" {
 		instanceID = uuid.New().String()
 	}
-	req.Header.Set("User-Agent", "zelyonka-vpr/0.1")
+	req.Header.Set("User-Agent", "zelenoglasska/0.1")
 	req.Header.Set("Origin", Origin)
 	req.Header.Set("Referer", Origin+"/")
 	req.Header.Set("Client-Instance-Id", instanceID)

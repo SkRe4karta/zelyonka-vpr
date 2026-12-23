@@ -58,6 +58,7 @@ fi
 old=$(printf old | sha256sum | cut -d' ' -f1)
 main=$(printf current | sha256sum | cut -d' ' -f1)
 guest=$(printf guest | sha256sum | cut -d' ' -f1)
+rc1_guest=$(printf rc1_guest | sha256sum | cut -d' ' -f1)
 old_guest=$(printf old_guest | sha256sum | cut -d' ' -f1)
 @IMAGE@
 restore_guard() {
@@ -83,6 +84,9 @@ for action in start restart meeting status members; do
     printf guest > engine
     expect 0 guest "$guest"
     expect 22 rtc "$main"
+    printf rc1_guest > engine
+    expect 0 guest "$guest"
+    expect 22 rtc "$main"
 done
 printf old_guest > engine
 action=status
@@ -96,7 +100,7 @@ code=0
 call=$(restore_guard) || code=$?
 test "$code" = 22 && test "$call" = stop || exit 1
 '@
-$fixture = $fixture.Replace('@IMAGE@', $imageCheck.Replace('@RTC018@', '$old')).Replace('@RESTORE@', $restoreCheck)
+$fixture = $fixture.Replace('@IMAGE@', $imageCheck.Replace('@RTC018@', '$old').Replace('@GUESTRC1@', '$rc1_guest')).Replace('@RESTORE@', $restoreCheck)
 $temp = [System.IO.Directory]::CreateTempSubdirectory('zv-image-check-')
 try {
     Push-Location -LiteralPath $temp.FullName

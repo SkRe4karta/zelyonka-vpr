@@ -176,7 +176,8 @@ public static partial class RemoteHost
         var script = ProvisionPlan.Resource(resource).Replace("@RTC018@", CoreKit.RtcServer018.ToLowerInvariant());
         if (resource == "manage.sh")
         {
-            script = script.Replace("@GUESTCHECK@", ProvisionPlan.Resource("guest-socket.awk").Trim());
+            script = script.Replace("@GUESTCHECK@", ProvisionPlan.Resource("guest-socket.awk").Trim())
+                .Replace("@GUESTRC1@", CoreKit.GuestServerRc1.ToLowerInvariant());
             if (values.ElementAtOrDefault(2) == "members")
                 script = script.Replace("@MEMBERS@", ProvisionPlan.Resource("members.py").TrimEnd());
         }

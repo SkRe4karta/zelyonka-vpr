@@ -167,6 +167,8 @@ static partial class Checks
             item.Rtc!.Transport = RtcTransport.TelemostWireGuard;
             string guest = " guest " + CoreKit.Digest(CoreKit.GuestServer).ToLowerInvariant();
             Expect(ManagedService.Command(item, HostAction.Restart).EndsWith(guest));
+            Expect(ManagedService.Command(item, HostAction.Restart).Contains(CoreKit.GuestServerRc1.ToLowerInvariant()));
+            Expect(!ManagedService.Command(item, HostAction.Status).Contains("@GUESTRC1@"));
             Expect(ManagedService.Command(item, HostAction.Status).EndsWith(guest + " " +
                 CoreKit.GuestServerV1.ToLowerInvariant() + " " + CoreKit.GuestServerV2.ToLowerInvariant()));
         });
