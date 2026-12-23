@@ -82,11 +82,13 @@ with tempfile.TemporaryDirectory(prefix=tag+"-",dir="/run") as tmp:
                     started=False
                 continue
             mode=sys.stdin.readline().strip()
-            if mode not in ("vp8","tile","qr"):
+            if mode not in ("vp8","paced","tile","qr"):
                 break
             stop()
             c=json.loads(json.dumps(config))
-            if mode != "vp8":
+            if mode == "paced":
+                c["vp8"]=dict(fps=5,batch_size=1)
+            elif mode != "vp8":
                 c.pop("vp8",None)
                 c["net"]["transport"]="videochannel"
                 c["video"]=dict(width=1080 if mode=="tile" else 1920,height=1080,fps=30,codec="tile" if mode=="tile" else "qrcode",qr_size=0,qr_recovery="low",tile_module=4,tile_rs=20)
@@ -96,8 +98,9 @@ with tempfile.TemporaryDirectory(prefix=tag+"-",dir="/run") as tmp:
                 "ProtectSystem=strict","ProtectHome=yes","UMask=0077","RuntimeMaxSec=1800","TimeoutStopSec=10",
                 "StandardOutput=null","StandardError=null","RuntimeDirectory="+tag,"LoadCredential=config:"+str(path),
                 "BindReadOnlyPaths="+str(folder/"engine")+":"+root+"/engine"]
-            check(run("systemd-run","--quiet","--collect","--unit="+tag,*["--property="+x for x in props],
-                root+"/engine","/run/credentials/"+tag+".service/config"),"start_failed")
+            check(run("systemd-run","--quiet","--collect","--unit="+tag,"--service-type=exec",
+                "--expand-environment=no",*["--property="+x for x in props],
+                "/bin/sh","-c","exec \"$RUNTIME_DIRECTORY/engine\" \"$CREDENTIALS_DIRECTORY/config\""),"start_failed")
             started=True
             time.sleep(3)
             check(live(tag),"trial_not_running")
@@ -147,7 +150,7 @@ try {
         }
         if (!$allowed -or $p.HasExited){continue}
         $mode = (Get-Content -LiteralPath $modePath -Raw).Trim()
-        if ($mode -cnotin @('vp8','tile','qr','stop')){throw 'Invalid mode'}
+        if ($mode -cnotin @('vp8','paced','tile','qr','stop')){throw 'Invalid mode'}
         if ($mode -cne $last){
             $p.StandardInput.WriteLine($mode)
             $last=$mode
