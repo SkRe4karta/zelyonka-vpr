@@ -139,7 +139,7 @@ static partial class Checks
                 var parts = raw.Split("\r\n\r\n");
                 Expect(parts.Length == 2 && raw.Contains("Cache-Control: no-store") &&
                     parts[0].Contains("Content-Length: " + Encoding.UTF8.GetByteCount(parts[1])));
-                Expect(!raw.Contains("SYNTHETIC_ABC") && parts[1].Contains("zelyonka vpr"));
+                Expect(!raw.Contains("SYNTHETIC_ABC") && parts[1].Contains(ClientProduct.Title));
             }
         });
         Check("OAuth callback rejects duplicate hosts, body headers and ambiguous results", () =>
