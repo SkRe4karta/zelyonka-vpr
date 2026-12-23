@@ -21,7 +21,22 @@ internal static class ControlChecks
 
     internal static void VerifyControls(FrameworkElement root, string scene)
     {
-        foreach (var item in Elements(root))
+        var views = Elements(root).ToArray();
+        if (scene.StartsWith("many-feeds", StringComparison.Ordinal))
+        {
+            if (!views.OfType<Button>().Any(b => AutomationProperties.GetName(b) == "Следующие источники" && b.IsEnabled))
+                throw new InvalidOperationException("No forward control for overflowing source strip.");
+            if (!views.OfType<TextBlock>().Any(x => x.Text.Contains("Лимит исчерпан") && x.Text.Contains("Истекла")))
+                throw new InvalidOperationException("Subscription state must be communicated by text.");
+        }
+        if (scene is "wire" or "amnezia" &&
+            !views.OfType<Button>().Any(b => AutomationProperties.GetHelpText(b).Contains("UDP ") &&
+                AutomationProperties.GetItemStatus(b) == "Выбрано"))
+            throw new InvalidOperationException("The selected managed profile is missing its port.");
+        if (scene is "first" or "first-wide" && views.OfType<Button>().Count(b =>
+                AutomationProperties.GetName(b).StartsWith("Тип · ") && AutomationProperties.GetItemStatus(b) == "Выбрано") != 1)
+            throw new InvalidOperationException("Exactly one connection type must be selected on first launch.");
+        foreach (var item in views)
         {
             if (item is Button or CheckBox or TextBox or PasswordBox or ComboBox)
             {
@@ -38,6 +53,9 @@ internal static class ControlChecks
 
     internal static void VerifyStyle()
     {
+        if (MainWindow.ProtocolSection(0, null) != 1 || MainWindow.ProtocolSection(2, null) != 0 ||
+            MainWindow.ProtocolSection(1, Engine.WireGuard) != 3 || MainWindow.ProtocolSection(1, Engine.AmneziaWG) != 4)
+            throw new InvalidOperationException("Protocol settings must match the current protocol filter.");
         foreach (var theme in new[] { Theme.Dark, Theme.Light })
         {
             Ui.ApplyTheme(theme);

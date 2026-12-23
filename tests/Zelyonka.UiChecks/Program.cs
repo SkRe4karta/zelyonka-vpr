@@ -12,13 +12,42 @@ namespace Zelyonka.UiChecks;
 internal static class Program
 {
     private sealed record Scene(string Name, int Width, int Height, int Tab, Theme Theme,
-        Action<MainWindow>? Show = null, bool Empty = false, bool Demo = true);
+        Action<MainWindow>? Show = null, bool Empty = false, bool Demo = true, Action<ClientState>? Prepare = null);
+
+    private static void Subscriptions(ClientState state)
+    {
+        var profile = state.Profiles.First(p => p.Engine == Engine.Xray);
+        state.Selected[0] = profile.Id;
+        for (int i = 0; i < 10; i++)
+        {
+            var source = new Subscription
+            {
+                Name = "Подписка с длинным названием " + (i + 1), Url = $"https://feed{i}.example.org/",
+                Favorite = i == 0, UsedBytes = 20_000_000_000, TotalBytes = 10_000_000_000,
+                Expires = DateTimeOffset.UtcNow.AddDays(-1)
+            };
+            if (i == 0) profile.SubscriptionId = source.Id;
+            state.Subscriptions.Add(source);
+        }
+    }
 
     private static IEnumerable<Scene> Scenes()
     {
         yield return new("first", 408, 536, 0, Theme.Dark, Empty: true, Demo: false);
         yield return new("first-wide", 1120, 810, 0, Theme.Light, Empty: true, Demo: false);
         yield return new("wire", 700, 536, 1, Theme.Light);
+        yield return new("amnezia", 700, 536, 1, Theme.Dark, Prepare: state =>
+        {
+            var profile = state.Profiles.First(p => p.Engine == Engine.AmneziaWG);
+            state.Selected[1] = profile.Id;
+            profile.Favorite = true;
+        });
+        yield return new("many-feeds", 700, 536, 0, Theme.Dark, Prepare: Subscriptions);
+        yield return new("many-feeds-narrow", 408, 536, 0, Theme.Light, Prepare: state =>
+        {
+            state.Settings.TableLayout = true;
+            Subscriptions(state);
+        });
         yield return new("rtc", 520, 720, 2, Theme.Dark);
         yield return new("settings", 408, 536, 3, Theme.Light);
         yield return new("settings-wide", 1000, 710, 3, Theme.Dark);
@@ -76,6 +105,7 @@ internal static class Program
         {
             Expanded = scene.Width >= 700, Theme = scene.Theme, LastTab = scene.Tab, Advanced = true
         };
+        scene.Prepare?.Invoke(state);
         var window = new MainWindow(state, null, scene.Demo) { Width = scene.Width, Height = scene.Height };
         try
         {
