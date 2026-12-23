@@ -32,21 +32,22 @@ internal static class Ui
         }
         Dark = theme == Theme.Dark || theme == Theme.System && systemDark;
         void Set(string key, string day, string night) => Application.Current.Resources[key] = Paint(Dark ? night : day);
-        Set("Ink", "#102A24", "#EFF8F3");
-        Set("Muted", "#516962", "#AAC2B9");
-        Set("Hint", "#657C74", "#8DA69D");
-        Set("Surface", "#FFFFFF", "#111A17");
-        Set("Line", "#DCE7E1", "#2B3E37");
-        Set("Soft", "#F3F8F5", "#1A2722");
-        Set("Raised", "#FAFCFB", "#14201C");
-        Set("Tint", "#E2F8EE", "#1B382F");
-        Set("Accent", "#007854", "#6AF1BC");
-        Set("Toggle", "#00865B", "#16A873");
-        Set("Solid", "#00835A", "#67ECB2");
-        Set("Over", "#FFFFFF", "#0C2A20");
-        Set("Disabled", "#ACBDB6", "#455D55");
-        Set("Hover", "#008458", "#84FFD4");
-        Set("Ring", "#9FDFBE", "#428E70");
+        Set("Ink", "#172428", "#F1F6F7");
+        Set("Muted", "#526269", "#A9B6BF");
+        Set("Hint", "#5E6F76", "#92A3AE");
+        Set("Surface", "#FFFFFF", "#14191E");
+        Set("Panel", "#F6F9FA", "#10161B");
+        Set("Line", "#DEE6E8", "#2B353D");
+        Set("Soft", "#F0F4F5", "#202830");
+        Set("Raised", "#FAFCFC", "#192127");
+        Set("Tint", "#E6F7F1", "#16332E");
+        Set("Accent", "#007354", "#70EBC0");
+        Set("Toggle", "#00815E", "#16876A");
+        Set("Solid", "#007858", "#70EABC");
+        Set("Over", "#FFFFFF", "#092C24");
+        Set("Disabled", "#879D9C", "#586973");
+        Set("Hover", "#008462", "#91F9D8");
+        Set("Ring", "#8FD5BF", "#337863");
         Set("Danger", "#AF293B", "#FF989C");
         Set("DangerTint", "#FFF0F1", "#432326");
         Set("Warn", "#875A10", "#F2CF88");
@@ -173,7 +174,6 @@ internal static class Ui
             "line" => ("Surface", "Ink"),
             "danger" => ("DangerTint", "Danger"),
             "selected" => ("Tint", "Accent"),
-            "white" => ("Surface", "Accent"),
             "bare" => ("Clear", "Ink"),
             _ => ("Soft", "Accent")
         };
@@ -272,13 +272,16 @@ internal static class Ui
         for (int i = 0; i < names.Length; i++)
         {
             int k = i;
-            var b = Btn(names[i], () => change(k), i == selected ? "white" : "ghost");
+            var b = Btn(names[i], () => change(k), i == selected ? "selected" : "ghost");
             b.FontSize = 12.8;
             b.Padding = new Thickness(4);
-            b.MinHeight = 32;
+            b.MinHeight = 34;
+            b.FontWeight = i == selected ? FontWeights.SemiBold : FontWeights.Normal;
+            if (i == selected) b.BorderBrush = Ink("Ring");
+            AutomationProperties.SetName(b, names[i]);
             group.Children.Add(b);
         }
-        return Card(group, "Soft", 11, 4);
+        return Card(group, "Panel", 11, 4, "Line");
     }
     internal static TextBlock Caption(string s) => Txt(s, 16, "Ink", true, true).MarginOf(0, 7, 0, 10);
     internal static Viewbox Icon(string name, double size = 20, string tone = "Muted")
@@ -305,6 +308,12 @@ internal static class Ui
     }
     private static readonly Dictionary<string, string> Glyphs = new()
     {
+        ["sun"] = "M12,2 V4 M12,20 V22 M2,12 H4 M20,12 H22 M5,5 L6.5,6.5 M17.5,17.5 L19,19 M5,19 L6.5,17.5 M17.5,6.5 L19,5 M12,7 a5,5 0 1 0 .01,0",
+        ["moon"] = "M20.5,14 A9,9 0 0 1 10,3.5 A9,9 0 1 0 20.5,14 Z",
+        ["secure"] = "M12,2 L3.5,5.5 V11 Q3.5,18 12,22 Q20.5,18 20.5,11 V5.5 Z M8.5,12 L11,14.5 16,9",
+        ["idle"] = "M12,2 L3.5,5.5 V11 Q3.5,18 12,22 Q20.5,18 20.5,11 V5.5 Z M9,12 H15",
+        ["receive"] = "M12,3 V21 M5,14 L12,21 19,14",
+        ["send"] = "M12,21 V3 M5,10 L12,3 19,10",
         ["logo"] = "M3,2 H23 L18.8,7.4 H1 Z M9.3,9 H16 L6,22 H0 Z M13,16.7 H24 L22,22 H8.7 Z",
         ["power"] = "M12,2 L12,12 M6.25,5.25 A9,9 0 1 0 17.75,5.25",
         ["xray"] = "M5,5 L19,19 M5,19 L19,5 M5,3 a2,2 0 1 0 .01,0 M19,3 a2,2 0 1 0 .01,0 M5,17 a2,2 0 1 0 .01,0 M19,17 a2,2 0 1 0 .01,0",

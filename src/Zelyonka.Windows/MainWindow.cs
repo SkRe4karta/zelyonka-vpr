@@ -334,10 +334,19 @@ internal sealed partial class MainWindow : Window
         RenderChrome();
         RenderBody();
     }
+    private Button? quickTheme;
+    private void ToggleTheme()
+    {
+        if (pages.Count != 0) return;
+        Pref.Theme = Dark ? Theme.Light : Theme.Dark;
+        Save();
+        ApplyTheme(Pref.Theme);
+        Render();
+    }
     private void RenderChrome()
     {
         var title = H(Icon("logo", 23, "Accent"), Gap(11), Txt(vault?.IsLab == true ? "zelenoglasska · Стенд" : "zelenoglasska",
-            vault?.IsLab == true && !Wide ? 15 : 19.5).MarginOf(0, 0, 0, 2));
+            vault?.IsLab == true && !Wide ? 14 : 16.5, "Ink", true));
         if (DeveloperMode)
         {
             var demoButton = Btn(Txt(demo ? "Демо" : "skre4karta", 11.6, "Accent", true), DeveloperPanel, "selected",
@@ -347,15 +356,14 @@ internal sealed partial class MainWindow : Window
             title.Children.Add(demoButton.MarginOf(7));
         }
         title.Margin = new Thickness(Wide ? 21 : 15, 0, 0, 0);
-        var cabinet = Btn(Wide ? H(Icon("node", 15, "Accent"), Gap(7), Txt("Кабинет VPS", 12, "Accent", true)) :
+        var cabinet = Btn(Wide ? H(Icon("node", 16, "Muted"), Gap(8), Txt("Кабинет VPS", 13, "Muted", true)) :
             Icon("node", 16, "Accent"), OpenCabinet, "ghost", "Кабинет VPS");
         cabinet.MinHeight = 31;
         cabinet.Padding = new Thickness(7, 4, 7, 4);
-        var expand = Btn(H(Icon("panel", 14, "Accent"), Gap(6), Txt(Wide ? "Компактно" : "Развернуть", 11.8, "Accent", true)),
-            ToggleWindow, "selected", "Размер окна · Ctrl+M");
-        expand.MinHeight = 31;
-        expand.Padding = new Thickness(8, 5, 8, 5);
-        var controls = H(cabinet, Gap(4), expand, Gap(7), IconButton("min", "Свернуть", () => WindowState = WindowState.Minimized, size: 15),
+        quickTheme = IconButton(Dark ? "sun" : "moon", Dark ? "Светлая тема" : "Тёмная тема", ToggleTheme);
+        quickTheme.ShowIf(pages.Count == 0);
+        var expand = IconButton("panel", (Wide ? "Компактный вид" : "Развернуть") + " · Ctrl+M", ToggleWindow);
+        var controls = H(cabinet, Gap(3), quickTheme, expand, Line(true).Size(1, 17).MarginOf(8), IconButton("min", "Свернуть", () => WindowState = WindowState.Minimized, size: 15),
             IconButton(WindowState == WindowState.Maximized ? "restore" : "max", "Изменить размер", Maximize, size: 14),
             IconButton("cross", !demo && Pref.TrayOnClose ? "Скрыть в трей" : "Закрыть", Close, size: 15)).MarginOf(0, 0, 9, 0);
         var brand = new Viewbox
@@ -375,6 +383,7 @@ internal sealed partial class MainWindow : Window
             else if (e.LeftButton == MouseButtonState.Pressed)
                 DragMove();
         };
+        header.Background = footer.Background = Ink("Panel");
         header.Child = Frame(bar, bottom: Line());
         var nav = new System.Windows.Controls.Primitives.UniformGrid { Rows = 1, Margin = new Thickness(8, 7, 8, 8) };
         for (int i = 0; i < 4; i++)
@@ -383,12 +392,18 @@ internal sealed partial class MainWindow : Window
             bool active = i == tab;
             string fg = active ? "Accent" : "Muted";
             var shape = Icon(TabIcons[i], Wide ? 21 : 20, fg);
-            var text = Txt(TabNames[i], Wide ? 13.5 : 12, fg, active);
+            var text = Txt(!Wide && i == 2 ? "olcRTC" : TabNames[i], Wide ? 14 : 12, fg, active);
             var label = Wide ? (FrameworkElement)H(shape, Gap(8), text) : V(shape.Centered(), Gap(4), text.Centered());
             var button = Btn(label, () => Go(index), active ? "selected" : "ghost", TabNames[i] + " · Ctrl+" + (i + 1));
             button.Padding = new Thickness(0);
             button.Margin = new Thickness(1, 1, 1, 1);
-            nav.Children.Add(button);
+            var holder = new Grid().AddViews(button);
+            if (active) holder.AddViews(new Border
+            {
+                Background = Ink("Solid"), Height = 3, Width = 32, CornerRadius = new CornerRadius(0, 0, 3, 3),
+                VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, -8, 0, 0), IsHitTestVisible = false
+            });
+            nav.Children.Add(holder);
         }
         footer.Child = Frame(nav, Line());
         void Maximize() => WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
@@ -415,18 +430,32 @@ internal sealed partial class MainWindow : Window
     private void RenderBody()
     {
         HideToast();
+        quickTheme?.ShowIf(pages.Count == 0);
+        counters = null;
+        receiveRate = sendRate = null;
+        var draft = firstImport;
+        firstImport = null;
         body.Child = pages.Count > 0 ? pages.Peek()() : tab == 3 ? SettingsView() : Dashboard(tab);
+        // Theme and layout rebuilds keep an unsaved import only in the same editor.
+        if (draft is { } before && firstImport is { } after && before.Engine == after.Engine)
+            after.Input.Text = before.Input.Text;
         if (!Previewing && SystemParameters.ClientAreaAnimation)
             body.BeginAnimation(OpacityProperty, new DoubleAnimation(.55, 1, TimeSpan.FromMilliseconds(125)));
     }
-    private FrameworkElement Editor(string title, UIElement fields, UIElement? buttons = null, string? subtitle = null)
+    private FrameworkElement Editor(string title, UIElement fields, UIElement? buttons = null, string? subtitle = null, string region = "")
     {
-        var top = V(Between(Txt(title, 20, "Ink", true, true), Gap(2), IconButton("back", "Назад · Esc", Back, "Ink", 19).MarginOf(0, 0, 9, 0)),
-            subtitle == null ? null : Detail(subtitle).MarginOf(2, 7, 2, 0)).MarginOf(19, 15, 19, 12);
-        var page = Frame(Scroll(new Border { Child = fields, Padding = new Thickness(22, 4, 22, 17) }), top,
-            buttons == null ? null : V(Line(), new Border { Child = buttons, Padding = new Thickness(21, 12, 21, 12) }));
-        page.MaxWidth = 700;
-        return page;
+        var top = V(Between(Txt(title, 21, "Ink", true, true), Gap(2),
+            IconButton("back", "Назад · Esc", Back, "Ink", 19).MarginOf(0, 0, 10, 0)),
+            subtitle == null ? null : Detail(subtitle).MarginOf(2, 7, 2, 0)).MarginOf(19, 14, 19, 14);
+        var heading = new Grid { ClipToBounds = true }.AddViews(new WaveField(region, ribbon: true) { IsHitTestVisible = false }, top);
+        var page = Frame(Scroll(new Border { Child = fields, Padding = new Thickness(22, 16, 22, 17) }), V(heading, Line()),
+            buttons == null ? null : V(Line(), new Border { Child = buttons, Padding = new Thickness(21, 12, 21, 12), Background = Ink("Raised") }));
+        var sheet = new Border
+        {
+            Child = page, Background = Ink("Surface"), MaxWidth = 756, BorderBrush = Ink("Line"),
+            BorderThickness = new Thickness(1, 0, 1, 0)
+        };
+        return new Border { Background = Ink("Panel"), Child = sheet };
     }
     private static Grid Pair(UIElement a, UIElement b) => Columns(new Border { Child = a, Margin = new Thickness(0, 0, 5, 0) }, new Border { Child = b, Margin = new Thickness(5, 0, 0, 0) });
     private void Save()
@@ -490,7 +519,9 @@ internal sealed partial class MainWindow : Window
         snack.Background = Ink(error ? "DangerTint" : "Tint");
         snack.BorderThickness = new Thickness(1);
         snack.BorderBrush = Ink(error ? "Danger" : "Ring");
-        snack.Child = Detail(message, error ? "Danger" : "Accent");
+        snack.Child = Between(Detail(message, error ? "Danger" : "Accent"),
+            Icon("cross", 14, error ? "Danger" : "Accent").MarginOf(12, 0, 0, 0),
+            Icon("info", 17, error ? "Danger" : "Accent").MarginOf(0, 0, 9, 0));
         snack.Visibility = Visibility.Visible;
         toastTimer.Stop();
         toastTimer.Start();

@@ -54,7 +54,13 @@ internal sealed partial class MainWindow
         Arrange();
         Expect("first run offers four connection types", Walk<Button>(app.body)
             .Count(v => AutomationProperties.GetName(v).StartsWith("Тип · ", StringComparison.Ordinal)) == 4);
+        app.firstImport!.Value.Input.Text = Preview.ExampleUri;
+        app.ToggleTheme();
+        Arrange();
+        Expect("theme change preserves a masked first import in the same editor",
+            app.firstImport.Value.Input.Text == Preview.ExampleUri && app.firstImport.Value.Input.Visibility == Visibility.Hidden);
         Click("Тип · WireGuard");
+        Expect("switching protocols discards the previous input", app.firstImport.Value.Input.Text.Length == 0);
         Click("Тип · AmneziaWG");
         app.Pref.MaskImports = false;
         Click("Тип · olcRTC / WebRTC");
@@ -75,6 +81,7 @@ internal sealed partial class MainWindow
         var staged = app.Data.Copy(app.Data);
         var captured = SessionRequest.Capture(staged, staged.Profiles[0]);
         staged.Settings.Theme = Theme.Light;
+        staged.Settings.TableLayout = true;
         staged.Profiles[0].Alias = "Renamed";
         Expect("cosmetic edits do not prompt for a restart", !captured.PendingChanges(staged));
         staged.Settings.GlobalDns = "dns.adguard.com";
@@ -588,6 +595,62 @@ internal sealed partial class MainWindow
         app.Width = 868;
         Dispatch();
         Expect("live resize restores the profile list", app.Wide && app.Pref.Expanded && app.Data.Pick(2)?.Id == restored.Selected[2]);
+        var selectedBeforeLayout = app.Data.Pick(2)!.Id;
+        Expect("panorama is the default layout", !app.Pref.TableLayout && Walk<WaveField>(app.body).Any());
+        app.OpenSettings(9);
+        Click("Таблица");
+        app.Go(2);
+        Dispatch();
+        Expect("table layout persists without replacing the selected server",
+            app.Data.Copy(app.Data).Settings.TableLayout && app.Data.Pick(2)?.Id == selectedBeforeLayout &&
+            Walk<TextBlock>(app.body).Any(t => t.Text == "Проверки"));
+        app.Width = 408;
+        app.Height = 536;
+        Dispatch();
+        Expect("compact table keeps the list on the home screen",
+            app.Pref.TableLayout && !app.Wide && Walk<Button>(app.body).Any(b => AutomationProperties.GetName(b) == "Пинг") &&
+            Walk<Button>(app.body).Any(b => AutomationProperties.GetName(b) == "Изменить профиль"));
+        var longFeed = new Subscription { Name = "Тест", Url = "https://test.example.org/demo" };
+        app.Data.Subscriptions.Add(longFeed);
+        for (int i = 0; i < 50; i++)
+        {
+            var entry = new Profile { Name = "Test " + i, Engine = Engine.Xray, SubscriptionId = longFeed.Id };
+            app.Data.Profiles.Add(entry);
+            if (i == 28) app.Data.Selected[0] = entry.Id;
+        }
+        app.Go(0);
+        Dispatch();
+        var tableScroll = Walk<ScrollViewer>(app.body).First(v => v.ScrollableHeight > 0 && v.ViewportHeight > 140);
+        var selectedEntry = Walk<Button>(tableScroll).Single(b => AutomationProperties.GetName(b) == "Test 28");
+        var y = selectedEntry.TranslatePoint(new Point(), tableScroll).Y;
+        Expect("short table scrolls header and pages together",
+            Walk<ComboBox>(tableScroll).Any(v => AutomationProperties.GetName(v) == "Страница профилей"));
+        Expect("current server is visible in the short table",
+            y >= -1 && y + selectedEntry.ActualHeight <= tableScroll.ViewportHeight + 1);
+        app.Go(2);
+        Dispatch();
+        var mock = new Profile { Name = "Хельсинки", Access = AccessMode.Adapter };
+        var runningView = app.ConnectionDisplay(0, mock, new SessionStatus(ConnectionStage.Running,
+            "Адаптер активен", ProfileId: mock.Id, Since: DateTimeOffset.UtcNow));
+        runningView.Measure(new Size(408, 421));
+        runningView.Arrange(new Rect(0, 0, 408, runningView.DesiredSize.Height));
+        Expect("compact table renders the running session and both speed indicators",
+            Walk<TextBlock>(runningView).Any(t => t.Text == "Подключено") &&
+            Walk<TextBlock>(runningView).Count(t => t == app.receiveRate || t == app.sendRate) == 2 &&
+            runningView.DesiredSize.Height < 170);
+        app.OpenSettings(9);
+        Click("Панорама");
+        app.Go(2);
+        Dispatch();
+        Expect("panorama restores the compact profile picker",
+            !app.Pref.TableLayout && app.CurrentProfile(2)?.Id == selectedBeforeLayout &&
+            !Walk<Button>(app.body).Any(b => AutomationProperties.GetName(b) == "Изменить профиль"));
+        Expect("region artwork follows an explicit region, flag, alias or a neutral fallback",
+            Region(new Profile { Region = "DE", Name = "🇫🇮" }) == "DE" &&
+            Region(new Profile { Name = "Nord 🇫🇮", Alias = "Дом" }) == "FI" &&
+            Region(new Profile { Name = "Неизвестный сервер" }) == "" &&
+            Region(new Profile { City = "Амстердам" }) == "NL" &&
+            Regions.Keys.Select(WaveField.Phase).Distinct().Count() == Regions.Count);
         app.Hide();
         var area = System.Windows.Forms.Screen.PrimaryScreen!.WorkingArea;
         var nearTray = new System.Drawing.Point(area.Right - 48, area.Bottom - 2);

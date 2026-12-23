@@ -5,7 +5,27 @@ namespace Zelyonka.Windows;
 
 internal sealed partial class MainWindow
 {
-    private TextBlock? counters;
+    private TextBlock? counters, receiveRate, sendRate;
+    private TraySample? lastSample;
+    private DateTimeOffset? sampleSession;
+
+    // Read only the interface owned by this connection. The tray and dashboard
+    // use independent sample intervals and share the same reset/rollover rules.
+    private static TraySample? ReadAdapterSample(Profile profile)
+    {
+        try
+        {
+            var network = TransportHost.FindAdapter(profile.TunnelName);
+            if (network?.OperationalStatus == OperationalStatus.Up)
+            {
+                var bytes = network.GetIPStatistics();
+                return new(network.Id, Environment.TickCount64, bytes.BytesReceived, bytes.BytesSent);
+            }
+        }
+        catch (Exception ex) when (ex is NetworkInformationException or UnauthorizedAccessException or InvalidOperationException) { }
+        return null;
+    }
+
     private void Power(int index, Profile? p)
     {
         if (p == null)
@@ -134,19 +154,17 @@ internal sealed partial class MainWindow
         if (elapsed < TimeSpan.Zero)
             elapsed = TimeSpan.Zero;
         string time = $"{(int)elapsed.TotalHours:00}:{elapsed.Minutes:00}:{elapsed.Seconds:00}";
-        string text = time;
-        try
-        {
-            if (state.Access == AccessMode.Adapter && Data.Profiles.FirstOrDefault(x => x.Id == state.ProfileId) is { } p)
-            {
-                if (TransportHost.FindAdapter(p.TunnelName)?.GetIPStatistics() is { } stats)
-                    text += "   ↓ " + SizeText(stats.BytesReceived) + "   ↑ " + SizeText(stats.BytesSent);
-            }
-            else
-                text += "  ·  127.0.0.1:" + state.Port;
-        }
-        catch (NetworkInformationException) { }
-        counters.Text = text;
+        counters.Text = time;
+        if (state.Access != AccessMode.Adapter || receiveRate == null || sendRate == null ||
+            session.RunningRequest?.Profile is not { } profile || profile.Id != state.ProfileId) return;
+        var sample = ReadAdapterSample(profile);
+        var rate = sample?.Rate(sampleSession == since ? lastSample : null);
+        sampleSession = since;
+        lastSample = sample;
+        receiveRate.Text = rate == null ? "—" : SizeText(rate.Value.Down) + "/с";
+        sendRate.Text = rate == null ? "—" : SizeText(rate.Value.Up) + "/с";
+        receiveRate.ToolTip = sample == null ? "Нет данных" : "Получено · " + SizeText(sample.Received);
+        sendRate.ToolTip = sample == null ? "Нет данных" : "Отправлено · " + SizeText(sample.Sent);
     }
     private static string SizeText(long n) => n switch
     {

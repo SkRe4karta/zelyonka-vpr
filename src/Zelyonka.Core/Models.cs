@@ -84,6 +84,7 @@ public sealed class ClientState
 
 public sealed class Preferences
 {
+    public bool TableLayout { get; set; }
     public bool Expanded
     {
         get; set;

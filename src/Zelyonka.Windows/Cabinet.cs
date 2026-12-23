@@ -103,7 +103,7 @@ internal sealed partial class MainWindow
                 ? Row("Сохранить вход SSH", "Один раз для этого компьютера", () =>
                     UseHost(host, resume: (_, _) => Toast("Вход SSH сохранён.")), "lock", "line").MarginOf(0, 0, 0, 12)
                 : null;
-            var bodyView = V(info, Gap(15), setup,
+            var bodyView = V(Card(info, "Raised", 14, 14, "Line"), Gap(14), setup,
                 Segments(["Пользователи", "Протоколы"], section, i => { section = i; RenderBody(); }), Gap(14));
             if (section == 1)
             {
@@ -125,7 +125,7 @@ internal sealed partial class MainWindow
                         rows.AddViews(Gap(5), Line(), Row(p.Title, detail, () => EditProfile(p), style: "bare"));
                     }
                     if (group.Length == 0) rows.AddViews(Gap(7), ActionButton("Установить по SSH", Deploy, "plus", "line"));
-                    bodyView.AddViews(Card(rows, "Soft", 12, 12), Gap(10));
+                    bodyView.AddViews(Card(rows, "Raised", 12, 14, "Line"), Gap(10));
                 }
                 bodyView.AddViews(Note("Каждая служба устанавливается отдельно. Проверка VPS и подтверждение изменений выполняются перед установкой.", "lock"));
                 return Editor("Кабинет VPS", bodyView);
@@ -137,8 +137,7 @@ internal sealed partial class MainWindow
                 return Editor("Кабинет VPS", bodyView);
             }
             var stamp = members.Min(u => u.Checked);
-            var summary = V(Txt(members.Length + " ключей   ·   " +
-                    members.Count(u => u.Allowed && u.Applied) + " с доступом", 14, "Ink", true),
+            var summary = V(Txt($"Ключи · {members.Length}     С доступом · {members.Count(u => u.Allowed && u.Applied)}", 14, "Ink", true),
                 Gap(4), Detail(stamp == null ? "Обновите данные по SSH" : $"Данные от {stamp.Value.LocalDateTime:dd.MM HH:mm}"));
             bodyView.AddViews(Between(summary, Badge(Volume(members.Sum(u => (decimal)u.Used)) + " трафика")), Gap(13));
             var list = V();
@@ -157,14 +156,14 @@ internal sealed partial class MainWindow
                             pending ? "Проверьте ожидающий ключ" : "Личный ключ без лимитов",
                             () => IssueMeeting(owner), "plus", "line"),
                             IconButton("edit", "Открыть профиль владельца", () => EditProfile(owner), "Accent").MarginOf(7, 0, 0, 0)));
-                    list.AddViews(Card(entry, "Soft", 12, 12), Gap(9));
+                    list.AddViews(Card(entry, "Raised", 12, 14, "Line"), Gap(9));
                 }
                 foreach (var u in members.Where(u => u.Name.Contains(search.Trim(), StringComparison.OrdinalIgnoreCase))
                     .OrderByDescending(u => u.Pending).ThenBy(u => u.Name))
                 {
                     var p = profiles.Single(v => v.Id == u.Parent);
                     var tone = u.Allowed && u.Applied ? "Accent" : u.Expired || u.Over ? "Danger" : "Muted";
-                    var row = V(Between(Txt(u.Name, 15, "Ink", true), Badge(u.Status, tone, tone == "Accent" ? "Tint" : "Soft"),
+                    var row = V(Between(Txt(u.Name, 15, "Ink", true), Badge(u.Status, tone, tone == "Accent" ? "Tint" : tone == "Danger" ? "DangerTint" : "Soft"),
                             Icon(AccessIcon(p.Engine), 17, "Accent").MarginOf(0, 0, 9, 0)), Gap(6),
                         Between(Detail(AccessName(p.Engine)), Txt(u.Expires == 0 ? "Бессрочно" : "По " + Until(u), 12, "Muted")),
                         Gap(6), Between(Detail(UsageText(u)), Icon("next", 13, "Muted")));

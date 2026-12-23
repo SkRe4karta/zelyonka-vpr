@@ -16,7 +16,7 @@ internal sealed partial class MainWindow
         ("DNS и сеть","globe","адаптер wintun tun прокси ipv6 порт socks5 http доступ локальная сеть lan"),
         ("VPS и SSH","node","впс кабинет пользователи доступ лимит трафик срок сервер пароль логин ключ хост смена адреса порт отпечаток установка linux"),
         ("Безопасность","lock","архив защита обрыв dpapi резервная копия восстановление скрыть адреса"),
-        ("Приложение","monitor","версия тема светлая темная трей окно уведомления горячие клавиши запуск переподключение"),
+        ("Приложение","monitor","версия тема светлая темная панорама таблица волны режим вид главный экран трей окно уведомления горячие клавиши запуск переподключение"),
         ("Ядра и журнал","code","версии проверка sha256 безопасность журнал логи события компоненты диагностика")
     ];
     private void OpenSettings(int index, int segment = 0)
@@ -67,7 +67,7 @@ internal sealed partial class MainWindow
                 var btn = Btn(Between(text, tail, Icon(info.Glyph, 17, tone).MarginOf(0, 0, 11, 0)), () => OpenSettings(idx), active ? "selected" : "ghost");
                 System.Windows.Automation.AutomationProperties.SetName(btn, info.Name);
                 btn.HorizontalContentAlignment = HorizontalAlignment.Stretch;
-                btn.MinHeight = Wide ? 32 : 45;
+                btn.MinHeight = Wide ? 38 : 45;
                 btn.Padding = new Thickness(10, 6, 9, 6);
                 menu.Children.Add(btn);
             }
@@ -77,11 +77,11 @@ internal sealed partial class MainWindow
                 menu.AddViews(Detail("Раздел не найден. Попробуйте другое слово.").MarginOf(9, 8));
         }
         Filter("");
-        var top = V(Wide ? null : Caption("Настройки"), Search("Поиск настроек", Filter)).MarginOf(14, Wide ? 15 : 7, 14, 9);
+        var top = V(Wide ? Txt("Настройки", 19, "Ink", true).MarginOf(5, 0, 0, 14) : Caption("Настройки"), Search("Поиск настроек", Filter)).MarginOf(14, Wide ? 15 : 7, 14, 9);
         var side = Frame(Scroll(menu.MarginOf(11, 0, 11, 13)), top);
         if (!Wide)
             return side;
-        var outer = new Border { Child = side, Background = Ink("Soft"), BorderBrush = Ink("Line"), BorderThickness = new Thickness(0, 0, 1, 0) };
+        var outer = new Border { Child = side, Background = Ink("Panel"), BorderBrush = Ink("Line"), BorderThickness = new Thickness(0, 0, 1, 0) };
         return Columns(outer, SettingsSection(), 235);
     }
     private FrameworkElement SettingsSection()
@@ -100,9 +100,12 @@ internal sealed partial class MainWindow
             9 => AppSettings(),
             _ => ComponentsSettings()
         };
-        var top = V(head, session.Busy && settingsIndex is 5 or 6 or 9
+        var top = V(head, session.Busy && settingsIndex is 5 or 6
             ? Detail("Настройки соединения вступят в силу после переподключения.", "Accent").MarginOf(0, 9, 0, 0) : null);
-        return Frame(Scroll(inside.MarginOf(21, 3, 21, 21)), top.MarginOf(21, 18, 21, 14));
+        var section = Frame(Scroll(inside.MarginOf(22, 14, 22, 22)),
+            V(top.MarginOf(22, 17, 22, 16), Line()));
+        section.MaxWidth = 940;
+        return section;
     }
 
     private FrameworkElement ProtocolSettings(int index)
@@ -494,7 +497,15 @@ internal sealed partial class MainWindow
             ApplyTheme(Pref.Theme);
             Render();
         });
-        return V(Caption("Оформление"), theme, Gap(11), Setting("Размер окна", Wide ? "Расширенный" : "Компактный", ToggleWindow), Line(),
+        var layout = Segments(["Панорама", "Таблица"], Pref.TableLayout ? 1 : 0, i =>
+        {
+            Pref.TableLayout = i == 1;
+            Save();
+            RenderBody();
+        });
+        var look = V(Caption("Главный экран"), layout, Gap(12), Caption("Тема"), theme, Gap(6),
+            Setting("Размер окна", Wide ? "Расширенный" : "Компактный", ToggleWindow));
+        return V(Card(look, "Raised", 14, 14, "Line"), Gap(12), Caption("Поведение"),
             Option("Подтверждать подключение", !Pref.SkipConnectPrompt, on => Pref.SkipConnectPrompt = !on), Line(),
             Option("Сворачивать в трей при закрытии", Pref.TrayOnClose, on => Pref.TrayOnClose = on), Line(),
             Option("Уведомления Windows", Pref.ShowNotifications, on => Pref.ShowNotifications = on), Line(),
