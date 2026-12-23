@@ -64,20 +64,38 @@ internal sealed partial class MainWindow
             fail += " При последней проверке служба VPS была остановлена. Запуск доступен в профиле.";
         if (RoutePreview.CoverageWarning(p, settings) is { } warning)
             fail += "\n" + warning;
-        string rules = Modes[(int)policy.Mode] + ". Прямых правил — " + directCount + ".";
+        string rules = (policy.HasLists ? policy.ListSummary : Modes[(int)policy.Mode]) + ". Прямых правил — " + directCount + ".";
         string validation = ExitCheck.NeedsProbe(p)
             ? "До включения защиты сеть работает как обычно. При подключении и восстановлении клиент проверит HTTPS через Телемост по адресу 1.1.1.1 (Cloudflare). Без ответа подключение не запустится."
             : "Статус показывает работу ядра. Доступ в интернет и внешний IP автоматически не проверяются.";
         if (protectedAdapter && GuestChannel.UseRecoveryDns(p, settings))
             validation += " При восстановлении гость разрешает служебные имена Яндекса через DNS over HTTPS на 1.1.1.1.";
-        var text = Friendly(p) + " · " + p.TypeLabel + "\n\n" + coverage + "\n\n" + rules + "\n" + fail + "\n\n" + validation;
-        Confirm("Запустить подключение?", text, "Запустить", () =>
+        void StartConnection(bool remember)
         {
             if (Previewing)
                 throw new ClientException("Сетевые функции в просмотре отключены.");
             request.ValidateConfiguration(kit);
+            if (remember) Commit(s => s.Settings.SkipConnectPrompt = true);
             session.Start(request);
-        });
+            if (Pref.SkipConnectPrompt) Toast(ConnectionLabel(p) + "  ·  " + rules);
+        }
+        if (Pref.SkipConnectPrompt)
+        {
+            Safe(() => StartConnection(false));
+            return;
+        }
+        var skip = Switch("Больше не спрашивать при подключении", false);
+        var details = Detail(coverage + "\n\n" + fail + (ExitCheck.NeedsProbe(p) ? "" : "\n\n" + validation));
+        details.ShowIf(false);
+        var more = Btn(Txt("Подробности подключения", 13, "Accent", true),
+            () => details.ShowIf(details.Visibility != Visibility.Visible), "bare");
+        PopUp(V(Txt("Запустить подключение?", 18, "Ink", true), Gap(9),
+            Txt(Friendly(p) + "  ·  " + p.TypeLabel, 14, "Ink", true, true), Gap(5), Detail(rules),
+            Gap(6), Detail(p.Access == AccessMode.Adapter ?
+                "Windows запросит права на изменение маршрутов и DNS для всего компьютера. Возможны перерывы связи." : coverage),
+            ExitCheck.NeedsProbe(p) ? Detail(validation).MarginOf(0, 7, 0, 0) : null,
+            more, details, Gap(11), skip, Gap(16), Pair(ActionButton("Отмена", Dismiss, style: "soft"),
+                ActionButton("Запустить", () => { Dismiss(); Safe(() => StartConnection(skip.IsChecked == true)); }))));
     }
     private void Disconnect()
     {

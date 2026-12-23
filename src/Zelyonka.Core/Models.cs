@@ -96,6 +96,7 @@ public sealed class Preferences
         get; set;
     }
     public bool TrayOnClose { get; set; } = true;
+    public bool SkipConnectPrompt { get; set; }
     public bool ShowNotifications { get; set; } = true;
     public bool AutoReconnect { get; set; } = true;
     public bool AllowLan

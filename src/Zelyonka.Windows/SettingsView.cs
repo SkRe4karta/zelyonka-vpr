@@ -183,7 +183,7 @@ internal sealed partial class MainWindow
             }
             else if (index == 1)
             {
-                view.AddViews(Row("Общие правила", Modes[(int)Data.Rules.Mode], () => OpenRules(), "routes", "selected"), Gap(10),
+                view.AddViews(Row("Общие правила", Data.Rules.HasLists ? Data.Rules.ListSummary : Modes[(int)Data.Rules.Mode], () => OpenRules(), "routes", "selected"), Gap(10),
                     Row("DNS и сеть", Pref.DefaultDns, () => OpenSettings(6), "globe"));
                 ListProfiles(view, "Правила каждого сервера", p => OpenRules(p.Id));
             }
@@ -201,7 +201,7 @@ internal sealed partial class MainWindow
             else
             {
                 view.AddViews(Row("DNS и доступ", Pref.DefaultDns, () => OpenSettings(6), "globe", "selected"), Gap(8),
-                    Row("Маршрутизация", Modes[(int)Data.Rules.Mode], () => OpenRules(), "routes"));
+                    Row("Маршрутизация", Data.Rules.HasLists ? Data.Rules.ListSummary : Modes[(int)Data.Rules.Mode], () => OpenRules(), "routes"));
                 ListProfiles(view, "Интерфейс и пиры", p => Push(() => WirePage(p.Id)));
             }
             area.Child = view;
@@ -277,9 +277,9 @@ internal sealed partial class MainWindow
     }
     private FrameworkElement PolicySettings()
     {
-        var group = V(Card(V(Txt(Modes[(int)Data.Rules.Mode], 16, "Accent", true, true), Gap(6),
+        var group = V(Card(V(Txt(Data.Rules.HasLists ? Data.Rules.ListSummary : Modes[(int)Data.Rules.Mode], 16, "Accent", true, true), Gap(6),
             Detail(Protection[(int)Data.Rules.OnFailure] + "  ·  Активных правил " + Data.Rules.Effective().Count()),
-            Gap(10), ActionButton("Настроить приоритет", () => OpenRules(), "routes")), "Tint", 12, 15), Gap(9),
+            Gap(10), ActionButton("Приложения и домены", () => OpenRules(), "routes")), "Tint", 12, 15), Gap(9),
             Row("Проверить маршрут", "Приложение, домен, IP и порт", () => TestRoute(Data.Rules, null), "search"), Line(),
             Caption("Правила профиля"));
         group.AddViews(ProfileRows(Data.Profiles.Where(p => !p.Archived), p => Row(Friendly(p),
@@ -483,6 +483,7 @@ internal sealed partial class MainWindow
             Render();
         });
         return V(Caption("Оформление"), theme, Gap(11), Setting("Размер окна", Wide ? "Расширенный" : "Компактный", ToggleWindow), Line(),
+            Option("Подтверждать подключение", !Pref.SkipConnectPrompt, on => Pref.SkipConnectPrompt = !on), Line(),
             Option("Сворачивать в трей при закрытии", Pref.TrayOnClose, on => Pref.TrayOnClose = on), Line(),
             Option("Уведомления Windows", Pref.ShowNotifications, on => Pref.ShowNotifications = on), Line(),
             Option("Свернуть после запуска подключения", Pref.MinimizeOnConnect, on => Pref.MinimizeOnConnect = on), Line(),
