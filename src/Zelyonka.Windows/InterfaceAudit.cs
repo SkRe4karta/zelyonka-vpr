@@ -198,8 +198,8 @@ internal sealed partial class MainWindow
         Find<CheckBox>(v => AutomationProperties.GetName(v) == "Добавить правила VPN и блокировки").IsChecked = true;
         Click("Применить");
         var checkedProfile = app.Data.Profiles.Single(p => p.SubscriptionId == pending.Id);
-        Expect("approve protected rules only", checkedProfile.CustomRules?.Items.Last().Action == PathChoice.Block &&
-            checkedProfile.CustomRules.Items.All(x => x.Value != "office.example.net") && app.Data.Rules.Items.Count == 2);
+        Expect("approve protected rules only", app.Data.Policy(checkedProfile).Items.Last().Action == PathChoice.Block &&
+            app.Data.Policy(checkedProfile).Items.All(x => x.Value != "office.example.net") && app.Data.Rules.Items.Count == 2);
         for (int i = 1; i <= 2048; i++)
             app.Data.Profiles.Add(new Profile { Engine = Engine.Xray, Protocol = "vless", Name = $"Node {i:0000}" });
         app.ToggleWindow();

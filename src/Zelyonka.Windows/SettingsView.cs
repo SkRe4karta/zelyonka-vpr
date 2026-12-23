@@ -237,6 +237,8 @@ internal sealed partial class MainWindow
                 H(history == null ? null : IconButton("info", "История обновлений", () => Push(() => RefreshLog(sub.Id)),
                     alert ? "Warn" : "Muted", 17).Tip(RefreshDescription(history)),
                     IconButton("refresh", "Обновить источник", () => Fetch(sub), "Accent", 18))));
+            if (sub.Policy != null)
+                group.AddViews(Row("Маршрутизация", sub.Policy?.Title ?? "DNS и правила источника", () => Push(() => SourcePolicy(sub.Id)), "routes", "line"));
             if (sub.PendingPolicy != null)
                 group.AddViews(Row("Рассмотреть изменения", "Предложения DNS и маршрутов", () => Push(() => ReviewPolicy(sub.Id)), "routes", "selected"));
             group.AddViews(Line());

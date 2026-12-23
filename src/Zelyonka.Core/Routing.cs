@@ -14,6 +14,10 @@ public sealed class RoutingPolicy
     }
     public FailPolicy OnFailure { get; set; } = FailPolicy.Selective;
     public List<RouteRule> Items { get; set; } = [];
+    // Only session snapshots contain the approved rules at the end of Items.
+    // Keep the boundary when the snapshot crosses the broker's JSON channel.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public int SubscriptionRuleCount { get; set; }
     public SplitListMode ApplicationMode { get; set; }
     public SplitListMode DomainMode { get; set; }
     public List<string> Applications { get; set; } = [];
@@ -72,22 +76,30 @@ public sealed class RoutingPolicy
     // Keep the original numbers of advanced rules, including disabled rows.
     private IEnumerable<(RouteRule Rule, int? Number)> Ordered()
     {
-        for (int i = 0; i < Items.Count; i++)
+        if (SubscriptionRuleCount < 0 || SubscriptionRuleCount > Items.Count)
+            throw new ClientException("Неверное количество правил подписки.");
+        int personal = Items.Count - SubscriptionRuleCount;
+        for (int i = 0; i < personal; i++)
             if (Active(Items[i]))
                 yield return (Items[i], i + 1);
-        if (!HasLists) yield break;
-        foreach (bool apps in new[] { ApplicationsFirst, !ApplicationsFirst })
+        if (HasLists)
         {
-            var listMode = apps ? ApplicationMode : DomainMode;
-            if (listMode == SplitListMode.Off) continue;
-            foreach (var value in apps ? Applications : Domains)
-                yield return (new RouteRule
-                {
-                    Kind = apps ? RuleKind.Application : RuleKind.DomainTree,
-                    Action = listMode == SplitListMode.Only ? PathChoice.Tunnel : PathChoice.Direct,
-                    Value = value
-                }, null);
+            foreach (bool apps in new[] { ApplicationsFirst, !ApplicationsFirst })
+            {
+                var listMode = apps ? ApplicationMode : DomainMode;
+                if (listMode == SplitListMode.Off) continue;
+                foreach (var value in apps ? Applications : Domains)
+                    yield return (new RouteRule
+                    {
+                        Kind = apps ? RuleKind.Application : RuleKind.DomainTree,
+                        Action = listMode == SplitListMode.Only ? PathChoice.Tunnel : PathChoice.Direct,
+                        Value = value
+                    }, null);
+            }
         }
+        for (int i = personal; i < Items.Count; i++)
+            if (Active(Items[i]))
+                yield return (Items[i], i + 1);
     }
     public IEnumerable<RouteRule> Effective() => Ordered().Select(entry => entry.Rule);
 

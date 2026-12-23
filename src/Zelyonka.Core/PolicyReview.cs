@@ -32,7 +32,7 @@ public sealed record PolicyEdit(IReadOnlyList<RouteRule> NewRules, int Conflicts
                     conflicts++;
                 continue;
             }
-            // Provider rules are advanced rules and would otherwise take precedence over a user's domain list.
+            // Skip redundant or conflicting entries whenever personal domains already settle a match.
             if (domainList.FirstOrDefault(x => x.Covers(route) || route.Covers(x)) is { } personal)
             {
                 if (personal.Action == route.Action && personal.Covers(route)) duplicates++;
@@ -46,7 +46,7 @@ public sealed record PolicyEdit(IReadOnlyList<RouteRule> NewRules, int Conflicts
         return new PolicyEdit(added, conflicts, duplicates, dormant, switches);
     }
 
-    internal void Apply(ClientState state, Profile target)
+    internal void Apply(ClientState state, Profile target, bool preserveIds = false)
     {
         if (NewRules.Count == 0)
             return;
@@ -63,7 +63,8 @@ public sealed record PolicyEdit(IReadOnlyList<RouteRule> NewRules, int Conflicts
         foreach (var route in NewRules)
         {
             var copy = state.Copy(route);
-            copy.Id = Guid.NewGuid();
+            if (!preserveIds || copy.Id == Guid.Empty)
+                copy.Id = Guid.NewGuid();
             policy.Items.Add(copy);
         }
     }
@@ -71,15 +72,19 @@ public sealed record PolicyEdit(IReadOnlyList<RouteRule> NewRules, int Conflicts
 
 public static class PolicyReview
 {
-    public static string Describe(ClientState state, IEnumerable<Profile> targets, PolicyProposal proposal)
+    public static string Describe(ClientState state, IEnumerable<Profile> targets, PolicyProposal proposal, bool subscription = false)
     {
+        if (proposal.Disable)
+            return subscription ? "Правила останутся в подписке. Их можно будет включить заново." : "Без изменений.";
         var items = targets.ToList();
         if (items.Count == 0)
             return "Нет выбранных профилей.";
         var message = new StringBuilder();
-        if (proposal.DnsHttps != null)
+        if (subscription && (proposal.DnsHttps != null || proposal.Dns.Length > 0))
+            message.AppendLine($"Профилей без собственного DNS — {items.Count(x => x.DnsHttps == "" && x.Dns == "")}.");
+        if (!subscription && proposal.DnsHttps != null)
             message.AppendLine($"DNS over HTTPS для профилей без собственного DoH — {items.Count(x => x.DnsHttps == "")}. Уже настроенные DoH останутся без изменений.");
-        if (proposal.Dns.Length > 0)
+        if (!subscription && proposal.Dns.Length > 0)
         {
             var before = items.Where(p => p.DnsHttps == "").Select(p => p.Dns == "" ? state.Settings.DefaultDns : p.Dns)
                 .GroupBy(s => s).ToArray();
@@ -97,7 +102,7 @@ public static class PolicyReview
         if (proposal.Items.Count != 0)
         {
             int added = 0, direct = 0, conflicts = 0, duplicates = 0, changed = 0, inactive = 0;
-            foreach (var group in items.GroupBy(state.Policy))
+            foreach (var group in items.GroupBy(p => p.CustomRules ?? state.Rules))
             {
                 var edit = PolicyEdit.Analyze(group.Key, proposal, true);
                 int count = group.Count();
@@ -138,7 +143,7 @@ public static class PolicyReview
             }
             if ((!routes && !direct) || proposal.Items.Count == 0)
                 continue;
-            var current = state.Policy(target);
+            var current = target.CustomRules ?? state.Rules;
             if (!plans.TryGetValue(current, out var edit))
                 plans[current] = edit = PolicyEdit.Analyze(current, proposal, direct, routes);
             edit.Apply(state, target);

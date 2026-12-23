@@ -16,6 +16,7 @@ public sealed class ImportResult
         get; internal set;
     }
     public List<PolicyProposal> Proposals { get; } = [];
+    internal int RoutingLinks { get; set; }
     public void Warn(string message)
     {
         if (Warnings.Count < 20 && !Warnings.Contains(message))
@@ -25,6 +26,16 @@ public sealed class ImportResult
 
 public sealed class PolicyProposal
 {
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? Title { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? GeoIpHost { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? GeoSiteHost { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public int GeoSkipped { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Disable { get; set; }
     public string[] Dns { get; set; } = [];
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? DnsHttps { get; set; }
@@ -33,10 +44,14 @@ public sealed class PolicyProposal
     {
         get; set;
     }
-    public string Summary() => string.Join(Environment.NewLine,
+    public string Summary() => Disable ? "Поставщик предлагает отключить правила и DNS этой подписки." : string.Join(Environment.NewLine,
         (DnsHttps != null ? new[] { "DNS over HTTPS → " + DnsHttps } :
             Dns.Length > 0 ? new[] { "DNS → " + string.Join(", ", Dns) } : [])
         .Concat(Items.Select(r => $"{r.Value}{(r.Kind == RuleKind.DomainTree ? " и поддомены" : "")} → " + (r.Action switch { PathChoice.Block => "Блокировать", PathChoice.Direct => "Напрямую", _ => "VPN" })))
+        .Concat(GeoSiteHost != null ? new[] { "GeoSite · " + GeoSiteHost } : [])
+        .Concat(GeoIpHost != null ? new[] { "GeoIP · " + GeoIpHost } : [])
+        .Concat(GeoSkipped != 0 || GeoSiteHost != null || GeoIpHost != null
+            ? new[] { $"Внешние базы GeoIP и GeoSite не загружаются. Пропущено правил — {GeoSkipped}." } : [])
         .Concat(Unsupported > 0 ? new[] { $"Пропущено несовместимых условий — {Unsupported}" } : []));
 }
 
@@ -96,11 +111,14 @@ public static partial class XrayImport
                 {
                     if (item is JsonValue v && v.TryGetValue<string>(out string? share))
                     {
+                        if (FeedRouting.Read(share, result)) continue;
                         Node(() => FromUri(share));
                         continue;
                     }
                     if (item is not JsonObject cfg)
                         continue;
+                    if (cfg["routing"] is JsonValue header && header.TryGetValue<string>(out var link))
+                        FeedRouting.Read(link, result);
                     if (cfg["proxies"] is JsonArray proxies)
                     {
                         foreach (var node in proxies.OfType<JsonObject>())
@@ -148,6 +166,7 @@ public static partial class XrayImport
             {
                 foreach (var line in raw.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
                 {
+                    if (FeedRouting.Read(line, result)) continue;
                     if (line.StartsWith('#'))
                         continue;
                     Node(() => FromUri(line));
@@ -167,7 +186,7 @@ public static partial class XrayImport
 
     private static void ReadProposal(JsonObject root, ImportResult result)
     {
-        if (root["routing"] == null && root["dns"] == null)
+        if (root["routing"] is not JsonObject && root["dns"] == null)
             return;
         var proposal = new PolicyProposal();
         if (root["dns"] is JsonObject dns && dns["servers"] is JsonArray servers)
@@ -229,6 +248,12 @@ public static partial class XrayImport
                         break;
                     }
                     string pattern = v?.ToString() ?? "";
+                    if (pattern.StartsWith("geoip:", StringComparison.OrdinalIgnoreCase) ||
+                        pattern.StartsWith("geosite:", StringComparison.OrdinalIgnoreCase))
+                    {
+                        proposal.GeoSkipped++;
+                        continue;
+                    }
                     var r = new RouteRule { Id = Guid.Empty, Action = protocol switch { "freedom" => PathChoice.Direct, "blackhole" => PathChoice.Block, _ => PathChoice.Tunnel } };
                     if (rule["ip"] != null)
                     {

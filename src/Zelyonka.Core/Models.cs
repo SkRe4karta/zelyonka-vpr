@@ -69,7 +69,7 @@ public sealed class ClientState
         Profiles.Add(profile);
         Selected[profile.Tab] = profile.Id;
     }
-    public RoutingPolicy Policy(Profile p) => p.CustomRules ?? Rules;
+    public RoutingPolicy Policy(Profile p) => SubscriptionPolicy.Resolve(this, p);
     public T Copy<T>(T obj)
     {
         var buffer = JsonSerializer.SerializeToUtf8Bytes(obj);
@@ -96,6 +96,8 @@ public sealed class Preferences
         get; set;
     }
     public bool TrayOnClose { get; set; } = true;
+    public bool ConnectAtLaunch { get; set; }
+    public int LastProtocolTab { get; set; }
     public bool SkipConnectPrompt { get; set; }
     public bool ShowNotifications { get; set; } = true;
     public bool AutoReconnect { get; set; } = true;
@@ -312,6 +314,11 @@ public sealed class Profile
 
 public sealed class Subscription
 {
+    // Keep approval on the feed. A rotated or newly added node inherits it
+    // without modifying the user's per-profile DNS and rule overrides.
+    public PolicyProposal? Policy { get; set; }
+    public bool PolicyEnabled { get; set; } = true;
+    public DateTimeOffset? PolicyAccepted { get; set; }
     public bool Favorite { get; set; }
     public Guid Id { get; set; } = Guid.NewGuid();
     public string Name { get; set; } = "";

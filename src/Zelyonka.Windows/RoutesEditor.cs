@@ -40,7 +40,13 @@ internal sealed partial class MainWindow
         {
             var draft = Data.Copy(active?.IsChecked == false ? Data.Rules : policy);
             draft.NormalizeLists();
-            TestRoute(draft, profile);
+            if (profile?.SubscriptionId != null)
+            {
+                var sample = Data.EffectiveProfile(profile);
+                sample.CustomRules = draft;
+                TestRoute(Data.Policy(sample), sample);
+            }
+            else TestRoute(draft, profile);
         }), "routes", "soft");
         var inherit = V(Note("Действует общий набор правил. Включите собственные правила, чтобы начать с его копии.", "routes"),
             Gap(10), PreviewButton());

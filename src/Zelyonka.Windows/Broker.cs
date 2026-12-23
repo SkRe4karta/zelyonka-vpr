@@ -16,7 +16,7 @@ internal sealed record SessionRequest(Profile Profile, Preferences Settings, Rou
     // selection of profiles. Never send local proxy credentials to a TUN.
     internal static SessionRequest Capture(ClientState state, Profile source)
     {
-        var profile = state.Copy(source);
+        var profile = state.EffectiveProfile(source);
         var settings = state.Copy(state.Settings);
         if (profile.Access != AccessMode.LocalProxy || !settings.ProxyAuthentication)
             settings.ProxyPassword = "";

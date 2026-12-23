@@ -4,6 +4,7 @@ static partial class Checks
 {
     static void SubscriptionChecks()
     {
+        FeedRoutingChecks();
         Check("Subscription credential rotation cannot steal an unchanged neighbour's policy", () =>
         {
             var state = new ClientState();
@@ -75,7 +76,8 @@ static partial class Checks
             var p = state.Profiles.Single();
             Expect(p.CustomRules == null && p.Dns == "");
             Subscriptions.Review(state, sub, result.Proposals.Single(), true, true, false);
-            Expect(p.CustomRules == null && p.Dns == "1.1.1.1" && sub.PendingPolicy == null);
+            Expect(p.CustomRules == null && p.Dns == "" && sub.PendingPolicy == null);
+            Expect(state.EffectiveProfile(p).Dns == "1.1.1.1" && state.Policy(p) == state.Rules);
         });
         Check("Approving a direct route does not revive dormant exclusions", () =>
         {
@@ -87,8 +89,9 @@ static partial class Checks
             state.Rules.Items.Add(new RouteRule { Kind = RuleKind.Network, Value = "192.0.2.0/24", Action = PathChoice.Direct });
             Expect(!state.Rules.Effective().Any());
             Subscriptions.Review(state, source, import.Proposals.Single(), false, false, true);
-            Expect(item.CustomRules is { Mode: TrafficMode.Except } && item.CustomRules.Effective().Single().Value == "example.org");
-            Expect(!item.CustomRules!.Items.First().Enabled && state.Rules.Items.First().Enabled && state.Rules.Mode == TrafficMode.All);
+            var effective = state.Policy(item);
+            Expect(item.CustomRules == null && effective.Mode == TrafficMode.Except && effective.Effective().Single().Value == "example.org");
+            Expect(!effective.Items.First().Enabled && state.Rules.Items.First().Enabled && state.Rules.Mode == TrafficMode.All);
         });
         Check("Manual blocks, disabled exact rules and DNS over HTTPS win over proposals", () =>
         {
