@@ -11,6 +11,13 @@ internal sealed record SessionStatus(ConnectionStage Stage, string Caption, stri
     AccessMode Access = AccessMode.Adapter, int Port = 0, DateTimeOffset? Since = null, WfpProblem? FilterError = null)
 {
     internal bool Busy => ProfileId.HasValue;
+    // Local readiness alone does not establish an Internet route.
+    internal string Display => Stage != ConnectionStage.Running ? Caption : Access switch
+    {
+        AccessMode.Adapter => "Адаптер активен",
+        AccessMode.SystemProxy => "Прокси включён",
+        _ => "Прокси запущен"
+    };
 }
 
 internal sealed class SessionController : IDisposable

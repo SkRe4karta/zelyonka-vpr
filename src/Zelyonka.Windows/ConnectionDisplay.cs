@@ -20,12 +20,7 @@ internal sealed partial class MainWindow
         string region = shown == null ? "" : Region(shown);
         bool adapter = ready ? state.Access == AccessMode.Adapter : shown?.Access == AccessMode.Adapter;
         string status = !here ? state.Busy ? "Активен другой профиль" : setup ? "Требуется настройка" : "Отключено"
-            : ready ? state.Access switch
-            {
-                AccessMode.Adapter => "Подключено",
-                AccessMode.SystemProxy => "Прокси включён",
-                _ => "Прокси запущен"
-            } : state.Caption;
+            : state.Display;
         string color = ready ? "Accent" : repair || setup ? "Warn" : "Muted";
         var caption = Txt(status, 13, color, true, true).Limit(table && !Wide ? 226 : 260);
         caption.ToolTip = here ? state.Caption : status;

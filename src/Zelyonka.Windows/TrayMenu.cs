@@ -16,7 +16,7 @@ internal sealed partial class MainWindow
     private sealed record TraySnapshot(ClientState Data, SessionStatus Session, bool Developer, bool Editing,
         Profile? Profile, int Tab, TrayAction Power, List<TrayAction> Actions, TrayAction Show, TrayAction Exit)
     {
-        public string Status => Session.Stage == ConnectionStage.Running ? "Подключено" : Session.Caption;
+        public string Status => Session.Display;
     }
 
     private void AttachTrayMenu(Forms.NotifyIcon icon)

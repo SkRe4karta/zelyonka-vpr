@@ -31,7 +31,7 @@ internal static class ControlChecks
             {
                 "proxy-system" or "proxy-local" => labels.Contains("127.0.0.1:9000") && !labels.Contains("127.0.0.1:8000") &&
                     !labels.Contains("Подключено") && !labels.Contains("Приём") && !labels.Contains("Отдача"),
-                "running-short" => labels.Contains("Подключено") && labels.Any(t => t.StartsWith("00:42:")) &&
+                "running-short" => labels.Contains("Адаптер активен") && labels.Any(t => t.StartsWith("00:42:")) &&
                     views.OfType<TextBlock>().Count(t => AutomationProperties.GetHelpText(t).StartsWith("Скорость ")) == 2,
                 "stopping" => labels.Contains("Отключение") && views.OfType<Button>().Any(b =>
                     AutomationProperties.GetName(b) == "Отключение" && !b.IsEnabled),

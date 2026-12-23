@@ -339,8 +339,12 @@ internal sealed partial class MainWindow
         Expect("stop targets only the selected installation", Find<TextBlock>(v => v.Text.Contains(managed.TunnelName)).Text.Contains(".service"));
         app.Back();
         app.Back();
-        Click("Подключить профиль");
-        Expect("pending deployment cannot start a session", !app.session.Busy && app.modal.Visibility != Visibility.Visible);
+        Click("Открыть настройки профиля");
+        Expect("pending deployment opens its editor without starting a session",
+            app.pages.Count > 0 && !app.session.Busy && app.modal.Visibility != Visibility.Visible);
+        app.Back();
+        app.Power(2, managed);
+        Expect("a direct request cannot launch a pending deployment", !app.session.Busy && app.modal.Visibility != Visibility.Visible);
         {
             var peer = ProvisionPlan.Prepare(host, new DeployChoice
                 { Engine = Engine.WireGuard, Name = "Synthetic peer", Port = 51922 }).Profile;
@@ -648,7 +652,7 @@ internal sealed partial class MainWindow
         runningView.Measure(new Size(408, 421));
         runningView.Arrange(new Rect(0, 0, 408, runningView.DesiredSize.Height));
         Expect("compact table renders the running session and both speed indicators",
-            Walk<TextBlock>(runningView).Any(t => t.Text == "Подключено") &&
+            Walk<TextBlock>(runningView).Any(t => t.Text == "Адаптер активен") &&
             Walk<TextBlock>(runningView).Count(t => t == app.receiveRate || t == app.sendRate) == 2 &&
             runningView.DesiredSize.Height < 170);
         app.OpenSettings(9);
