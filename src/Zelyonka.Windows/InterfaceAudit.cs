@@ -224,6 +224,23 @@ internal sealed partial class MainWindow
             Expect("tray exposes sources and routes without clipboard imports", labels.Contains("Подписка Xray") &&
                 labels.Contains("Маршрутизация") && !labels.Any(s => s?.Contains("буфер") == true));
         }
+        var trayPanel = app.TrayOverview(app.CaptureTray(), _ => { }, CancellationToken.None, () => true, out var tick);
+        tick();
+        Expect("tray overview with separate adapter rates",
+            trayPanel != null && new TraySample("tun", 2000, 5096, 3048).Rate(new TraySample("tun", 1000, 1000, 1000)) == (4096L, 2048L) &&
+            new TraySample("tun", 2000, 5096, 3048).Rate(new TraySample("other", 1000, 1000, 1000)) == null);
+        var launch = new ClientState();
+        var launchProfile = new Profile { Engine = Engine.Xray };
+        launch.Profiles.Add(launchProfile);
+        launch.Selected[0] = launchProfile.Id;
+        Expect("startup is opt in", StartupProfile(launch) == null);
+        launch.Settings.ConnectAtLaunch = true;
+        Expect("startup uses quoted path and the exact selected profile",
+            StartupProfile(launch) == launchProfile &&
+            StartupCommand(@"C:\Program Files\zelenoglasska\zelenoglasska.exe", true) ==
+                "\"C:\\Program Files\\zelenoglasska\\zelenoglasska.exe\" --startup --stand");
+        launchProfile.Archived = true;
+        Expect("no auto substitution for an archived profile", StartupProfile(launch) == null);
         Expect("source actions and network probes on dashboard",
             new[] { "Обновить подписку", "Скопировать ссылку HTTPS", "Пинг", "Проверить" }.All(label =>
                 Walk<Button>(app.body).Any(b => AutomationProperties.GetName(b) == label)));

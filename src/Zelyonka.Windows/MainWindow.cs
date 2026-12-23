@@ -142,7 +142,7 @@ internal sealed partial class MainWindow : Window
             Icon = System.Drawing.Icon.ExtractAssociatedIcon(Environment.ProcessPath!) ?? System.Drawing.SystemIcons.Application
         };
         tray.MouseClick += (_, e) => { if (e.Button == Forms.MouseButtons.Left) Dispatcher.BeginInvoke(Reveal); };
-        tray.ContextMenuStrip = BuildTrayMenu();
+        AttachTrayMenu(tray);
     }
     internal void Reveal()
     {
