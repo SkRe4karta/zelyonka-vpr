@@ -74,8 +74,6 @@ internal sealed partial class MainWindow : Window
         var content = Frame(body, header, footer);
         header.Height = 50;
         footer.Height = 65;
-        header.LayoutTransform = new ScaleTransform(.92, .92);
-        footer.LayoutTransform = new ScaleTransform(.92, .92);
         modal.Visibility = snack.Visibility = Visibility.Collapsed;
         snack.HorizontalAlignment = HorizontalAlignment.Center;
         snack.VerticalAlignment = VerticalAlignment.Bottom;
@@ -143,17 +141,7 @@ internal sealed partial class MainWindow : Window
             Icon = System.Drawing.Icon.ExtractAssociatedIcon(Environment.ProcessPath!) ?? System.Drawing.SystemIcons.Application
         };
         tray.MouseClick += (_, e) => { if (e.Button == Forms.MouseButtons.Left) Dispatcher.BeginInvoke(Reveal); };
-        var menu = new Forms.ContextMenuStrip();
-        menu.Items.Add("Открыть zelyonka vpr", null, (_, _) => Dispatcher.BeginInvoke(Reveal));
-        menu.Items.Add("Отключить", null, (_, _) => Dispatcher.BeginInvoke(Disconnect));
-        menu.Items.Add(new Forms.ToolStripSeparator());
-        menu.Items.Add("Выход", null, (_, _) => Dispatcher.BeginInvoke(() =>
-        {
-            if (operation != null || session.Busy)
-                Reveal();
-            ClosingViaShortcut();
-        }));
-        tray.ContextMenuStrip = menu;
+        tray.ContextMenuStrip = BuildTrayMenu();
     }
     internal void Reveal()
     {
@@ -199,6 +187,7 @@ internal sealed partial class MainWindow : Window
     private bool trayTipShown;
     private void CleanUp()
     {
+        ClearSharedLink();
         pulse.Stop();
         toastTimer.Stop();
         lifetime.Cancel();
@@ -275,8 +264,8 @@ internal sealed partial class MainWindow : Window
     private void ResizeFor(bool wide, bool adjust)
     {
         var work = SystemParameters.WorkArea;
-        double w = Math.Min(work.Width, wide ? 1060 : 434);
-        double h = Math.Min(work.Height, wide ? 770 : 600);
+        double w = Math.Min(work.Width, wide ? 1120 : 520);
+        double h = Math.Min(work.Height, wide ? 810 : 720);
         if (adjust && WindowState != WindowState.Minimized)
         {
             if (WindowState != WindowState.Normal)
@@ -302,6 +291,7 @@ internal sealed partial class MainWindow : Window
     {
         if (operation != null)
             return;
+        if (tab < 3) trayLastTab = tab;
         if (index == 3 && !Wide)
             settingsSelected = false;
         tab = Pref.LastTab = index;
@@ -425,7 +415,6 @@ internal sealed partial class MainWindow : Window
     {
         HideToast();
         body.Child = pages.Count > 0 ? pages.Peek()() : tab == 3 ? SettingsView() : Dashboard(tab);
-        body.LayoutTransform = tab is 0 or 1 ? new ScaleTransform(.92, .92) : Transform.Identity;
         if (!Previewing && SystemParameters.ClientAreaAnimation)
             body.BeginAnimation(OpacityProperty, new DoubleAnimation(.55, 1, TimeSpan.FromMilliseconds(125)));
     }
