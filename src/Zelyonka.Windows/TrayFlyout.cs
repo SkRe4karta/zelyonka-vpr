@@ -116,7 +116,8 @@ internal sealed partial class MainWindow
             Draw();
         }
 
-        var panel = TrayOverview(model, Select, closed.Token, Current, out var tick);
+        FrameworkElement? panel = null;
+        panel = TrayOverview(model, Select, closed.Token, Current, out var tick);
         void Draw()
         {
             if (!path.TryPeek(out var page)) view.Child = panel;
