@@ -21,9 +21,11 @@ LEGACY = {
     "7f15dcb9587db7fb33cf55c07a1ec15b3833701deac8d9c13404d68ab658d888",
     "da3a3c5cd1d440c5bbbe2180c79a539a88f5c3a636ecb6ccc1d7469cc9872736",
 }
-# Last single-room helper with a broken /stats reader. Its unit and registry
-# match the current format. Upgrade only this verified build on an RTC write.
+# Single-room helpers sharing the current unit and registry. The first
+# mishandled /stats, the second lacked the reset safety check. Upgrade only
+# these exact builds, only on an RTC write. Wire services keep their code.
 BROKEN_RTC_METER = "0af9586305a9cf17879d467818570bae23dbaa34817e633c41b1170c75e089d1"
+PRE_PIN_RTC_METER = "f3aa224a472d4aa10955b86c046d2964860de8e93e48490828562584eb8f9f34"
 
 
 def require(condition, code=40):
@@ -33,6 +35,23 @@ def require(condition, code=40):
 
 def digest(value):
     return hashlib.sha256(value).hexdigest()
+
+
+def verify_engine():
+    path = root / "engine"
+    try:
+        require(not path.is_symlink() and path.is_file(), 22)
+        checksum = hashlib.sha256()
+        with path.open("rb") as stream:
+            for block in iter(lambda: stream.read(1024 * 1024), b""):
+                checksum.update(block)
+        require(checksum.hexdigest() == engine, 22)
+    except OSError:
+        raise SystemExit(22) from None
+
+
+def previous_meter(value):
+    return value in (BROKEN_RTC_METER, PRE_PIN_RTC_METER)
 
 
 def write(path, data, mode=None):
@@ -85,7 +104,7 @@ WantedBy=multi-user.target
     target = root / "access.py"
     require(not target.is_symlink(), 41)
     installed = target.read_bytes() if target.exists() else None
-    upgrade = kind == "rtc" and installed is not None and digest(installed) == BROKEN_RTC_METER
+    upgrade = kind == "rtc" and installed is not None and previous_meter(digest(installed))
     require(installed is None or installed == script or upgrade, 41)
     system = Path("/etc/systemd/system")
     for name, body in files.items():
@@ -269,14 +288,23 @@ def reset_room(restart="try-restart"):
     # Never rewrite the signed base unit or its owner-only config. On reboot
     # the runtime drop-in disappears before any expired keys could be loaded.
     path, _ = override()
-    if path.exists():
+    changed = path.exists()
+    if changed:
         path.unlink()
         run("systemctl", "daemon-reload")
-        run("systemctl", restart, unit + ".service")
     require(not (root / "room-keys").is_symlink(), 41)
     for name in ("room.json", "room.applied", "room-keys/active"):
         if (root / name).exists():
             (root / name).unlink()
+    if changed:
+        # Also reached from the unattended watcher and ExecStopPost. If the
+        # engine is no longer trusted, revoke access without starting it.
+        try:
+            verify_engine()
+        except SystemExit:
+            run("systemctl", "stop", unit + ".service")
+            raise
+        run("systemctl", restart, unit + ".service")
 
 
 def reload_ring(path, service):
@@ -339,7 +367,7 @@ def meeting(users):
     if not keys and not previous:
         reset_room()
     elif config != previous or ring.read_bytes() != key_data:
-        require(digest((root / "engine").read_bytes()) == engine, 22)
+        verify_engine()
         write(root / "members.json", json.dumps(users, separators=(",", ":")))
         # root and its parent are root-only (0700). A read-only directory
         # bind *inside* the service namespace grants its DynamicUser access.
@@ -355,6 +383,7 @@ def meeting(users):
             require(run("systemctl", "show", "-p", "DropInPaths", "--value", service).stdout.decode().strip()
                     == str(path), 41)
         if config != previous or not reload_ring(ring, service):
+            verify_engine()
             run("systemctl", "restart", service)
         for _ in range(25):
             time.sleep(0.4)
@@ -425,11 +454,11 @@ def sync(request, reset=False):
         failed = root / "meter.failed"
         if reset or kind == "rtc" and not users and not request:
             require(kind == "rtc", 25)
-            reset_room()
             for u in users:
                 u["applied"] = False
             if users:
                 write(file, json.dumps(users, separators=(",", ":")))
+            reset_room()
             return
         if request:
             require(online or request["op"] == "update" and not request["enabled"], 24)
@@ -442,10 +471,11 @@ def sync(request, reset=False):
                 failed.unlink()
         if users:
             if not online or kind == "rtc" and failed.exists():
-                if kind == "rtc":
-                    reset_room()
                 for u in users:
                     u["applied"] = False
+                if kind == "rtc":
+                    write(file, json.dumps(users, separators=(",", ":")))
+                    reset_room()
             elif kind == "rtc":
                 try:
                     meeting(users)
@@ -485,12 +515,14 @@ def main():
             sync(None)
             time.sleep(5)
     existing = root / "access.py"
+    require(not existing.is_symlink(), 41)
     if existing.exists():
-        require(not existing.is_symlink() and existing.is_file() and existing.stat().st_uid == 0
+        require(existing.is_file() and existing.stat().st_uid == 0
                 and not existing.stat().st_mode & 0o022, 41)
         installed_hash = digest(existing.read_bytes())
-        if installed_hash in LEGACY or (kind != "rtc" and installed_hash == BROKEN_RTC_METER):
+        if installed_hash in LEGACY or (kind != "rtc" and previous_meter(installed_hash)):
             os.execv("/usr/bin/python3", ["/usr/bin/python3", "-I", str(existing), *sys.argv[1:]])
+        require(previous_meter(installed_hash) or installed_hash == digest(Path(__file__).read_bytes()), 41)
     request = json.loads(sys.stdin.buffer.read(8192))
     require(request["op"] in ("list", "create", "update"), 39)
     if request["op"] == "list":
@@ -499,13 +531,14 @@ def main():
         if not file.exists():
             reply([])
             return
+        require(existing.is_file(), 41)
         require(active(watch_name))
         with (root / "access.lock").open("r") as lock:
             fcntl.flock(lock, fcntl.LOCK_SH)
             reply(json.loads(file.read_bytes()))
         return
     if kind == "rtc":
-        require(digest((root / "engine").read_bytes()) == engine, 22)
+        verify_engine()
     if request["op"] == "create":
         require(active(unit + ".service"), 24)
     install()

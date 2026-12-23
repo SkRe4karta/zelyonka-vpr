@@ -58,6 +58,7 @@ class RoomTest(unittest.TestCase):
         m.reload_ring = Mock(return_value=True)
         self.ring = m.root / "room-keys" / "active"
         self.starts = 0
+        self.stops = 0
 
         def command(*args, **kwargs):
             self.assertEqual(args[0], "systemctl")
@@ -69,6 +70,9 @@ class RoomTest(unittest.TestCase):
             if args[1] in ("restart", "try-restart"):
                 self.assertEqual(args[2], m.unit + ".service")
                 self.starts += 1
+            elif args[1] == "stop":
+                self.assertEqual(args[2], m.unit + ".service")
+                self.stops += 1
             else:
                 self.assertIn(args[1], ("daemon-reload", "is-active"))
             return SimpleNamespace(returncode=0)
@@ -156,7 +160,107 @@ class RoomTest(unittest.TestCase):
             m.install()
             self.assertEqual(calls.count(("systemctl", "stop", m.watch_name)), 1)
             self.assertEqual(target.read_bytes(), SOURCE.read_bytes())
+            previous = b"previous meter without reset verification"
+            m.PRE_PIN_RTC_METER = m.digest(previous)
+            target.write_bytes(previous)
+            m.install()
+            m.install()
+            self.assertEqual(calls.count(("systemctl", "stop", m.watch_name)), 2)
+            self.assertEqual(target.read_bytes(), SOURCE.read_bytes())
             self.assertEqual(registry.read_bytes(), b"[]")
+
+    def list_request(self, kind="rtc"):
+        # Run the actual read-only entry point with a synthetic root-owned
+        # directory, a mocked service manager and no host-side exec.
+        m = self.m
+        root = m.root
+        owner = "0" * 32
+        (root / "owner").write_text(owner)
+        if kind != "rtc":
+            (root / "network").touch()
+        original_stat = Path.stat
+
+        def stat(path, **kwargs):
+            value = original_stat(path, **kwargs)
+            if path in (root, root / "access.py"):
+                return SimpleNamespace(st_uid=0, st_mode=0o40700 if path == root else 0o100600)
+            return value
+
+        def local(*parts):
+            return root if parts[0] == "/etc/zelyonka-vpr" else Path(*parts)
+
+        out = io.StringIO()
+        source = SimpleNamespace(buffer=io.BytesIO(b'{"op":"list"}'))
+        with patch.object(m, "Path", side_effect=local), patch.object(Path, "stat", stat), \
+                patch.object(m.os, "umask"), patch.object(m.os, "execv", side_effect=RuntimeError("legacy")), \
+                patch.object(sys, "argv", ["fixture", m.unit, owner, kind, m.engine]), \
+                patch.object(sys, "stdin", source), contextlib.redirect_stdout(out):
+            m.main()
+        return json.loads(out.getvalue())
+
+    def test_list_rejects_unknown_or_missing_helper_without_repair(self):
+        on_disk = self.m.root / "access.py"
+        self.assertEqual(self.list_request(), [])
+        on_disk.write_bytes(b"unexpected build")
+        for populated in (False, True):
+            if populated:
+                self.request("b" * 64)
+            with self.assertRaises(SystemExit) as exc:
+                self.list_request()
+            self.assertEqual(exc.exception.code, 41)
+            self.assertEqual(on_disk.read_bytes(), b"unexpected build")
+        on_disk.unlink()
+        with self.assertRaises(SystemExit) as exc:
+            self.list_request()
+        self.assertEqual(exc.exception.code, 41)
+        self.assertFalse(on_disk.exists())
+
+    def test_read_only_refresh_recognises_current_and_previous_meters(self):
+        m = self.m
+        self.request("b" * 64)
+        target = m.root / "access.py"
+        m.PRE_PIN_RTC_METER = m.digest(b"previous")
+        m.BROKEN_RTC_METER = m.digest(b"before stats")
+        for body in (SOURCE.read_bytes(), b"previous", b"before stats"):
+            target.write_bytes(body)
+            self.assertTrue(self.list_request()[0]["applied"])
+            self.assertEqual(target.read_bytes(), body)
+        target.write_bytes(b"old shared room")
+        m.LEGACY = {m.digest(target.read_bytes())}
+        with self.assertRaisesRegex(RuntimeError, "legacy"):
+            self.list_request()
+        for kind in ("wg", "awg"):
+            target.write_bytes(b"previous")
+            with self.assertRaisesRegex(RuntimeError, "legacy"):
+                self.list_request(kind)
+        self.assertEqual(self.starts, 1)
+        self.assertEqual(self.stops, 0)
+
+    def test_changed_engine_cannot_restart_during_quota_revocation(self):
+        m = self.m
+        key = "b" * 64
+        self.request(key, limit=1)
+        (m.root / "engine").write_bytes(b"unexpected image")
+        m.stats.return_value = {m.digest(bytes.fromhex(key))[:16]: {"up": 1, "down": 0}}
+        with self.assertRaises(SystemExit) as exc:
+            m.sync(None)
+        self.assertEqual(exc.exception.code, 22)
+        self.assertFalse(self.dropin.exists())
+        self.assertFalse(self.ring.exists())
+        self.assertTrue((m.root / "meter.failed").exists())
+        self.assertFalse(json.loads((m.root / "members.json").read_bytes())[0]["applied"])
+        self.assertEqual((self.starts, self.stops), (1, 1))
+
+    def test_missing_engine_cannot_try_restart_on_watch_stop(self):
+        self.request("b" * 64)
+        (self.m.root / "engine").unlink()
+        with self.assertRaises(SystemExit) as exc:
+            self.m.sync(None, reset=True)
+        self.assertEqual(exc.exception.code, 22)
+        self.assertFalse(self.dropin.exists())
+        self.assertFalse(self.ring.exists())
+        self.assertFalse(json.loads((self.m.root / "members.json").read_bytes())[0]["applied"])
+        self.assertEqual((self.starts, self.stops), (1, 1))
 
     def test_one_process_distinct_keys_meter_and_revocation(self):
         a, b = "b" * 64, "c" * 64
