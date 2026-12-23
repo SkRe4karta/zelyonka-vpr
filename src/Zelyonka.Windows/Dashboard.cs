@@ -79,6 +79,7 @@ internal sealed partial class MainWindow
     private string Friendly(Profile p)
     {
         var title = p.Title;
+        if (title.Contains("://", StringComparison.Ordinal)) return p.TypeLabel;
         if (Pref.MaskHosts && p.Host.Length > 0 && title.Contains(p.Host, StringComparison.OrdinalIgnoreCase))
             title = title.Replace(p.Host, "••••", StringComparison.OrdinalIgnoreCase);
         if (title.Length > 4 && FlagCode(title[..4]) != "")
@@ -88,12 +89,12 @@ internal sealed partial class MainWindow
     private string Summary(Profile p)
     {
         List<string> parts = [];
-        if (!string.IsNullOrWhiteSpace(p.City))
+        if (!string.IsNullOrWhiteSpace(p.City) && !p.City.Contains("://", StringComparison.Ordinal))
             parts.Add(p.City);
         if (p.Engine == Engine.OlcRtc)
         {
             var server = Data.Servers.FirstOrDefault(x => x.Id == p.ServerId);
-            if (server != null)
+            if (server != null && !server.Name.Contains("://", StringComparison.Ordinal))
                 parts.Add(server.Name);
             else if (p.TypeLabel == Friendly(p))
                 parts.Add("olcRTC");
@@ -241,7 +242,7 @@ internal sealed partial class MainWindow
             () => { if (index < 2) ImportFile(index); else Keep(() => MeetingForm(null, false, telemost: true)); }, index < 2 ? "file" : "rtc", "line") : ProfileButton(current, false, () => Push(() => ProfilePicker(index)));
         profile.MinHeight = 62;
         var feed = index == 0 && current?.SubscriptionId is Guid sid ? Data.Subscriptions.FirstOrDefault(x => x.Id == sid) : null;
-        var source = feed == null ? null : Between(Txt(ProviderName(feed), 13, "Muted", true).Tip(ProviderName(feed)),
+        var source = feed?.DisplayName is not { } site ? null : Between(Txt(site, 13, "Muted", true).Tip(site),
             SubscriptionTools(feed), Icon("link", 16, "Accent").MarginOf(4, 0, 9, 0)).MarginOf(0, 0, 0, 4);
         FrameworkElement tools = current == null ? add : Between(ProbeActions(index, compactHome: true),
             IconButton("plus", AddNames[index], () => AddProfile(index), "Accent", 19));
@@ -263,8 +264,7 @@ internal sealed partial class MainWindow
     {
         return ProfileList(index, true);
     }
-    private static string ProviderName(Subscription feed) =>
-        Uri.TryCreate(feed.Name, UriKind.Absolute, out var address) ? address.IdnHost : feed.Name;
+    private static string ProviderName(Subscription? feed) => feed?.DisplayName ?? "Конфигурации";
 
     private FrameworkElement SubscriptionTools(Subscription feed)
     {
@@ -359,7 +359,7 @@ internal sealed partial class MainWindow
                 void AddSource(Subscription? source)
                 {
                     var id = source?.Id ?? Guid.Empty;
-                    var name = source == null ? "Конфигурации" : ProviderName(source);
+                    var name = ProviderName(source);
                     bool chosen = filterSource == id;
                     var label = Txt(name, 13, chosen ? "Accent" : "Ink", chosen).Limit(Wide ? 145 : 119);
                     var chip = Btn(H(source?.Favorite == true ? Icon("starOn", 13, "Accent").MarginOf(0, 0, 5, 0) : null,

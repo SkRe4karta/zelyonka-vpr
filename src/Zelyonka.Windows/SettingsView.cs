@@ -253,12 +253,12 @@ internal sealed partial class MainWindow
                 stats += "  ·  до " + expires.LocalDateTime.ToString("dd.MM.yyyy");
             var history = sub.History.FirstOrDefault();
             bool alert = history != null && (history.Status != RefreshStatus.Success || history.Rejected > 0 || history.Warnings > 0);
-            group.AddViews(Between(Row(sub.Name, stats, () => Push(() => EditSource(sub.Id)), "link"),
+            group.AddViews(Between(Row(sub.DisplayName, stats, () => Push(() => EditSource(sub.Id)), "link"),
                 H(history == null ? null : IconButton("info", "История обновлений", () => Push(() => RefreshLog(sub.Id)),
                     alert ? "Warn" : "Muted", 17).Tip(RefreshDescription(history)),
                     IconButton("refresh", "Обновить источник", () => Fetch(sub), "Accent", 18))));
             if (sub.Policy != null)
-                group.AddViews(Row("Маршрутизация", sub.Policy?.Title ?? "DNS и правила источника", () => Push(() => SourcePolicy(sub.Id)), "routes", "line"));
+                group.AddViews(Row("Маршрутизация", sub.Policy.DisplayTitle ?? "DNS и правила источника", () => Push(() => SourcePolicy(sub.Id)), "routes", "line"));
             if (sub.PendingPolicy != null)
                 group.AddViews(Row("Рассмотреть изменения", "Предложения DNS и маршрутов", () => Push(() => ReviewPolicy(sub.Id)), "routes", "selected"));
             group.AddViews(Line());
@@ -298,7 +298,7 @@ internal sealed partial class MainWindow
             group.AddViews(Card(V(Between(Txt(entry.Time.LocalDateTime.ToString("dd MMM yyyy · HH:mm"), 13.5, "Ink", true),
                 Badge(entry.Automatic ? "Авто" : "Вручную")), Gap(7), Detail(RefreshDescription(entry), ok ? "Muted" : "Warn"))), Gap(9));
         }
-        return Editor("История обновлений", group, ActionButton("Обновить сейчас", () => Fetch(source), "refresh"), source.Name);
+        return Editor("История обновлений", group, ActionButton("Обновить сейчас", () => Fetch(source), "refresh"), source.DisplayName);
     }
     private FrameworkElement PolicySettings()
     {

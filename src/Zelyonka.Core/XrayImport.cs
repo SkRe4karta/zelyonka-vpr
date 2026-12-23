@@ -27,6 +27,9 @@ public sealed class ImportResult
 
 public sealed class PolicyProposal
 {
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? DisplayTitle => string.IsNullOrWhiteSpace(Title) || Title.Contains("://", StringComparison.Ordinal) ? null : Title;
+
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? Title { get; set; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
