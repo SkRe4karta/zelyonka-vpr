@@ -16,10 +16,10 @@ internal sealed record ComponentInfo(string File, string Name, string Version)
         new(CoreKit.SingBox,"sing-box · TUN","1.14.10"),
         new(CoreKit.Tun2Proxy,"tun2proxy · TUN","0.8.10"),
         new(CoreKit.Awg,"AmneziaWG","3.1.20261116"),
-        new(CoreKit.Rtc,"olcRTC","0.18.0"),
+        new(CoreKit.Rtc,"olcRTC","0.19.0"),
         new(CoreKit.Guest,"Телемост + WireGuard","1 · Windows x64"),
         new(CoreKit.Wintun,"Wintun","Windows x64"),
-        new(CoreKit.RtcServer,"olcRTC · VPS","0.18.0 · Linux x64"),
+        new(CoreKit.RtcServer,"olcRTC · VPS","0.19.0 · Linux x64"),
         new(CoreKit.GuestServer,"Телемост + WireGuard · VPS","1 · Linux x64"),
         new(CoreKit.AwgServer,"amneziawg-go · VPS","3.1.20261116 · Linux x64")
     ];

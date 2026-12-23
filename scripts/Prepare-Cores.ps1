@@ -21,7 +21,7 @@ function Get-PinnedSource([string]$Repo,[string]$Name,[string]$Tag,[string]$Revi
     git clone -c "core.autocrlf=$Crlf" --quiet --depth=1 --branch $Tag --single-branch "https://github.com/$Repo.git" $target
     if ((git -C $target rev-parse HEAD) -cne $Revision) { throw "Unexpected commit for $Repo" }
 }
-Get-PinnedSource 'ghostlane-project/olcrtc' 'olcrtc' 'v0.18.0' '8e99b6fc6fe2d7ac4a57c82471a0ff6eb0060ec9' 'true'
+Get-PinnedSource 'ghostlane-project/olcrtc' 'olcrtc' 'v0.19.0' 'ff6a3511d89898098df9f4ca93edcefe468193e9' 'true'
 Get-PinnedSource 'amnezia-vpn/amneziawg-go' 'amneziawg-go' 'v3.1.20261116' '08fe3d33bbb116be09a6183d02609311b8b0c9e8' 'true'
 Get-PinnedSource 'XTLS/Xray-core' 'xray' 'v26.11.9' '676eaf66f8f05d4d558ee7a74b4736623d3feeb9' 'false'
 $archive = Join-Path $path 'xray.zip'

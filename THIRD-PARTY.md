@@ -12,7 +12,7 @@
 | [tun2proxy](https://github.com/tun2proxy/tun2proxy/tree/v0.8.10) | v0.8.10, MIT, см. LICENSE-tun2proxy | Библиотека Windows x64 для TUN в процессе подключения |
 | [amneziawg-go](https://github.com/amnezia-vpn/amneziawg-go/tree/08fe3d33bbb116be09a6183d02609311b8b0c9e8) | v3.1.20261116, MIT | Движок AmneziaWG для клиента и сервера |
 | [wireguard-go](https://git.zx2c4.com/wireguard-go/) | Ревизия f333402bd9cb, MIT | Входит в Xray. Проверка пар использует тестовые каналы обоих проектов |
-| [olcRTC](https://github.com/ghostlane-project/olcrtc/tree/8e99b6fc6fe2d7ac4a57c82471a0ff6eb0060ec9) | v0.18.0, Apache 2.0 | Самостоятельные процессы Windows и Linux. NOTICE приложен к сборке |
+| [olcRTC](https://github.com/ghostlane-project/olcrtc/tree/ff6a3511d89898098df9f4ca93edcefe468193e9) | v0.19.0, Apache 2.0 | Самостоятельные процессы Windows и Linux. NOTICE приложен к сборке |
 | [kulikov0/whitelist-bypass](https://github.com/kulikov0/whitelist-bypass/tree/234f05059389e06395ca486f7183ec51b55520f5) | v0.5.3, MIT | Адаптированы код участника Телемоста, обработка RTP и транспорт VP8. Копия лицензии в src/Zelyonka.Telemost/LICENSE.upstream и cores/LICENSE-Telemost. |
 | [Pion WebRTC](https://github.com/pion/webrtc/tree/v4.2.15) | v4.2.15, MIT | Отдельный клиент и сервер Телемоста. Состав зависимостей приведён в go.mod и NOTICE-Go.txt. |
 | [SSH.NET](https://github.com/sshnet/SSH.NET/tree/eaa52dba9555ca1ce57972557277c46733987dc5) | 2026.0.1, MIT | SSH. Архив конфигурации передаётся по стандартному вводу команды |
@@ -25,7 +25,7 @@
 
 - [Xray TUN для Windows](https://github.com/XTLS/Xray-core/blob/v26.11.9/proxy/tun/README.md), [порядок правил Xray](https://xtls.github.io/en/config/routing.html), [v2rayN](https://github.com/2dust/v2rayN), [3x-ui](https://github.com/MHSanaei/3x-ui), [Remnawave](https://github.com/remnawave/panel).
 - [WireGuard для Windows](https://git.zx2c4.com/wireguard-windows/about/), [AmneziaWG Windows](https://github.com/amnezia-vpn/amneziawg-windows-client), [Amnezia VPN](https://github.com/amnezia-vpn/amnezia-client).
-- [olcRTC](https://github.com/ghostlane-project/olcrtc/blob/v0.18.0/docs/configuration.ru.md), [создание встречи Телемоста](https://yandex.ru/dev/yandex-360/telemost/ru/conferences/conference-create), [OAuth с PKCE](https://yandex.ru/dev/id/doc/ru/codes/code-url).
+- [olcRTC](https://github.com/ghostlane-project/olcrtc/blob/v0.19.0/docs/configuration.ru.md), [создание встречи Телемоста](https://yandex.ru/dev/yandex-360/telemost/ru/conferences/conference-create), [OAuth с PKCE](https://yandex.ru/dev/id/doc/ru/codes/code-url).
 - [Выборочная маршрутизация Proton VPN](https://github.com/ProtonVPN/win-app), [модель защиты Mullvad](https://github.com/mullvad/mullvadvpn-app/blob/main/docs/security.md).
 - [Поля исходящих узлов sing-box](https://github.com/SagerNet/sing-box/tree/cabe4b2386ce26fac20e9309bc1e59d45e84170d/option), [описание формата Mihomo](https://wiki.metacubex.one/en/config/proxies/vless/), [параметры TLS Mihomo](https://wiki.metacubex.one/en/config/proxies/tls/).
 - [Ссылки Hysteria 2](https://v2.hysteria.network/docs/developers/URI-Scheme/), [исходящее подключение Xray](https://xtls.github.io/en/config/outbounds/hysteria.html), [транспорт Hysteria в Xray](https://xtls.github.io/en/config/transports/hysteria.html), [формат Hysteria 2 в Mihomo](https://wiki.metacubex.one/en/config/proxies/hysteria2/).

@@ -62,7 +62,18 @@ case "$action" in
 @MEMBERS@
 ZV_MEMBERS
         printf '%s  %s\n' "$7" "$tmp" | sha256sum -c - >/dev/null || exit 22
-        /usr/bin/python3 -I "$tmp" "$unit" "$owner" "$6" "$8"
+        # A watch unit includes the engine pin in its command, even for
+        # WireGuard. Preserve it across the 0.18 -> 0.19 client update.
+        engine=$8
+        if [ "$6" = rtc ]; then
+            test ! -L "$folder/engine" && test -f "$folder/engine" || exit 25
+            installed=$(sha256sum "$folder/engine" | cut -d' ' -f1)
+            if [ "$installed" = '@RTC018@' ]; then engine=$installed; fi
+            test "$installed" = "$engine" || exit 22
+        else
+            engine='@RTC018@'
+        fi
+        /usr/bin/python3 -I "$tmp" "$unit" "$owner" "$6" "$engine"
         exit 0
         ;;
     guest-path)

@@ -173,7 +173,7 @@ public static partial class RemoteHost
         // Only fixed templates and typed identifiers reach the remote shell. Keys and configuration use stdin.
         if (values.Any(v => !Regex.IsMatch(v, @"\A[a-z0-9-]{1,64}\z")))
             throw new ClientException("Некорректный параметр установщика.");
-        var script = ProvisionPlan.Resource(resource);
+        var script = ProvisionPlan.Resource(resource).Replace("@RTC018@", CoreKit.RtcServer018.ToLowerInvariant());
         if (resource == "manage.sh")
         {
             script = script.Replace("@GUESTCHECK@", ProvisionPlan.Resource("guest-socket.awk").Trim());
