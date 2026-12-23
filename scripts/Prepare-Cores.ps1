@@ -21,7 +21,7 @@ function Get-PinnedSource([string]$Repo,[string]$Name,[string]$Tag,[string]$Revi
     git clone -c "core.autocrlf=$Crlf" --quiet --depth=1 --branch $Tag --single-branch "https://github.com/$Repo.git" $target
     if ((git -C $target rev-parse HEAD) -cne $Revision) { throw "Unexpected commit for $Repo" }
 }
-Get-PinnedSource 'ghostlane-project/olcrtc' 'olcrtc' 'v0.19.0' 'ff6a3511d89898098df9f4ca93edcefe468193e9' 'true'
+Get-PinnedSource 'ghostlane-project/olcrtc' 'olcrtc' 'v0.19.0' 'ff6a3511d89898098df9f4ca93edcefe468193e9' 'false'
 Get-PinnedSource 'amnezia-vpn/amneziawg-go' 'amneziawg-go' 'v3.1.20261116' '08fe3d33bbb116be09a6183d02609311b8b0c9e8' 'true'
 Get-PinnedSource 'XTLS/Xray-core' 'xray' 'v26.11.9' '676eaf66f8f05d4d558ee7a74b4736623d3feeb9' 'false'
 $archive = Join-Path $path 'xray.zip'
@@ -33,6 +33,9 @@ tar.exe -xf $archive -C $stage xray.exe wintun.dll LICENSE-Wintun LICENSE
 Copy-Item -LiteralPath "$path\olcrtc\LICENSE" -Destination "$stage\LICENSE-olcRTC"
 Copy-Item -LiteralPath "$path\olcrtc\NOTICE" -Destination "$stage\NOTICE-olcRTC"
 Copy-Item -LiteralPath "$path\amneziawg-go\LICENSE" -Destination "$stage\LICENSE-amneziawg-go"
+git -C "$path\olcrtc" apply --check "$PSScriptRoot\olcrtc-telemost.patch"
+git -C "$path\olcrtc" apply "$PSScriptRoot\olcrtc-telemost.patch"
+go test -C "$path\olcrtc" -mod=readonly ./internal/transport/vp8channel ./internal/engine/goolom
 git -C "$path\xray" apply --check "$PSScriptRoot\xray-awg.patch"
 git -C "$path\xray" apply "$PSScriptRoot\xray-awg.patch"
 $null = New-Item -ItemType Directory "$path\olcrtc\cmd\zv-verify"

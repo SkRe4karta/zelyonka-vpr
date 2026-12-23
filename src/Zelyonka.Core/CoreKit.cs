@@ -11,6 +11,8 @@ public sealed class CoreKit(string root)
         RtcServer = "olcrtc-linux-amd64", AwgServer = "amneziawg-go",
         Guest = "zv-telemost.exe", GuestServer = "zv-telemost-linux-amd64";
     public static string MeetingFile(Profile p) => p.Rtc?.Guest == true ? Guest : Rtc;
+    // Only for managing existing servers. Always deploy the current image.
+    internal const string RtcServer019 = "23FC8F37C55200BE61A04CE160BC420220033E92EBA370C893CED4CFA3F30AB4";
     // Read/operate a pre-existing, verified 0.18 deployment only. Local
     // execution and new installations require the current binaries.
     internal const string RtcServer018 = "C1DC873B137E9A510DD5FF89D5EA88A7A49784CCB6ACA102E5F1706740DA4848";
@@ -31,8 +33,8 @@ public sealed class CoreKit(string root)
         [Xray] = "1CA7A2CF61BA2C5D20B21A80D405B57933939751081CB289F07BD8DDF7CC3185",
         [Wintun] = "E5DA8447DC2C320EDC0FC52FA01885C103DE8C118481F683643CACC3220DAFCE",
         [Awg] = "C4BBCE32FA182C8C4BEC1131892DA2DC5343F5E4B314E3E649384B34E6F85FB1",
-        [Rtc] = "C539B5F7F92E1090D0C3AA74542D1D455FEE74F84C5C9EB9B1C0D99B565CB007",
-        [RtcServer] = "23FC8F37C55200BE61A04CE160BC420220033E92EBA370C893CED4CFA3F30AB4",
+        [Rtc] = "382B77C5EFFE00E4263B14E6DDE5E9ECA3CB77BF3D44DBF3D3D8198DD55C3FC7",
+        [RtcServer] = "9798F45F847DA72E288878B8131D286FE2130173A836497C06A9BFABFBAFE63D",
         [AwgServer] = "2BE735C9A27954F253CB2313464B7517F3833D17AC3974E11E486B2D1E34550B"
     };
     public static IEnumerable<string> Names => Pinned.Keys;

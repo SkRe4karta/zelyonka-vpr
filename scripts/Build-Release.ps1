@@ -25,7 +25,7 @@ $hashes = [Collections.Generic.SortedDictionary[string,string]]::new([StringComp
 $names = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
 function Get-Digest([string]$Path) { (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash }
 function Add-Checked([string]$Source,[string]$Relative,[string]$Digest) {
-    if ($Relative -cnotmatch '^(?:zelenoglasska\.exe|(?:README|THIRD-PARTY|CHANGELOG|RELEASE_NOTES|TEST_REPORT|PROTOCOLS_REPORT|PERFORMANCE_REPORT|COMMITS)\.md|scripts/xray-awg\.patch|licenses/[a-zA-Z0-9._-]+\.(?:txt|TXT|md)|licenses/microsoft.windowsdesktop.app.runtime.win-x64-LICENSE|cores/(?:LICENSE(?:-(?:Wintun|Telemost|olcRTC|tun2proxy|sing-box|amneziawg-go))?|NOTICE-(?:olcRTC|Go\.txt)|xray\.exe|sing-box\.exe|tun2proxy\.dll|zv-awg\.exe|olcrtc\.exe|wintun\.dll|olcrtc-linux-amd64|zv-telemost\.exe|zv-telemost-linux-amd64|amneziawg-go))$' -or
+    if ($Relative -cnotmatch '^(?:zelenoglasska\.exe|(?:README|THIRD-PARTY|CHANGELOG|RELEASE_NOTES|TEST_REPORT|PROTOCOLS_REPORT|PERFORMANCE_REPORT|COMMITS)\.md|scripts/(?:xray-awg|olcrtc-telemost)\.patch|licenses/[a-zA-Z0-9._-]+\.(?:txt|TXT|md)|licenses/microsoft.windowsdesktop.app.runtime.win-x64-LICENSE|cores/(?:LICENSE(?:-(?:Wintun|Telemost|olcRTC|tun2proxy|sing-box|amneziawg-go))?|NOTICE-(?:olcRTC|Go\.txt)|xray\.exe|sing-box\.exe|tun2proxy\.dll|zv-awg\.exe|olcrtc\.exe|wintun\.dll|olcrtc-linux-amd64|zv-telemost\.exe|zv-telemost-linux-amd64|amneziawg-go))$' -or
         $Relative.Contains('..') -or !$names.Add($Relative)) { throw "Unexpected or duplicate entry $Relative" }
     $sourceFile = Get-Item -LiteralPath $Source
     if ($sourceFile.LinkType -or $sourceFile.PSIsContainer -or $sourceFile.Length -eq 0 -or

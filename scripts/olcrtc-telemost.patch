@@ -1,0 +1,286 @@
+diff --git a/internal/engine/goolom/session.go b/internal/engine/goolom/session.go
+index 4ef6530..ae0137a 100644
+--- a/internal/engine/goolom/session.go
++++ b/internal/engine/goolom/session.go
+@@ -1,3 +1,4 @@
++// Modified for zelenoglasska. Telemost VP8 feedback and single-packet frames.
+ // Package goolom implements an engine.Session backed by the Goolom SFU
+ // signaling protocol. Goolom is the proprietary SFU developed for Yandex
+ // Telemost; the on-wire protocol - capabilities offer, separated subscriber
+@@ -18,6 +19,7 @@ import (
+ 	"time"
+ 
+ 	"github.com/gorilla/websocket"
++	"github.com/pion/rtcp"
+ 	"github.com/pion/webrtc/v4"
+ 
+ 	"github.com/openlibrecommunity/olcrtc/internal/engine"
+@@ -95,7 +97,8 @@ type TrafficShape struct {
+ 
+ // Session is the Goolom engine handle.
+ type Session struct {
+-	pion engine.PionSession // ai-generated: replaces dtlsProfile (net.ice_local_ip)
++	keyframe atomic.Pointer[func()]
++	pion     engine.PionSession // ai-generated: replaces dtlsProfile (net.ice_local_ip)
+ 	engine.Reconnector
+ 	engine.VideoTrackState
+ 
+@@ -436,12 +439,40 @@ func (s *Session) attachPendingVideoTracks(pub *webrtc.PeerConnection) error {
+ 	return attachErr
+ }
+ 
+-// drainPublisherRTCP reads (and discards) RTCP feedback the SFU sends for our
++// drainPublisherRTCP reads RTCP feedback the SFU sends for our
+ // published track. The read is required so the interceptor chain keeps
+ // processing incoming RTCP; without an active reader it stalls.
+ func (s *Session) drainPublisherRTCP(sender *webrtc.RTPSender) {
+ 	if sender == nil {
+ 		return
+ 	}
+-	go engine.DrainRTCP(sender)
++	go s.readRTCP(sender)
++}
++
++// TelemostVP8 selects the video pacing for this engine only.
++func (*Session) TelemostVP8() {}
++
++func (s *Session) SetKeyframeRequestHandler(cb func()) {
++	if cb == nil {
++		s.keyframe.Store(nil)
++		return
++	}
++	s.keyframe.Store(&cb)
++}
++
++func (s *Session) readRTCP(sender *webrtc.RTPSender) {
++	for {
++		packets, _, err := sender.ReadRTCP()
++		if err != nil {
++			return
++		}
++		for _, packet := range packets {
++			switch packet.(type) {
++			case *rtcp.PictureLossIndication, *rtcp.FullIntraRequest:
++				if cb := s.keyframe.Load(); cb != nil {
++					(*cb)()
++				}
++			}
++		}
++	}
+ }
+diff --git a/internal/transport/vp8channel/kcp.go b/internal/transport/vp8channel/kcp.go
+index 56d5d65..1c8584e 100644
+--- a/internal/transport/vp8channel/kcp.go
++++ b/internal/transport/vp8channel/kcp.go
+@@ -1,3 +1,4 @@
++// Modified for zelenoglasska. Telemost VP8 feedback and single-packet frames.
+ package vp8channel
+ 
+ import (
+@@ -148,6 +149,12 @@ func startKCP(
+ // ai-generated: the acks queue (issue #12).
+ func startKCPAcks(
+ 	out, acks chan<- *packetBuffer, onData func([]byte), epochHdr [epochHdrLen]byte, sndWnd int,
++) (*kcpRuntime, error) {
++	return startKCPSized(out, acks, onData, epochHdr, sndWnd, 0)
++}
++
++func startKCPSized(
++	out, acks chan<- *packetBuffer, onData func([]byte), epochHdr [epochHdrLen]byte, sndWnd, mtu int,
+ ) (*kcpRuntime, error) {
+ 	c := newKCPConn(out, inboundQueueSizeFor(), epochHdr)
+ 	c.acks = acks
+@@ -171,7 +178,10 @@ func startKCPAcks(
+ 		sndWnd = kcpSendWindow(false)
+ 	}
+ 	sess.SetWindowSize(sndWnd, kcpRcvWindow())
+-	sess.SetMtu(kcpMTU)
++	if mtu == 0 {
++		mtu = kcpMTU
++	}
++	sess.SetMtu(mtu)
+ 	// Upstream marked SetStreamMode deprecated without providing a replacement;
+ 	// stream framing is still required for our wire format.
+ 	sess.SetStreamMode(true) //nolint:staticcheck // SA1019: no replacement upstream.
+@@ -275,6 +285,7 @@ type kcpPlane struct {
+ 	// sndWnd is the KCP send window its sessions run with; 0 takes this
+ 	// host's profile. The transport sets it. ai-generated (olcrtc#26).
+ 	sndWnd int
++	mtu    int // A zero value selects the standard KCP MTU.
+ 
+ 	// lifecycleMu serializes start/restart/close. Without it two concurrent
+ 	// restarts - a provider reconnect and an upper-layer ResetPeer fire
+@@ -335,7 +346,7 @@ func (p *kcpPlane) start(hdr [epochHdrLen]byte) (bool, error) {
+ 			return
+ 		}
+ 		var rt *kcpRuntime
+-		rt, err = startKCPAcks(p.out, p.acks, p.onData, hdr, p.sndWnd)
++		rt, err = startKCPSized(p.out, p.acks, p.onData, hdr, p.sndWnd, p.mtu)
+ 		if err != nil {
+ 			return
+ 		}
+@@ -367,7 +378,7 @@ func (p *kcpPlane) restart(hdr [epochHdrLen]byte) {
+ 		old.close()
+ 	}
+ 
+-	rt, err := startKCPAcks(p.out, p.acks, p.onData, hdr, p.sndWnd)
++	rt, err := startKCPSized(p.out, p.acks, p.onData, hdr, p.sndWnd, p.mtu)
+ 	if err != nil {
+ 		return
+ 	}
+diff --git a/internal/transport/vp8channel/peers.go b/internal/transport/vp8channel/peers.go
+index 1dc2de5..fa1b529 100644
+--- a/internal/transport/vp8channel/peers.go
++++ b/internal/transport/vp8channel/peers.go
+@@ -1,3 +1,4 @@
++// Modified for zelenoglasska. Telemost VP8 feedback and single-packet frames.
+ package vp8channel
+ 
+ import (
+@@ -369,11 +370,11 @@ func (p *streamTransport) peerSessionFor(epoch uint32) *peerSession {
+ 	// do not ingest them (issue #95 multi-client cross-talk).
+ 	hdr := buildEpochHeaderTo(p.bindingToken, p.localEpochValue(), epoch)
+ 
+-	data, err := startKCPAcks(out, acks, func(payload []byte) {
++	data, err := startKCPSized(out, acks, func(payload []byte) {
+ 		if p.onPeerData != nil {
+ 			p.onPeerData(peerID, payload)
+ 		}
+-	}, hdr, p.sendWindow)
++	}, hdr, p.sendWindow, p.videoMTU)
+ 	if err != nil {
+ 		logger.Warnf("vp8channel: startKCP for peer 0x%08x failed: %v", epoch, err)
+ 
+@@ -443,9 +444,9 @@ func (p *streamTransport) controlOf(sess *peerSession) *kcpRuntime {
+ 		epoch|controlEpochFlag,
+ 	)
+ 
+-	control, err := startKCP(p.control.out, func(data []byte) {
++	control, err := startKCPSized(p.control.out, nil, func(data []byte) {
+ 		p.deliverPeerControlData(peerID, data)
+-	}, hdr, p.sendWindow)
++	}, hdr, p.sendWindow, p.videoMTU)
+ 	if err != nil {
+ 		logger.Warnf("vp8channel: startKCP for peer control 0x%08x failed: %v", epoch, err)
+ 
+diff --git a/internal/transport/vp8channel/transport.go b/internal/transport/vp8channel/transport.go
+index 084f476..0f68035 100644
+--- a/internal/transport/vp8channel/transport.go
++++ b/internal/transport/vp8channel/transport.go
+@@ -1,3 +1,4 @@
++// Modified for zelenoglasska. Telemost VP8 feedback and single-packet frames.
+ // Package vp8channel disguises a KCP-based byte transport as a stream of
+ // valid VP8 keyframes so SFUs that validate bitstream conformance let the
+ // payload through. The package owns its own KCP framing; the per-message
+@@ -128,6 +129,8 @@ var (
+ type videoSession = common.SubscriberVideoSession
+ 
+ type streamTransport struct {
++	sentVideo bool // protected by writeMu
++	videoMTU  int  // shared by server peers, even without client KCP planes
+ 	common.Lifecycle
+ 
+ 	stream videoSession
+@@ -277,6 +280,15 @@ func New(ctx context.Context, cfg transport.Config) (transport.Transport, error)
+ 	}
+ 
+ 	tr := newStreamTransport(stream, track, cfg, opts)
++	if _, ok := session.(interface{ TelemostVP8() }); ok && ride.dress == nil {
++		// Keep each KCP segment within one RTP payload. The configured
++		// batch is an upper bound, not an instruction to fragment frames.
++		tr.batchSize = 1
++		const telemostMTU = 1040
++		tr.videoMTU, tr.data.mtu, tr.control.mtu = telemostMTU, telemostMTU, telemostMTU
++		ride.keyframes = true
++		ride.dress = vp8Sample
++	}
+ 	tr.carrier = ride
+ 	if ride.answersKeyframeRequests() {
+ 		stream.SetKeyframeRequestHandler(tr.requestKeyframe)
+@@ -569,3 +581,21 @@ func (p *streamTransport) CanSend() bool {
+ func (p *streamTransport) Features() transport.Features {
+ 	return p.shaper.Features(transport.Features{MaxPayloadSize: defaultMaxPayloadSize, Datagram: true})
+ }
++
++// 16x16 VP8 delta frame from the MIT-licensed Telemost guest transport.
++// Padding keeps the channel header at tokenOff for stock readers.
++var vp8Interframe = [tokenOff]byte{
++	0xb1, 0x01, 0x00, 0x08, 0x11, 0x18, 0x00, 0x18,
++	0x00, 0x18, 0x58, 0x2f, 0xf4, 0x00, 0x08, 0x00,
++	0x00,
++}
++
++// Interframes keep the epoch header in its original location. The write lock
++// protects dressBuf. Keep keyframes independent of any partial data.
++func vp8Sample(dst, frame []byte, key bool) []byte {
++	if key || len(frame) < epochHdrLen {
++		return append(dst[:0], frame...)
++	}
++	dst = append(dst[:0], vp8Interframe[:]...)
++	return append(dst, frame[tokenOff:]...)
++}
+diff --git a/internal/transport/vp8channel/writer.go b/internal/transport/vp8channel/writer.go
+index 8d14deb..53abe71 100644
+--- a/internal/transport/vp8channel/writer.go
++++ b/internal/transport/vp8channel/writer.go
+@@ -1,3 +1,4 @@
++// Modified for zelenoglasska. Telemost VP8 feedback and single-packet frames.
+ package vp8channel
+ 
+ import (
+@@ -86,6 +87,9 @@ func (p *streamTransport) writeLocked(data []byte, keyframe bool) bool {
+ 	// its track. The payloader copies the sample before WriteSample returns,
+ 	// so one buffer serves every write.
+ 	if p.carrier != nil && p.carrier.dress != nil {
++		if p.videoMTU != 0 && !p.sentVideo {
++			keyframe = true
++		}
+ 		p.dressBuf = p.carrier.dress(p.dressBuf, data, keyframe)
+ 		data = p.dressBuf
+ 	}
+@@ -103,6 +107,7 @@ func (p *streamTransport) writeLocked(data []byte, keyframe bool) bool {
+ 		}) == nil
+ 	}
+ 	if written {
++		p.sentVideo = true
+ 		p.limiter.Charge(len(data))
+ 	}
+ 	return written
+diff --git a/internal/transport/vp8channel/telemost_sample_test.go b/internal/transport/vp8channel/telemost_sample_test.go
+new file mode 100644
+index 0000000..3ee655e
+--- /dev/null
++++ b/internal/transport/vp8channel/telemost_sample_test.go
+@@ -0,0 +1,32 @@
++// Tests for the zelenoglasska Telemost delta frame writer.
++package vp8channel
++
++import (
++	"bytes"
++	"testing"
++)
++
++func TestTelemostVP8Frames(t *testing.T) {
++	header := buildEpochHeaderTo(15, 11, 42)
++	original := append(header[:], bytes.Repeat([]byte{9}, 1040)...)
++	saved := bytes.Clone(original)
++	buf := vp8Sample(nil, original, true)
++	if !bytes.Equal(buf, original) {
++		t.Fatal("missing initial keyframe")
++	}
++	buf = vp8Sample(buf, original, false)
++	token, peer, dst, ok := parseEpochHeader(buf)
++	if !ok || token != 15 || peer != 11 || dst != 42 || buf[0]&1 == 0 || !bytes.Equal(buf[epochHdrLen:], original[epochHdrLen:]) {
++		t.Fatal("bad delta frame")
++	}
++	if !bytes.Equal(saved, original) {
++		t.Fatal("input frame was mutated")
++	}
++	if len(buf)+wireCRCLen+12+4 >= 1200 {
++		t.Fatal("RTP payload too large")
++	}
++	buf = vp8Sample(buf, header[:], true)
++	if !bytes.Equal(buf, header[:]) {
++		t.Fatal("request for keyframe ignored")
++	}
++}

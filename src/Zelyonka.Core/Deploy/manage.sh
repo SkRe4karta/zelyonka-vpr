@@ -65,7 +65,7 @@ verify_image() {
     installed=$(sha256sum "$folder/engine" | cut -d' ' -f1)
     test -n "$installed" || exit 22
     case "$1" in
-        rtc) test "$installed" = "$2" || test "$installed" = "@RTC018@" || exit 22 ;;
+        rtc) test "$installed" = "$2" || test "$installed" = "@RTC018@" || test "$installed" = "@RTC019@" || exit 22 ;;
         guest)
             if [ "$installed" != "$2" ] && [ "$installed" != "@GUESTRC1@" ]; then
                 test "$action" = status && { test "$installed" = "$3" || test "$installed" = "$4"; } || exit 22

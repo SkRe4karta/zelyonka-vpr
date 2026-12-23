@@ -35,7 +35,7 @@ for name in unit owner engine config unit.sha256; do
 done
 test "$(cat "$folder/owner")" = "$owner" && test ! -e "$folder/transition" || exit 25
 installed=$(digest "$folder/engine")
-if [ "$installed" = "@RTC018@" ]; then main=$installed; fi
+if [ "$installed" = "@RTC018@" ] || [ "$installed" = "@RTC019@" ]; then main=$installed; fi
 test "$installed" = "$main" && test "$(digest "$folder/config")" = "$want" || exit 30
 sha256sum -c "$folder/unit.sha256" >/dev/null || exit 25
 test "$(systemctl show -p FragmentPath --value "$unit.service")" = "/etc/systemd/system/$unit.service" || exit 25
