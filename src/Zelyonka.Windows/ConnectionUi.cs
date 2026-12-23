@@ -159,6 +159,7 @@ internal sealed partial class MainWindow
     private void Tick()
     {
         SchedulePulse();
+        RemoveExpiredProbes(Environment.TickCount64);
         MaybeUpdate();
         var state = session.Status;
         if (!IsVisible || WindowState == WindowState.Minimized || state.Stage != ConnectionStage.Running ||

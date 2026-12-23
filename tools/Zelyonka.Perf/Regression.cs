@@ -9,13 +9,42 @@ namespace Zelyonka.Perf;
 // measurements so neither the cold render nor the allocation samples are primed.
 internal static class Regression
 {
-    internal static string[] Check()
+    internal static string[] Check(System.Windows.Window window)
     {
         ValidateClones();
         CheckSelection();
         CheckTitles();
         ValidateDownloads();
-        return ["independent drafts", "profile order", "Unicode names", "bounded downloads"];
+        CheckProbes(window);
+        return ["independent drafts", "profile order", "Unicode names", "bounded downloads", "ICMP grouping", "probe expiration"];
+    }
+
+    private static void CheckProbes(System.Windows.Window window)
+    {
+        var type = window.GetType();
+        var group = type.GetMethod("ProbeGroups", BindingFlags.Static | BindingFlags.NonPublic)!
+            .CreateDelegate<Func<IReadOnlyList<Profile>, bool, IEnumerable<int[]>>>();
+        Profile[] targets =
+        [
+            new() { Host = "EXAMPLE.org", Port = 443 },
+            new() { Host = "example.net", Port = 443 },
+            new() { Host = "example.org", Port = 8443 }
+        ];
+        var icmp = group(targets, true).ToArray();
+        Require(icmp.Length == 2 && icmp[0].SequenceEqual([0, 2]) && icmp[1].SequenceEqual([1]), "one ping per host");
+        var https = group(targets, false).ToArray();
+        Require(https.Length == 3 && https.Select(x => x.Single()).SequenceEqual([0, 1, 2]), "one HTTPS per profile");
+
+        var sweep = Method<Action<long>>(window, "RemoveExpiredProbes");
+        var samples = (System.Collections.IDictionary)type.GetField("measurements", Instance)!.GetValue(window)!;
+        var result = Construct(type.GetNestedType("ProbeResult", BindingFlags.NonPublic)!, "OK", "Fixture", true, false);
+        var value = samples.GetType().GetGenericArguments()[1];
+        for (int i = 0; i < 128; ++i)
+            samples[(Guid.NewGuid(), true)] = Construct(value, 0, 0L, result);
+        samples[(targets[0].Id, false)] = Construct(value, 0, 299_999L, result);
+        sweep(300_000);
+        Require(samples.Count == 1 && samples.Contains((targets[0].Id, false)), "evict old samples only");
+        samples.Clear();
     }
 
     private static void ValidateClones()

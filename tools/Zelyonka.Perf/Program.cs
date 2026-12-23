@@ -178,7 +178,7 @@ internal static class Program
             Require(!state.Subscriptions.Any(s => s.AutoUpdate), "automatic updates must stay disabled");
             pulse.Stop();
             stage = "regression";
-            var tests = Regression.Check();
+            var tests = Regression.Check(window);
             if (idleSeconds >= 3)
                 Require(ticks is > 0 && ticks <= 1 + idleSeconds / 60, "excess idle ticks");
             app.Shutdown();
