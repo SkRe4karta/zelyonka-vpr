@@ -90,7 +90,7 @@ internal sealed partial class MainWindow
         options.ShowIf(Url());
         raw.TextChanged += (_, _) => options.ShowIf(Url());
         var fields = V(Field("Ссылка подписки или конфигурация", ProtectedImport(raw), "HTTPS, JSON Xray, Base64, VLESS, VMess, Trojan, Shadowsocks, Hysteria 2. Совместимые узлы sing-box и Clash/Mihomo."),
-            Pair(paste, open), options, Gap(12),
+            Pair(paste, open), Gap(8), ActionButton("Сканировать QR-код", () => ScanQr(text => raw.Text = text), "qr", "soft"), options, Gap(12),
             Note("DNS и маршруты подписки применяются после подтверждения.", "lock"));
         void Proceed()
         {
@@ -226,6 +226,11 @@ internal sealed partial class MainWindow
             Awg20InstallRow(),
             Gap(8), Row("WireGuard", "Стандартная установка на Linux", "wg", Engine.WireGuard),
             Gap(16), Caption("Конфигурация"),
+            Ui.Row("Сканировать QR-код", "WireGuard или AmneziaWG", () => ScanQr(text =>
+            {
+                var item = WireConfig.Parse(text).CreateProfile("Мой туннель");
+                Push(() => ReviewProfiles([item]));
+            }), "qr", "line"), Gap(8),
             Ui.Row("Открыть файл", ".conf или ZIP с несколькими профилями", () => ImportFile(1), "file", "line"), Gap(8),
             Ui.Row("Вставить текст", "Секции [Interface] и [Peer]", () => Push(WireTextInput), "clipboard", "line"),
             Gap(16), Note("Пароль SSH и парольная фраза ключа используются только для сеанса установки.", "lock"));
@@ -343,7 +348,9 @@ internal sealed partial class MainWindow
         var filter = Box(sub.Filter);
         var agent = Box(sub.UserAgent);
         var fields = V(Field("Название", title), Field("Ссылка HTTPS", url, "Путь и токен скрыты. Замена адреса применяется при следующем обновлении."),
-            ActionButton("Скопировать ссылку HTTPS", () => Safe(() => CopySubscription(url.Password)), "copy", "soft"), Gap(12),
+            Pair(ActionButton("Скопировать ссылку HTTPS", () => Safe(() => CopySubscription(url.Password)), "copy", "soft"),
+                ActionButton("QR-код", () => Confirm("Показать QR-код?", "По этой ссылке можно загрузить все узлы подписки.",
+                    "Показать", () => ShowQr("Подписка Xray", Subscriptions.CheckUrl(url.Password).AbsoluteUri)), "qr", "soft")), Gap(12),
             auto, Gap(13), Field("Период обновления, ч", delay, "Обновляется, когда открыт клиент и нет активного сеанса." +
                 (sub.SuggestedRefreshHours is { } h ? $" Провайдер рекомендует интервал {h} ч." : "")),
             Field("Фильтр названий", filter), AgentChoice(agent),

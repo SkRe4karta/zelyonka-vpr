@@ -4,6 +4,7 @@
 
 | Компонент | Версия и источник | Использование |
 | --- | --- | --- |
+| [ZXing.Net](https://www.nuget.org/packages/ZXing.Net/0.16.11) | 0.16.11, Apache 2.0, Michael Jahn и авторы ZXing | Локальное распознавание и создание QR-кодов. Текст лицензии Apache 2.0 включён в cores/LICENSE-olcRTC. |
 | [Xray-core](https://github.com/XTLS/Xray-core/tree/676eaf66f8f05d4d558ee7a74b4736623d3feeb9) | v26.11.9, MPL 2.0 | Официальная Windows-сборка для Xray, WireGuard и локального моста olcRTC |
 | [Wintun](https://www.wintun.net/) | Из того же архива Xray, условия в LICENSE-Wintun | Только режим адаптера |
 | [sing-box](https://github.com/SagerNet/sing-box/tree/v1.14.10) | v1.14.10, GPL-3.0-or-later, см. LICENSE-sing-box | Отдельный процесс для TUN, [официальный выпуск Windows x64](https://github.com/SagerNet/sing-box/releases/tag/v1.14.10) без изменений |

@@ -119,6 +119,10 @@ internal sealed partial class MainWindow
             () => Push(() => EditSource(sub)), "link", "line"));
         if (p.Tab == 1)
             actions.AddViews(Gap(7), Row("Экспорт .conf", "Файл содержит закрытые ключи", () => ExportWire(p), "file", "line"));
+        if (p.Tab is 0 or 1 && !p.PendingInstall && !p.Archived)
+            actions.AddViews(Gap(7), Row("QR-код профиля", "Перенос на другое устройство",
+                () => Confirm("Показать QR-код?", "В коде будут данные доступа к этому узлу. Не показывайте его посторонним.",
+                    "Показать", () => ShowQr(p.TypeLabel, p.Tab == 1 ? WireConfig.Parse(p.Payload).Write() : p.Payload)), "qr", "line"));
         if (p.Rtc is { Guest: false } && !p.PendingInstall && p.PendingMeeting == null && !p.Archived)
             actions.AddViews(Gap(7), Row("Поделиться подключением", p.Managed ? "Выдать личный ключ или перенести профиль" :
                 "Ссылка olcrtc://, текст или файл", () => ShareMeeting(p), "link", "line"));

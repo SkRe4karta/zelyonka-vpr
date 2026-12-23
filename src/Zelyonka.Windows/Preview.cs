@@ -197,6 +197,18 @@ internal static class Preview
         Send(reconnect, "guest admission refused\nguest resumed");
         if (reconnect.Phase != MeetingPhase.Refused) throw new InvalidOperationException("Guest ignored admission refusal");
         var work = Path.Combine(folder, Guid.NewGuid().ToString("N"));
+        foreach (var payload in new[] { ExampleUri, ExampleWire(), RtcShare.Link(new RtcOptions { Key = RtcConfig.NewKey(), Room = "12345678901234" }),
+            "https://example.org/a?x=qr", XrayImport.Parse(ExampleUri).Profiles.Single().Payload, "Проверка UTF-8" })
+        {
+            var rendered = QrCodec.Render(payload);
+            if (QrCodec.Decode(rendered) != payload.Trim()) throw new InvalidOperationException("QR round trip");
+            using var png = new MemoryStream();
+            var encoder = new System.Windows.Media.Imaging.PngBitmapEncoder();
+            encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(rendered));
+            encoder.Save(png);
+            png.Position = 0;
+            if (QrCodec.Read(png) != payload.Trim()) throw new InvalidOperationException("QR PNG import");
+        }
         var store = new ProfileVault(work);
         var sample = Sample(true);
         var sub = new Subscription { Name = "test", Url = "https://invalid.example/docs/REDACT_ME" };
