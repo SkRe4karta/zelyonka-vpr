@@ -17,7 +17,8 @@ static partial class Checks
             {
                 var p = RtcConfig.Create("Test", new RtcOptions
                 {
-                    Room = "12345678901234", Key = RtcConfig.NewKey(), Service = service,
+                    Room = service == ServiceKind.Jitsi ? "https://meet.jit.si/UnitTestRoom" : "12345678901234",
+                    Key = RtcConfig.NewKey(), Service = service,
                     Transport = RtcTransport.Vp8, Udp = true
                 });
                 p.Access = AccessMode.Adapter;
