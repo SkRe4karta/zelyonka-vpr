@@ -1,4 +1,4 @@
-# Сборка Zelyonka VPR для Windows
+# Сборка zelenoglasska для Windows
 
 Для полной сборки нужны Windows x64, PowerShell 7.3+, Git for Windows, .NET SDK 10 и Go **1.27.5 windows/amd64**. Проверенная версия SDK — 10.0.405. Первичная подготовка скачивает зависимости и исходники. Версии ядер и их хеши зафиксированы в репозитории.
 
@@ -9,7 +9,7 @@
 .\scripts\Build-Portable.ps1 -Loopback
 ```
 
-Получится папка `artifacts\release\Zelyonka-VPR`, архив и файл SHA-256. При повторной сборке задайте другое имя, например `-Label local2`. Подготовленные ядра остаются в `artifacts\cores`. В Git они не входят.
+Получится папка `artifacts\release\zelenoglasska`, архив и файл SHA-256. При повторной сборке задайте другое имя, например `-Label local2`. Подготовленные ядра остаются в `artifacts\cores`. В Git они не входят.
 
 В уже подготовленной локальной копии достаточно двух команд.
 
@@ -30,7 +30,7 @@ dotnet run --project src/Zelyonka.Windows -- --demo
 Собирайте из нужного локального тега или из проверенной ветки. После сборки и проверок переносимой версии выполните из корня репозитория в PowerShell 7 x64
 
 ```powershell
-.\scripts\Build-Release.ps1 -Portable .\artifacts\release\Zelyonka-VPR
+.\scripts\Build-Release.ps1 -Portable .\artifacts\release\zelenoglasska
 ```
 
 Сценарий использует 64-разрядный компилятор .NET Framework 4.8 из Windows, сверяет компоненты, собирает ZIP и установщик, проверяет распаковку, повторную установку и автономный запуск через локальные тесты. Подготовьте пустое место для новой папки `Release`. Повторная сборка с `-Label test02` создаст поставку в `artifacts\test02` и сохранит предыдущую. Тестовые исполняемые файлы в поставку не входят.
