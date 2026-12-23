@@ -95,7 +95,10 @@ internal sealed partial class MainWindow
         if (DeveloperMode) automatic.AddViews(create, Gap(13));
         var method = new Border();
         var keyHint = Detail("");
-        var channel = Select(options.Guest ? 0 : (int)options.Transport, "VP8", "DataChannel · Jitsi", "SEI");
+        bool hasVideo = options.Transport is RtcTransport.Video or RtcTransport.VideoTile;
+        var channel = hasVideo
+            ? Select(3, "VP8", "DataChannel", "SEI", options.Transport == RtcTransport.VideoTile ? "Video · Tile" : "Video · QR")
+            : Select(options.Guest ? 0 : (int)options.Transport, "VP8", "DataChannel", "SEI");
         var wires = Data.Profiles.Where(GuestChannel.Eligible)
             .Where(w => old == null || w.Id == options.WireProfileId && w.ServerId == old.ServerId).ToArray();
         var picker = Select(0, wires.Length == 0 ? ["Нет доступных профилей"] :
@@ -131,11 +134,13 @@ internal sealed partial class MainWindow
         var timeout = Box(options.Timeout.ToString(), 3);
         var limit = Box(options.Failures.ToString(), 2);
         var duration = Box(options.SessionMinutes.ToString(), 5);
-        var meeting = V(Field("Сервис видеосвязи", service), DeveloperMode ? guestField : null,
+        var meeting = V(old == null && !auto && cabinetHost == null
+                ? Row("Импорт olcRTC", "Ссылка, текст или файл конфигурации", () => Keep(ImportMeeting), "link", "line").MarginOf(0, 0, 0, 12) : null,
+            Field("Сервис видеосвязи", service), DeveloperMode ? guestField : null,
             DeveloperMode ? linked : null, method, DeveloperMode ? automatic : null, manual,
             roleField, Field("Название профиля", name),
-            Field("Общий ключ встречи", Between(key, newKey.MarginOf(6, 0, 0, 0))).MarginOf(0, 0, 0, 4), keyHint);
-        var network = V(Field("Канал WebRTC", channel, "Для Телемоста используется VP8. Перед запуском VPN клиент проверит HTTPS через встречу. Для WB Stream доступны VP8 и SEI."),
+            Field("Ключ подключения", Between(key, newKey.MarginOf(6, 0, 0, 0))).MarginOf(0, 0, 0, 4), keyHint);
+        var network = V(Field("Канал WebRTC", channel, "Канал должен совпадать с сервером. Перед запуском VPN клиент проверит HTTPS через встречу."),
             Pair(Field("Кадров в секунду", fps), Field("Размер пакета", batch)),
             Field("DNS самого olcRTC", resolver, "IP и порт сервера разрешения имён, отдельно от DNS адаптера."),
             udp, Gap(8), Field("Потоки UDP", flows, "Если UDP выключен, DNS в туннеле отправляется по TCP."),
@@ -168,9 +173,11 @@ internal sealed partial class MainWindow
             if (old == null && useGuest && name.Text == ProviderLabels[0]) name.Text = "Телемост + WireGuard";
             if (old == null && !useGuest && name.Text == "Телемост + WireGuard") name.Text = ProviderLabels[service.SelectedIndex];
             if (useGuest && old == null && role.SelectedIndex != 0) role.SelectedIndex = 0;
-            if (tm) channel.SelectedIndex = 0;
+            if (tm) channel.SelectedIndex = old != null && options.Service == ServiceKind.Telemost && !options.Guest ?
+                hasVideo ? 3 : (int)options.Transport : 0;
             channel.IsEnabled = !tm;
-            fps.IsEnabled = batch.IsEnabled = channel.SelectedIndex != 1;
+            fps.IsEnabled = channel.SelectedIndex != 1;
+            batch.IsEnabled = channel.SelectedIndex is 0 or 2;
             method.Child = tm && DeveloperMode ? Segments(["Готовая ссылка", demo ? "Пример встречи" : "Яндекс ID"], auto ? 1 : 0, i => { auto = i == 1; DrawMeeting(); }).MarginOf(0, 0, 0, 14) : null;
             automatic.ShowIf(tm && auto && DeveloperMode);
             browser.ShowIf(tm && !demo);
@@ -205,7 +212,11 @@ internal sealed partial class MainWindow
             DrawMeeting();
         };
         role.SelectionChanged += (_, _) => { key.Password = role.SelectedIndex == 0 ? RtcConfig.NewKey() : ""; DrawMeeting(); };
-        channel.SelectionChanged += (_, _) => { fps.IsEnabled = batch.IsEnabled = channel.SelectedIndex != 1; };
+        channel.SelectionChanged += (_, _) =>
+        {
+            fps.IsEnabled = channel.SelectedIndex != 1;
+            batch.IsEnabled = channel.SelectedIndex is 0 or 2;
+        };
         refreshMeeting = DrawMeeting;
         Show(0);
         DrawMeeting();
@@ -222,7 +233,7 @@ internal sealed partial class MainWindow
             } : new RtcOptions
             {
                 Service = (ServiceKind)service.SelectedIndex,
-                Transport = (RtcTransport)channel.SelectedIndex,
+                Transport = channel.SelectedIndex == 3 ? options.Transport : (RtcTransport)channel.SelectedIndex,
                 Room = room.Text,
                 Key = key.Password,
                 Resolver = resolver.Text.Trim(),
@@ -242,10 +253,6 @@ internal sealed partial class MainWindow
             var p = RtcConfig.Create(name.Text, o);
             if (old != null)
             {
-                if (Data.Users.Any(u => u.Parent == old.Id && u.Room == o.Room))
-                    throw new ClientException("Эта встреча уже используется для ключей пользователей. Выберите другую.");
-                if (Data.Users.Any(u => u.Parent == old.Id) && o.Service != ServiceKind.Telemost)
-                    throw new ClientException("Пользователи этой службы подключаются через Телемост. Установите другой сервис отдельно.");
                 old.Rtc = o;
                 old.Alias = p.Name;
                 if (old.Managed)

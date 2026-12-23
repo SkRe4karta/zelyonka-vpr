@@ -119,6 +119,9 @@ internal sealed partial class MainWindow
             () => Push(() => EditSource(sub)), "link", "line"));
         if (p.Tab == 1)
             actions.AddViews(Gap(7), Row("Экспорт .conf", "Файл содержит закрытые ключи", () => ExportWire(p), "file", "line"));
+        if (p.Rtc is { Guest: false } && !p.PendingInstall && p.PendingMeeting == null && !p.Archived)
+            actions.AddViews(Gap(7), Row("Поделиться подключением", p.Managed ? "Выдать личный ключ или перенести профиль" :
+                "Ссылка olcrtc://, текст или файл", () => ShareMeeting(p), "link", "line"));
         if (p.Engine == Engine.OlcRtc)
             actions.AddViews(Gap(7), Row("Проверить канал HTTPS", "Проверка через встречу без смены маршрутов Windows", () => Safe(() => CheckMeeting(p)), "globe", "line"),
                 Gap(7), Row("Экспорт для сервера", p.Rtc?.Guest == true ? "Настройки гостя Телемоста с ключом встречи" :

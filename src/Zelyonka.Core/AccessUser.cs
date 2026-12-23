@@ -35,15 +35,18 @@ public sealed class AccessUser
         (p.Engine is Engine.WireGuard or Engine.AmneziaWG ||
             p.Engine == Engine.OlcRtc && p.Rtc is { Guest: false, Service: ServiceKind.Telemost });
 
+    public bool ConflictsWithMeeting(string previousRoom, RtcOptions next) =>
+        next.Service != ServiceKind.Telemost || (Room == previousRoom) != (Room == next.Room) ||
+        Identity == ManagedService.Digest(next.Key.ToLowerInvariant());
+
     public static AccessUser Issue(Profile p, string name, string room = "")
     {
         if (!Supports(p)) throw new ClientException("Сначала завершите установку протокола на VPS.");
         var user = new AccessUser { Parent = p.Id, Name = Validate.Text(name, "Имя", 64) };
         if (p.Engine == Engine.OlcRtc)
         {
-            user.Room = RtcConfig.NormalizeRoom(ServiceKind.Telemost, room);
-            if (user.Room == p.Rtc!.Room)
-                throw new ClientException("Для пользователей создайте отдельную встречу Телемоста.");
+            // Existing installations can have a separate, already issued room.
+            user.Room = RtcConfig.NormalizeRoom(ServiceKind.Telemost, room.Length == 0 ? p.Rtc!.Room : room);
             user.Secret = RtcConfig.NewKey();
             user.Identity = ManagedService.Digest(user.Secret);
         }
@@ -63,7 +66,9 @@ public sealed class AccessUser
         bool rtc = p.Engine == Engine.OlcRtc;
         if (Id == Guid.Empty || Parent != p.Id || Limit < 0 || Used < 0 || Expires is < 0 or > 253402214399 ||
             !Regex.IsMatch(Identity, @"\A[a-f0-9]{64}\z") ||
-            (rtc ? Slot != 0 || Room != RtcConfig.NormalizeRoom(ServiceKind.Telemost, Room) :
+            (rtc ? Slot != 0 || Room != RtcConfig.NormalizeRoom(ServiceKind.Telemost, Room) ||
+                p.Rtc == null || PublicKey.Length != 0 || Psk.Length != 0 ||
+                Identity == ManagedService.Digest(p.Rtc.Key.ToLowerInvariant()) :
                 !(Pending && Slot == 0) && Slot is < 3 or > 254))
             throw new ClientException("Проверьте параметры пользователя VPS.");
         if (Secret.Length == 0 && !Pending) return; // Issued by another PC.
@@ -73,19 +78,30 @@ public sealed class AccessUser
             throw new ClientException("Повреждены данные ключа пользователя.");
     }
 
-    public string Configuration(Profile p)
+    private void CheckExport(Profile p)
     {
         Check(p);
         if (!Supports(p) || Pending || !Allowed || !Applied || Secret.Length == 0)
             throw new ClientException("Нужен подтверждённый ключ, созданный на этом компьютере.");
-        if (p.Rtc != null)
-        {
-            var rtc = new ClientState().Copy(p.Rtc);
-            rtc.Room = Room;
-            rtc.Key = Secret;
-            rtc.Stats = false;
-            return RtcConfig.Build(rtc, LocalBridge.Ephemeral(10808));
-        }
+    }
+
+    public RtcOptions ClientMeeting(Profile p)
+    {
+        CheckExport(p);
+        if (p.Engine != Engine.OlcRtc || p.Rtc == null) throw new ClientException("Выберите профиль olcRTC.");
+        var rtc = new ClientState().Copy(p.Rtc);
+        rtc.Room = Room;
+        rtc.Key = Secret;
+        rtc.Stats = false;
+        rtc.ServerIceAddress = "";
+        RtcConfig.Check(rtc);
+        return rtc;
+    }
+
+    public string Configuration(Profile p)
+    {
+        if (p.Engine == Engine.OlcRtc) return RtcShare.Configuration(ClientMeeting(p));
+        CheckExport(p);
         var config = WireConfig.Parse(p.Payload);
         var address = Networks.Parse(p.Network, true).BaseAddress.ToString();
         config.Interface["PrivateKey"] = Secret;
@@ -143,7 +159,9 @@ public static partial class RemoteHost
             user.Check(p);
             result.Add(user);
         }
-        if (result.Count > 252 || result.Select(u => u.Id).Distinct().Count() != result.Count)
+        if (result.Count > 252 || result.Select(u => u.Id).Distinct().Count() != result.Count ||
+            result.Select(u => u.Identity).Distinct().Count() != result.Count ||
+            result.Select(u => u.Room).Distinct().Count() > 1)
             throw new ClientException("Список пользователей на сервере повреждён.");
         return result;
     }

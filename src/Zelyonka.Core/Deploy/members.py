@@ -16,6 +16,10 @@ import sys
 import tempfile
 import time
 
+# The previous watcher uses an independent room. Keep installed registries
+# running under exactly their original verified helper, never an arbitrary file.
+LEGACY = "7f15dcb9587db7fb33cf55c07a1ec15b3833701deac8d9c13404d68ab658d888"
+
 
 def require(condition, code=40):
     if not condition:
@@ -49,9 +53,11 @@ def active(service):
 
 def install():
     # Keep every file private. Refuse existing units, symlinks, drop-ins and code drift.
+    cleanup = (f"ExecStopPost=/usr/bin/python3 -I {root}/access.py {unit} {owner} {kind} {engine} reset\n"
+               if kind == "rtc" else "")
     files = {watch_name: f"""[Unit]
 Description=zelyonka vpr access {unit}
-After={unit}.service
+After={unit + '.service' if kind != 'rtc' else 'network-online.target'}
 
 [Service]
 Type=simple
@@ -60,7 +66,7 @@ NoNewPrivileges=yes
 PrivateTmp=yes
 ProtectHome=yes
 ExecStart=/usr/bin/python3 -I {root}/access.py {unit} {owner} {kind} {engine} watch
-Restart=always
+{cleanup}Restart=always
 RestartSec=5
 StandardOutput=null
 StandardError=null
@@ -68,27 +74,6 @@ StandardError=null
 [Install]
 WantedBy=multi-user.target
 """}
-    if kind == "rtc":
-        files[room_name] = f"""[Unit]
-Description=zelyonka vpr members {unit}
-BindsTo={watch_name}
-After={watch_name}
-
-[Service]
-DynamicUser=yes
-UMask=0077
-NoNewPrivileges=yes
-PrivateTmp=yes
-ProtectHome=yes
-PrivateDevices=yes
-ProtectSystem=strict
-RuntimeDirectory=zv-room-{unit}
-LoadCredential=config:{root}/room.json
-BindReadOnlyPaths={root}/engine:/run/zv-room-{unit}/engine
-ExecStart=/run/zv-room-{unit}/engine %d/config
-StandardOutput=null
-StandardError=null
-"""
     script = Path(__file__).read_bytes()
     target = root / "access.py"
     require(not target.is_symlink() and (not target.exists() or target.read_bytes() == script), 41)
@@ -210,6 +195,27 @@ def wire(users):
 
 
 def stats(port):
+    # The port was allocated on loopback. A different local process must not
+    # be able to take it while the unit is restarting and report fake usage.
+    pid = int(run("systemctl", "show", "-p", "MainPID", "--value", unit + ".service").stdout)
+    if pid <= 1:
+        raise OSError()
+    sockets = set()
+    with Path("/proc/net/tcp").open() as table:
+        for line in table:
+            row = line.split()
+            if len(row) >= 10 and row[1] == f"0100007F:{port:04X}" and row[3] == "0A":
+                sockets.add("socket:[" + row[9] + "]")
+    if len(sockets) != 1:
+        raise OSError()
+    for fd in Path("/proc", str(pid), "fd").iterdir():
+        try:
+            if os.readlink(fd) in sockets:
+                break
+        except FileNotFoundError:
+            continue  # An unrelated connection closed while listing fds.
+    else:
+        raise OSError()
     http = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
     try:
         http.request("GET", "/stats")
@@ -220,54 +226,94 @@ def stats(port):
         http.close()
 
 
-def meeting(users):
+def meeting_config(users):
     config = json.loads((root / "config").read_bytes())
     require(config["auth"]["provider"] == "telemost" and config["mode"] == "srv" and "protocol" not in config, 25)
-    require(users[0]["room"] != config["room"]["id"], 42)
+    owner_key = config["crypto"]["key"]
+    keys = [owner_key] + [u["key"] for u in users]
+    require(all(re.fullmatch("[a-f0-9]{64}", k) and k != "0" * 64 for k in keys)
+            and len({digest(bytes.fromhex(k))[:16] for k in keys}) == len(keys), 39)
+    require(all(u["room"] == config["room"]["id"] for u in users), 42)
+    return config
+
+
+def override():
+    path = Path("/run/systemd/system", unit + ".service.d", "55-zv-members.conf")
+    require(not path.is_symlink() and not path.parent.is_symlink(), 41)
+    if path.parent.exists():
+        require(path.parent.stat().st_uid == 0 and not path.parent.stat().st_mode & 0o022, 41)
+    body = f"[Service]\nLoadCredential=\nLoadCredential=config:{root}/room.json\n"
+    if path.exists():
+        require(path.is_file() and path.stat().st_uid == 0 and path.read_bytes() == body.encode(), 41)
+    return path, body
+
+
+def reset_room(restart="try-restart"):
+    # Never rewrite the signed base unit or its owner-only config. On reboot
+    # the runtime drop-in disappears before any expired keys could be loaded.
+    path, _ = override()
+    if path.exists():
+        path.unlink()
+        run("systemctl", "daemon-reload")
+        run("systemctl", restart, unit + ".service")
+    for name in ("room.json", "room.applied"):
+        if (root / name).exists():
+            (root / name).unlink()
+
+
+def meeting(users):
+    config = meeting_config(users)
+    service = unit + ".service"
+    path, body = override()
+    loaded = run("systemctl", "show", "-p", "DropInPaths", "--value", service).stdout.decode().strip()
+    require(loaded == (str(path) if path.exists() else ""), 41)
     file = root / "room.json"
-    up = active(room_name)
-    previous = json.loads(file.read_bytes()) if file.exists() else {}
-    if up:
+    require(not file.is_symlink(), 41)
+    previous = json.loads(file.read_bytes()) if path.exists() else {}
+    if previous:
+        require((root / "room.applied").read_text() == digest(file.read_bytes()))
         port = int(previous["stats"]["listen"].split(":")[1])
-        generation = run("systemctl", "show", "-p", "InvocationID", "--value", room_name).stdout.decode().strip()
-        try:
-            counters = stats(port)
-            for u in users:
-                bucket = counters.get(digest(bytes.fromhex(u["key"]))[:16], {})
-                charge(u, bucket.get("up", 0) + bucket.get("down", 0), generation)
-        except Exception:
-            # Do not keep a metered room open without accounting.
-            run("systemctl", "stop", room_name)
-            raise
+        generation = run("systemctl", "show", "-p", "InvocationID", "--value", service).stdout.decode().strip()
+        require(generation)
+        counters = stats(port)
+        for u in users:
+            bucket = counters.get(digest(bytes.fromhex(u["key"]))[:16], {})
+            charge(u, bucket.get("up", 0) + bucket.get("down", 0), generation)
+    elif "stats" in config:
+        port = int(config["stats"]["listen"].split(":")[1])
     else:
         with socket.socket() as sock:
             sock.bind(("127.0.0.1", 0))
             port = sock.getsockname()[1]
-    config["crypto"] = {"keys": [u["key"] for u in users if allowed(u)]}
-    config["room"] = {"id": users[0]["room"]}
+    keys = [u["key"] for u in users if allowed(u)]
+    config["crypto"] = {"keys": [config["crypto"]["key"], *keys]}
     config["stats"] = {"listen": "127.0.0.1:" + str(port)}
-    if not config["crypto"]["keys"]:
-        if up:
-            run("systemctl", "stop", room_name)
-    elif not up or config != previous:
+    if not keys:
+        reset_room()
+    elif config != previous:
         require(digest((root / "engine").read_bytes()) == engine, 22)
-        if up:
-            run("systemctl", "stop", room_name)
+        write(root / "members.json", json.dumps(users, separators=(",", ":")))
         write(file, json.dumps(config, separators=(",", ":")))
-        run("systemctl", "start", room_name)
+        if not path.exists():
+            path.parent.mkdir(mode=0o755, exist_ok=True)
+            write(path, body)
+            run("systemctl", "daemon-reload")
+            require(run("systemctl", "show", "-p", "DropInPaths", "--value", service).stdout.decode().strip()
+                    == str(path), 41)
+        run("systemctl", "restart", service)
         for _ in range(25):
             time.sleep(0.4)
             try:
                 stats(port)
-                require(active(room_name))
+                require(active(service))
                 break
             except (OSError, http.client.HTTPException):
                 pass
         else:
-            run("systemctl", "stop", room_name)
             raise RuntimeError()
+        write(root / "room.applied", digest(file.read_bytes()))
     for u in users:
-        u["applied"] = allowed(u)
+        u["applied"] = u["key"] in keys
 
 
 def change(users, req):
@@ -283,10 +329,8 @@ def change(users, req):
         room, slot = "", 0
         if kind == "rtc":
             room = req["room"]
-            require(re.fullmatch("[a-f0-9]{64}", key) and not req["psk"], 39)
-            require(re.fullmatch("[a-zA-Z0-9_-]{3,160}", room) and
-                    (not users or room == users[0]["room"]) and
-                    room != json.loads((root / "config").read_bytes())["room"]["id"], 42)
+            require(not req["psk"] and re.fullmatch("[a-zA-Z0-9_-]{3,160}", room), 39)
+            meeting_config([*users, dict(key=key, room=room)])
         else:
             decode(key)
             decode(req["psk"])
@@ -316,12 +360,21 @@ def reply(users):
     print(json.dumps([{k: u[k] for k in fields} for u in users], separators=(",", ":")))
 
 
-def sync(request):
+def sync(request, reset=False):
     file = root / "members.json"
     with (root / "access.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         users = json.loads(file.read_bytes()) if file.exists() else []
         online = active(unit + ".service")
+        failed = root / "meter.failed"
+        if reset or kind == "rtc" and not users and not request:
+            require(kind == "rtc", 25)
+            reset_room()
+            for u in users:
+                u["applied"] = False
+            if users:
+                write(file, json.dumps(users, separators=(",", ":")))
+            return
         if request:
             require(online or request["op"] == "update" and not request["enabled"], 24)
             change(users, request)
@@ -329,14 +382,26 @@ def sync(request):
                 u["applied"] = False
             # Persist desired state first so a cancelled SSH command can be reconciled.
             write(file, json.dumps(users, separators=(",", ":")))
+            if kind == "rtc" and failed.exists():
+                failed.unlink()
         if users:
-            if not online:
-                if kind == "rtc" and active(room_name):
-                    run("systemctl", "stop", room_name)
+            if not online or kind == "rtc" and failed.exists():
+                if kind == "rtc":
+                    reset_room()
                 for u in users:
                     u["applied"] = False
             elif kind == "rtc":
-                meeting(users)
+                try:
+                    meeting(users)
+                except (Exception, SystemExit):
+                    # Preserve the owner's access, fail closed for billed users.
+                    # Do not keep restarting a broken meeting every five seconds.
+                    write(failed, "1")
+                    for u in users:
+                        u["applied"] = False
+                    write(file, json.dumps(users, separators=(",", ":")))
+                    reset_room("restart")
+                    raise
             else:
                 wire(users)
             write(file, json.dumps(users, separators=(",", ":")))
@@ -345,7 +410,7 @@ def sync(request):
 
 
 def main():
-    global unit, owner, root, kind, engine, watch_name, room_name
+    global unit, owner, root, kind, engine, watch_name
     os.umask(0o077)
     unit, owner, kind, engine = sys.argv[1:5]
     require(re.fullmatch("zv[0-9a-f]{13}", unit) and re.fullmatch("[0-9a-f]{32}", owner)
@@ -355,12 +420,20 @@ def main():
     require(not root.is_symlink() and root.stat().st_uid == 0 and root.stat().st_mode & 0o777 == 0o700
             and (root / "owner").read_text().strip() == owner, 25)
     watch_name = "zv-access-" + unit + ".service"
-    room_name = "zv-room-" + unit + ".service"
     require((kind == "rtc") == (not (root / "network").exists()), 25)
+    if sys.argv[5:] == ["reset"]:
+        sync(None, reset=True)
+        return
     if sys.argv[5:] == ["watch"]:
         while True:
             sync(None)
             time.sleep(5)
+    existing = root / "access.py"
+    if existing.exists():
+        require(not existing.is_symlink() and existing.is_file() and existing.stat().st_uid == 0
+                and not existing.stat().st_mode & 0o022, 41)
+        if digest(existing.read_bytes()) == LEGACY:
+            os.execv("/usr/bin/python3", ["/usr/bin/python3", "-I", str(existing), *sys.argv[1:]])
     request = json.loads(sys.stdin.buffer.read(8192))
     require(request["op"] in ("list", "create", "update"), 39)
     if request["op"] == "list":

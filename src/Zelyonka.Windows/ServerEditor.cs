@@ -74,8 +74,12 @@ internal sealed partial class MainWindow
             throw new ClientException("Служба не привязана к этому профилю.");
         if (action == HostAction.ReplaceMeeting && (p.PendingInstall || p.PendingMeeting != null))
             throw new ClientException("Проверьте статус службы перед сменой встречи.");
-        if (action == HostAction.ReplaceMeeting && Data.Users.Any(u => u.Parent == p.Id && u.Room == p.Rtc?.Room))
-            throw new ClientException("Эта комната уже отведена пользователям VPS.");
+        if (action == HostAction.ReplaceMeeting && p.Rtc is { } next)
+        {
+            var originalRoom = Data.Profiles.Single(item => item.Id == p.Id).Rtc!.Room;
+            if (Data.Users.Any(u => u.Parent == p.Id && u.ConflictsWithMeeting(originalRoom, next)))
+                throw new ClientException("Сохраните общую встречу и отдельный ключ владельца. Для другой комнаты установите новую службу.");
+        }
         var host = Data.Servers.SingleOrDefault(x => x.Id == p.ServerId) ?? throw new ClientException("Не найден выбранный VPS.");
         Keep(() => HostForm(host, null, p, action));
     }
