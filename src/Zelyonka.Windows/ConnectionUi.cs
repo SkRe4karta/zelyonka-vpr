@@ -126,6 +126,7 @@ internal sealed partial class MainWindow
     {
         if (lifetime.IsCancellationRequested)
             return;
+        SchedulePulse();
         var state = session.Status;
         var status = state.Caption;
         Log(status + (state.Error != null ? " · " + state.Error : ""));
@@ -144,11 +145,24 @@ internal sealed partial class MainWindow
         if (state.Stage == ConnectionStage.Failed && !IsVisible)
             Reveal();
     }
+    // The flyout runs its own timer only while open. No adapter sampling or
+    // per-second polling is needed when the dashboard cannot be seen.
+    private void SchedulePulse()
+    {
+        bool live = IsVisible && WindowState != WindowState.Minimized &&
+            session.Status.Stage == ConnectionStage.Running;
+        int seconds = live ? 1 : Data.Subscriptions.Any(source => source.AutoUpdate) ? 15 : 60;
+        var interval = TimeSpan.FromSeconds(seconds);
+        if (pulse.Interval != interval) pulse.Interval = interval;
+    }
+
     private void Tick()
     {
+        SchedulePulse();
         MaybeUpdate();
         var state = session.Status;
-        if (state.Stage != ConnectionStage.Running || state.Since is not { } since || counters == null || !counters.IsVisible)
+        if (!IsVisible || WindowState == WindowState.Minimized || state.Stage != ConnectionStage.Running ||
+            state.Since is not { } since || counters == null || !counters.IsVisible)
             return;
         var elapsed = DateTimeOffset.UtcNow - since;
         if (elapsed < TimeSpan.Zero)
