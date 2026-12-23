@@ -354,6 +354,19 @@ public sealed class Profile
 
 public sealed class Subscription
 {
+    // A user label such as "VPN: 東京" is not a URI. If a link was pasted into
+    // the label, identify the subscription by the actual site, never its path.
+    [JsonIgnore]
+    public string DisplayName
+    {
+        get
+        {
+            if (!string.IsNullOrWhiteSpace(Name) && !Name.Contains("://", StringComparison.Ordinal)) return Name;
+            return Uri.TryCreate(Url, UriKind.Absolute, out var address) && address.Scheme == "https" && address.Host.Length != 0
+                ? address.IdnHost : "Подписка";
+        }
+    }
+
     // Keep approval on the feed. A rotated or newly added node inherits it
     // without modifying the user's per-profile DNS and rule overrides.
     public PolicyProposal? Policy { get; set; }

@@ -10,7 +10,7 @@ using Zelyonka.Windows;
 namespace Zelyonka.UiChecks;
 
 // Use the actual WPF resources, but never start the app, acquire a vault or present a window.
-internal static class Program
+internal static partial class Program
 {
     private sealed record Scene(string Name, int Width, int Height, int Tab, Theme Theme,
         Action<MainWindow>? Show = null, bool Empty = false, bool Demo = true, Action<ClientState>? Prepare = null);
@@ -50,6 +50,7 @@ internal static class Program
 
     private static IEnumerable<Scene> Scenes()
     {
+        foreach (var scene in LabelCases()) yield return scene;
         yield return new("first", 408, 536, 0, Theme.Dark, Empty: true, Demo: false);
         yield return new("first-wide", 1120, 810, 0, Theme.Light, Empty: true, Demo: false);
         yield return new("wire", 700, 536, 1, Theme.Light);
@@ -165,6 +166,7 @@ internal static class Program
             root.Measure(bounds.Size);
             root.Arrange(bounds);
             root.UpdateLayout();
+            VerifyLabelCase(root, scene.Name);
             ControlChecks.VerifyControls(root, scene.Name);
             // Layout rounding can move each edge by half a physical pixel.
             if (VisualTreeHelper.GetDpi(root).DpiScaleX != scale ||

@@ -135,8 +135,8 @@ public static class SubscriptionPolicy
             foreach (var group in offer.Items.Where(r => r.Kind == RuleKind.DomainTree && r.Enabled).GroupBy(r => r.Action))
             {
                 var action = group.Key switch { PathChoice.Block => "Блокировка", PathChoice.Direct => "Напрямую", _ => "VPN" };
-                string title = offer.Title != null ? " · " + offer.Title : "";
-                yield return ($"{feed.Name} · {status}{title} · {action}",
+                string title = offer.DisplayTitle is { } name ? " · " + name : "";
+                yield return ($"{feed.DisplayName} · {status}{title} · {action}",
                     group.Select(r => r.Value).Distinct(StringComparer.OrdinalIgnoreCase).ToArray());
             }
         }

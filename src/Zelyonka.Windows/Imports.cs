@@ -103,7 +103,7 @@ internal sealed partial class MainWindow
             var existing = Data.Subscriptions.FirstOrDefault(x => x.Url == uri.AbsoluteUri);
             if (existing != null)
             {
-                Confirm("Подписка уже добавлена", "Обновить «" + existing.Name + "» с её текущими настройками?", "Обновить", () => Fetch(existing));
+                Confirm("Подписка уже добавлена", "Обновить «" + existing.DisplayName + "» с её текущими настройками?", "Обновить", () => Fetch(existing));
                 return;
             }
             var sub = new Subscription
@@ -341,7 +341,7 @@ internal sealed partial class MainWindow
     private FrameworkElement EditSource(Guid id)
     {
         var sub = Data.Copy(Data.Subscriptions.Single(s => s.Id == id));
-        var title = Box(sub.Name);
+        var title = Box(sub.DisplayName);
         var url = Secret(sub.Url, 8192);
         var auto = Switch("Автообновление", sub.AutoUpdate);
         var delay = Box(sub.RefreshHours.ToString(), 3);
@@ -354,7 +354,7 @@ internal sealed partial class MainWindow
             auto, Gap(13), Field("Период обновления, ч", delay, "Обновляется, когда открыт клиент и нет активного сеанса." +
                 (sub.SuggestedRefreshHours is { } h ? $" Провайдер рекомендует интервал {h} ч." : "")),
             Field("Фильтр названий", filter), AgentChoice(agent),
-            sub.Policy == null ? null : Row(sub.Policy.Title ?? "Маршрутизация подписки",
+            sub.Policy == null ? null : Row(sub.Policy.DisplayTitle ?? "Маршрутизация подписки",
                 sub.PolicyEnabled ? "Правила и DNS · включено" : "Правила и DNS · выключено",
                 () => Push(() => SourcePolicy(id)), "routes", "line"),
             sub.PendingPolicy == null ? null : Row("Рассмотреть изменения", "DNS и правила от поставщика", () => Push(() => ReviewPolicy(id)), "routes", "selected"),
@@ -362,7 +362,8 @@ internal sealed partial class MainWindow
             Caption("Управление"), ActionButton("Удалить подписку", () => RemoveSource(id), "remove", "danger"));
         void SaveSource(bool refresh)
         {
-            sub.Name = Validate.Text(title.Text, "Название");
+            if (title.Text != sub.DisplayName)
+                sub.Name = Validate.Text(title.Text, "Название");
             string newUrl = Subscriptions.CheckUrl(url.Password).AbsoluteUri;
             if (Data.Subscriptions.Any(s => s.Id != id && s.Url == newUrl))
                 throw new ClientException("Подписка с этой ссылкой уже есть.");
@@ -427,8 +428,8 @@ internal sealed partial class MainWindow
         if (source.Policy is not { } policy)
             return ReviewPolicy(id);
         bool enabled = source.PolicyEnabled;
-        var fields = V(Caption(policy.Title ?? "Маршрутизация подписки"),
-            Detail(source.Name + (enabled ? " · Включено" : " · Выключено") +
+        var fields = V(Caption(policy.DisplayTitle ?? "Маршрутизация подписки"),
+            Detail(source.DisplayName + (enabled ? " · Включено" : " · Выключено") +
                 (source.PolicyAccepted is { } time ? $" · Принято {time.ToLocalTime():dd.MM.yyyy HH:mm}" : "")),
             Gap(12), Note("Для всех узлов этой подписки. Личные правила и DNS профиля имеют приоритет.", "lock"),
             source.PendingPolicy == null ? null : Row("Рассмотреть изменения", "Есть обновление от поставщика",
@@ -466,7 +467,7 @@ internal sealed partial class MainWindow
 
     private ApprovalPane PolicyChoices(StackPanel form, List<PolicyProposal> offers, Func<IEnumerable<Profile>> targets, bool subscription = false)
     {
-        var option = Select(0, offers.Select((item, i) => item.Title ?? "Предложение " + (i + 1)).ToArray());
+        var option = Select(0, offers.Select((item, i) => item.DisplayTitle ?? "Предложение " + (i + 1)).ToArray());
         var summary = Detail("");
         var changes = Detail("", "Ink");
         var dns = Switch("Изменить обычные DNS-серверы", false);
@@ -493,7 +494,7 @@ internal sealed partial class MainWindow
         }
         option.SelectionChanged += (_, _) => Changed();
         Changed();
-        form.AddViews(Gap(14), Caption(offers.Count == 1 && offers[0].Title is { } title ? title : "Предложенные настройки"),
+        form.AddViews(Gap(14), Caption(offers.Count == 1 && offers[0].DisplayTitle is { } title ? title : "Предложенные настройки"),
             offers.Count > 1 ? option : null, Gap(8), Card(summary), Gap(12),
             Caption("Что изменится"), changes, Gap(10),
             Detail(subscription ? "Личные правила и DNS профиля имеют приоритет." : "Правила добавляются в конец списка профиля."), Gap(10),
@@ -508,7 +509,7 @@ internal sealed partial class MainWindow
             return Editor("Проверка изменений", Note("Все предложения рассмотрены."));
         var offers = JsonSerializer.Deserialize<List<PolicyProposal>>(source.PendingPolicy)!;
         var affected = Data.Profiles.Where(x => x.SubscriptionId == id && !x.Archived).ToArray();
-        var form = V(Note($"{source.Name} · Узлов — {affected.Length}. Только для этой подписки, включая новые узлы.", "lock", "Accent", "Tint"),
+        var form = V(Note($"{source.DisplayName} · Узлов — {affected.Length}. Только для этой подписки, включая новые узлы.", "lock", "Accent", "Tint"),
             source.Policy == null ? null : Detail("При одобрении новый набор заменит прежние правила и DNS подписки."));
         var pane = PolicyChoices(form, offers, () => affected, subscription: true);
         void Apply(bool yes)
