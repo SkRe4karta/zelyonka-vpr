@@ -15,10 +15,11 @@ static partial class Checks
     {
         using var locked = new FileStream(fixture, FileMode.Open, FileAccess.Read, FileShare.Read);
         if (locked.Length > 64 * 1024 * 1024 ||
-            Convert.ToHexString(SHA256.HashData(locked)) != "387EEBA0776E50FCAE26B9015AAD917D1421F8EA2E0647B22854490AFC8D0D70")
+            Convert.ToHexString(SHA256.HashData(locked)) != "529554DB02CF8DBD4A460B9DD996D885137F4FDE3DBAF8BF018C15DDC5417C1C")
             throw new ClientException("Unexpected HTTPS fixture. Rebuild with the pinned Go toolchain.");
         // Every protocol must release the same addresses for its successor.
-        using var lab = new TransferLab();
+        bool recovery = Environment.GetEnvironmentVariable("ZV_MATRIX_RECOVERY") == "1";
+        using var lab = new TransferLab(recovery);
         foreach (var test in MatrixCase.All())
         {
             Check($"{test.Name} | validation, HTTPS via SOCKS5 + HTTP CONNECT, auth, disconnect, restart", () =>
@@ -27,21 +28,27 @@ static partial class Checks
                 lab.Exercise(kit, pair, fixture).GetAwaiter().GetResult();
             });
         }
+        if (recovery) lab.CheckDecoy().GetAwaiter().GetResult();
     }
 
     sealed record Pair(string ClientCore, string ClientConfig, string? ServerCore, string ServerConfig, bool UdpPeer);
 
     // All endpoints are synthetic. Proxy, peer and origin bind only on loopback.
-    // Proxy transports request a reserved port with NO listener. Only their
-    // peer can redirect to the actual ephemeral HTTPS origin. WireGuard peers
-    // instead capture TCP inside the in-memory stack on the server side.
-    sealed class TransferLab : IDisposable
+    // The local decoy never answers. Any unprotected access, including a
+    // connection that did not finish its TLS handshake, fails the case.
+    // WireGuard transports use only a virtual address inside the peer stack.
+    sealed partial class TransferLab : IDisposable
     {
         public const string ServerName = "fixture.test";
         const string VirtualPeer = "10.77.0.1";
         readonly ECDsa key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
         readonly X509Certificate2 certificate;
-        readonly Socket reserved = new(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+        readonly Socket directTcp = ReservePort();
+        readonly UdpClient directUdp;
+        readonly Task tcpHit;
+        readonly Task udpHit;
+        int unexpectedDial;
+        readonly bool recovery;
         readonly IPGlobalProperties net = IPGlobalProperties.GetIPGlobalProperties();
         bool virtualDestination;
         public int OriginPort { get; }
@@ -50,8 +57,9 @@ static partial class Checks
         public string KeyPem => key.ExportPkcs8PrivateKeyPem();
         public Preferences Settings { get; }
 
-        public TransferLab()
+        public TransferLab(bool recovery)
         {
+            this.recovery = recovery;
             var subject = new SubjectAlternativeNameBuilder();
             subject.AddDnsName(ServerName);
             subject.AddIpAddress(IPAddress.Loopback);
@@ -61,7 +69,10 @@ static partial class Checks
             certificate = req.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-2), DateTimeOffset.UtcNow.AddHours(1));
             using var origin = ReservePort();
             OriginPort = ((IPEndPoint)origin.LocalEndPoint!).Port;
-            reserved.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+            directTcp.Listen(32);
+            directUdp = new UdpClient((IPEndPoint)directTcp.LocalEndPoint!);
+            tcpHit = WatchTcp();
+            udpHit = WatchUdp();
             using var peer = ReservePort();
             using var proxy = ReservePort();
             PeerPort = ((IPEndPoint)peer.LocalEndPoint!).Port;
@@ -91,7 +102,8 @@ static partial class Checks
 
         public void Dispose()
         {
-            reserved.Dispose();
+            directUdp.Dispose();
+            directTcp.Dispose();
             certificate.Dispose();
             key.Dispose();
         }
@@ -99,6 +111,8 @@ static partial class Checks
         public JsonNode BuildClient(Profile profile)
         {
             profile.Access = AccessMode.LocalProxy;
+            virtualDestination = profile.Engine is Engine.WireGuard or Engine.AmneziaWG;
+            Settings.ProxyUdp = recovery && virtualDestination;
             string payload = profile.Payload;
             try
             {
@@ -117,15 +131,20 @@ static partial class Checks
             Expect(inbound["listen"]!.GetValue<string>() == "127.0.0.1" && inbound["protocol"]!.GetValue<string>() == "socks");
             var outbound = client["outbounds"]![0]!;
             Expect(outbound["tag"]!.GetValue<string>() == "vpn");
-            virtualDestination = profile.Engine is Engine.WireGuard or Engine.AmneziaWG;
-            if (virtualDestination)
+            Expect(!client["routing"]!["rules"]!.AsArray().Any(r => r!["outboundTag"]?.ToString() == "direct"));
+            // Constrain the unused direct outbound to a monitored loopback
+            // port. A routing regression must not address an actual LAN host.
+            var direct = client["outbounds"]!.AsArray().Single(o => o!["tag"]?.ToString() == "direct")!;
+            var decoy = (IPEndPoint)directTcp.LocalEndPoint!;
+            direct["settings"] = JsonSerializer.SerializeToNode(new
             {
-                // This address exists exclusively in the userspace stack. Refuse
-                // to launch any generated direct route, even on a regression.
-                Expect(!client["routing"]!["rules"]!.AsArray().Any(r => r!["outboundTag"]?.ToString() == "direct"));
-                foreach (var other in client["outbounds"]!.AsArray().OfType<JsonObject>().Where(o => o["tag"]?.ToString() == "direct"))
-                    other["protocol"] = "blackhole";
-            }
+                redirect = decoy.ToString(),
+                finalRules = new object[]
+                {
+                    new { action = "allow", ip = new[] { "127.0.0.1/32" }, port = decoy.Port },
+                    new { action = "block" }
+                }
+            });
             if (outbound["streamSettings"]?["tlsSettings"] is JsonObject tls)
             {
                 tls["disableSystemRoot"] = true;
@@ -185,7 +204,12 @@ static partial class Checks
                 {
                     Credentials = new NetworkCredential(Settings.ProxyUser, password)
                 },
-                ConnectCallback = (ctx, ct) => ExitCheck.OpenBridge(ctx.DnsEndPoint, port, null, ct),
+                ConnectCallback = (ctx, ct) =>
+                {
+                    if (ctx.DnsEndPoint.Host != "127.0.0.1" || ctx.DnsEndPoint.Port != port)
+                        Interlocked.Exchange(ref unexpectedDial, 1);
+                    return ExitCheck.OpenBridge(ctx.DnsEndPoint, port, null, ct);
+                },
                 SslOptions = new()
                 {
                     CertificateChainPolicy = new()
@@ -197,7 +221,7 @@ static partial class Checks
                 }
             })
             {
-                BaseAddress = virtualDestination ? new Uri($"https://{VirtualPeer}:443/") : new Uri($"https://{reserved.LocalEndPoint}/"),
+                BaseAddress = virtualDestination ? new Uri($"https://{VirtualPeer}:443/") : new Uri($"https://{directTcp.LocalEndPoint}/"),
                 MaxResponseContentBufferSize = 1024 * 1024
             };
         }
@@ -276,14 +300,15 @@ static partial class Checks
 
         public async Task Exercise(CoreKit kit, Pair pair, string fixture)
         {
-            using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(25));
+            using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(recovery ? 85 : 25));
             var ct = limit.Token;
             var wire = pair.ServerCore == null;
             using var serverFile = pair.ServerCore == null ? null : kit.OpenVerified(pair.ServerCore);
             using var clientFile = kit.OpenVerified(pair.ClientCore);
             for (int cycle = 0; cycle < 2; cycle++)
             {
-                using var origin = await StartFixture(fixture, pair, cycle == 0 ? 3 : 1, ct);
+                int requests = cycle == 0 ? recovery && !wire ? 4 : 3 : 1;
+                using var origin = await StartFixture(fixture, pair, requests, ct);
                 Process? server = null;
                 try
                 {
@@ -296,13 +321,18 @@ static partial class Checks
                         {
                             await RequireFailure(NewKey(), ct);
                             await RoundTrip(http, ct, 131071, 65537, 4097);
+                            if (recovery && wire) await VerifyDatagrams(true, ct);
                             Expect(!(server ?? origin).HasExited && !proxy.HasExited);
                             if (server != null) await Stop(server, PeerPort, pair.UdpPeer);
                             else await CompleteFixture(origin);
                             await RequireFailure(Settings.ProxyPassword, ct);
-                            Expect(!proxy.HasExited);
+                            if (recovery && wire) await VerifyDatagrams(false, ct);
+                            RequireProtected(proxy);
+                            if (recovery)
+                                await RestorePeer(kit, pair, fixture, proxy, http, ct);
                         }
                         else await RoundTrip(http, ct, 32767);
+                        RequireProtected(proxy);
                     }
                     finally { await Stop(proxy, Settings.LocalPort, false); }
                     if (!wire || cycle != 0) await CompleteFixture(origin);
