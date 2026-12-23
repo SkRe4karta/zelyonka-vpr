@@ -52,12 +52,12 @@
         "resolved": "0.16.11",
         "contentHash": "OZfAVu88hl87BffQ+rlWCj/vLvAhhCK4QnFaoveeF/MY8SjHNSYBQ3qyUEWlPKNgBQGh1syXhCDg10vUnCsqkg=="
       },
-      "zelenoglasska": {
+      "Zelyonka-VPR": {
         "type": "Project",
         "dependencies": {
           "FlashCap": "[1.14.0, )",
           "ZXing.Net": "[0.16.11, )",
-          "Zelyonka.Core": "[0.2.5, )"
+          "Zelyonka.Core": "[1.0.0-rc.1, )"
         }
       },
       "zelyonka.core": {
