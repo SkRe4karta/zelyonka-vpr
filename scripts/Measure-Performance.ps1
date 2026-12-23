@@ -59,9 +59,16 @@ if ($Bundle) {
         Where-Object Name -In 'Zelyonka-VPR.exe', 'zelenoglasska.exe')
     if ($candidates.Count -ne 1) { throw 'Select the folder with exactly one application executable.' }
     $app = $candidates[0]
-    $bundleFiles = Get-ChildItem -LiteralPath $Bundle -Recurse -File
+    # A release folder can contain a second copy of the app in its ZIP and
+    # installer. Compare the unpacked files only, and the EXE plus cores alone.
+    $bundleFiles = Get-ChildItem -LiteralPath $Bundle -Recurse -File | Where-Object {
+        $_.Extension -ne '.zip' -and $_.Name -notlike 'Zelyonka-VPR-Setup-*.exe'
+    }
+    $coreFiles = Get-ChildItem -LiteralPath (Join-Path $Bundle 'cores') -Recurse -File
     $package = @{
         ExeSize = $app.Length
+        ProductVersion = $app.VersionInfo.ProductVersion
+        CoreSize = ($coreFiles | Measure-Object -Property Length -Sum).Sum
         FolderSize = ($bundleFiles | Measure-Object -Property Length -Sum).Sum
         ExeSha256 = (Get-FileHash -LiteralPath $app.FullName).Hash
     }
@@ -85,4 +92,6 @@ for ($run = 1; $run -le $Runs; ++$run) {
         Write-Output "PASS package loopback in $bundleMs ms."
     }
 }
+& (Join-Path $PSScriptRoot 'Get-PerformanceSummary.ps1') -Results $folder |
+    ConvertTo-Json | Set-Content -LiteralPath (Join-Path $folder 'summary.json') -Encoding utf8
 Write-Output "Results under $folder"
