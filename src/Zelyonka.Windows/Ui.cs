@@ -34,10 +34,11 @@ internal static class Ui
         void Set(string key, string day, string night) => Application.Current.Resources[key] = Paint(Dark ? night : day);
         Set("Ink", "#172428", "#F1F6F7");
         Set("Muted", "#526269", "#A9B6BF");
-        Set("Hint", "#5E6F76", "#92A3AE");
+        Set("Hint", "#5B6A72", "#9BABB6");
         Set("Surface", "#FFFFFF", "#14191E");
         Set("Panel", "#F6F9FA", "#10161B");
         Set("Line", "#DEE6E8", "#2B353D");
+        Set("InputLine", "#7D8D94", "#71828D");
         Set("Soft", "#F0F4F5", "#202830");
         Set("Raised", "#FAFCFC", "#192127");
         Set("Tint", "#E6F7F1", "#16332E");
@@ -45,9 +46,9 @@ internal static class Ui
         Set("Toggle", "#00815E", "#16876A");
         Set("Solid", "#007858", "#70EABC");
         Set("Over", "#FFFFFF", "#092C24");
-        Set("Disabled", "#879D9C", "#586973");
+        Set("Disabled", "#727D83", "#71828D");
         Set("Hover", "#008462", "#91F9D8");
-        Set("Ring", "#8FD5BF", "#337863");
+        Set("Ring", "#4C8976", "#448F7B");
         Set("Danger", "#AF293B", "#FF989C");
         Set("DangerTint", "#FFF0F1", "#432326");
         Set("Warn", "#875A10", "#F2CF88");
@@ -55,6 +56,18 @@ internal static class Ui
         Set("Overlay", "#65082019", "#A0000805");
         Set("Clear", "#00FFFFFF", "#00000000");
         Set("White", "#FFFFFF", "#FFFFFF");
+        if (SystemParameters.HighContrast)
+        {
+            void Use(SolidColorBrush brush, params string[] roles)
+            {
+                foreach (string role in roles) Application.Current.Resources[role] = brush;
+            }
+            Use(SystemColors.WindowBrush, "Panel", "Surface", "Soft", "Raised", "Tint", "WarnTint", "DangerTint", "White");
+            Use(SystemColors.WindowTextBrush, "Ink", "Muted", "Hint", "Accent", "Line", "InputLine", "Warn", "Danger",
+                "Ring", "Disabled", "Toggle");
+            Use(SystemColors.HighlightBrush, "Solid", "Hover");
+            Use(SystemColors.HighlightTextBrush, "Over");
+        }
     }
 
     internal static T MarginOf<T>(this T view, double x, double y = 0, double? r = null, double? b = null) where T : FrameworkElement
@@ -178,8 +191,9 @@ internal static class Ui
             _ => ("Soft", "Accent")
         };
         var b = new Button { Content = content, Style = (Style)Application.Current.Resources["Button"], Background = Ink(bg), Foreground = Ink(fg) };
-        if (style == "line")
+        if (style == "line" || SystemParameters.HighContrast && style is "danger" or "selected")
             b.BorderBrush = Ink("Line");
+        if (content is TextBlock text) AutomationProperties.SetName(b, text.Text);
         if (tip != null)
             b.Tip(tip);
         if (click != null)
@@ -197,7 +211,9 @@ internal static class Ui
             "ghost" => "Muted",
             _ => "Accent"
         };
-        var b = Btn(icon.Length == 0 ? caption : H(Icon(icon, 17, fg), Gap(8), Txt(caption, 13.4, fg, true)), action, style);
+        var b = Btn(icon.Length == 0 ? caption :
+            new DockPanel().AddViews(Icon(icon, 17, fg).MarginOf(0, 0, 8, 0), Txt(caption, 13.4, fg, true, true)),
+            action, style);
         AutomationProperties.SetName(b, caption);
         b.MinHeight = 40;
         return b;
@@ -219,6 +235,7 @@ internal static class Ui
         b.HorizontalContentAlignment = HorizontalAlignment.Stretch;
         b.Padding = new Thickness(11, 10, 11, 10);
         AutomationProperties.SetName(b, title);
+        if (!string.IsNullOrEmpty(desc)) AutomationProperties.SetHelpText(b, desc);
         return b;
     }
     internal static TextBox Box(string text = "", int max = 255, bool multiline = false)
@@ -264,6 +281,7 @@ internal static class Ui
     internal static StackPanel Field(string title, FrameworkElement view, string? hint = null)
     {
         AutomationProperties.SetName(view, title);
+        if (!string.IsNullOrEmpty(hint)) AutomationProperties.SetHelpText(view, hint);
         return V(Txt(title, 13.5, "Ink", true, true), Gap(6), view, hint == null ? null : Detail(hint).MarginOf(1, 5, 0, 0)).MarginOf(0, 0, 0, 14);
     }
     internal static Border Segments(string[] names, int selected, Action<int> change)
@@ -277,7 +295,11 @@ internal static class Ui
             b.Padding = new Thickness(4);
             b.MinHeight = 34;
             b.FontWeight = i == selected ? FontWeights.SemiBold : FontWeights.Normal;
-            if (i == selected) b.BorderBrush = Ink("Ring");
+            if (i == selected)
+            {
+                b.BorderBrush = Ink("Ring");
+                AutomationProperties.SetItemStatus(b, "Выбрано");
+            }
             AutomationProperties.SetName(b, names[i]);
             group.Children.Add(b);
         }

@@ -34,6 +34,11 @@ internal sealed class WaveField(string region = "", bool running = false, bool r
         double w = ActualWidth, h = ActualHeight;
         if (w < 1 || h < 1) return;
         var bounds = new Rect(0, 0, w, h);
+        if (SystemParameters.HighContrast)
+        {
+            dc.DrawRectangle(Ink("Panel"), null, bounds);
+            return;
+        }
         var mint = Ink("Solid").Color;
         var local = Hue(region);
         double phase = Phase(region) * 2.39996323;
