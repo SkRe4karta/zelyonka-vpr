@@ -61,7 +61,7 @@ try {
         }
     }
     Copy-Item -LiteralPath 'docs/licenses/SSH.NET.txt','docs/licenses/YamlDotNet.txt' -Destination $notices
-    Copy-Item -LiteralPath 'docs/START.md' -Destination $folder
+    Copy-Item -LiteralPath 'docs/START.md','docs/BETA.md' -Destination $folder
     foreach ($pattern in 'microsoft.netcore.app.runtime*LICENSE*','microsoft.windowsdesktop.app.runtime*LICENSE*','BouncyCastle*LICENSE*','Microsoft.Extensions.Logging*LICENSE*') {
         if (!(Get-ChildItem -LiteralPath $notices -File -Filter $pattern)) { throw "Missing $pattern" }
     }
