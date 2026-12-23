@@ -20,36 +20,44 @@ internal static class Loopback
     private static readonly byte[] Body = RandomNumberGenerator.GetBytes(64 * 1024);
     private static readonly byte[] Reply = Encoding.ASCII.GetBytes(
         $"HTTP/1.1 200 OK\r\nContent-Length: {Body.Length}\r\nConnection: close\r\n\r\n");
+    private static readonly byte[] KeepAlive = Encoding.ASCII.GetBytes(
+        $"HTTP/1.1 200 OK\r\nContent-Length: {Body.Length}\r\nConnection: keep-alive\r\n\r\n");
 
     // A localhost-only origin, serialized deliberately so no request can be
     // counted twice. Each response travels across an authenticated SOCKS socket.
-    private static async Task Serve(TcpListener target, CancellationToken ct)
+    private static async Task Serve(TcpListener target, int count, CancellationToken ct)
     {
         using var remote = await target.AcceptTcpClientAsync(ct);
         using var stream = remote.GetStream();
         using var reader = new StreamReader(stream, Encoding.ASCII, false, 2048, true);
-        Require((await reader.ReadLineAsync(ct))?.StartsWith("GET /fixture ", StringComparison.Ordinal) == true, "method");
-        for (int i = 0; i < 32; ++i)
+        for (int request = 0; request < count; ++request)
         {
-            string? line = await reader.ReadLineAsync(ct);
-            Require(line != null && !line.StartsWith("Proxy-Authorization:", StringComparison.OrdinalIgnoreCase), "header");
-            if (line!.Length != 0) continue;
-            await stream.WriteAsync(Reply, ct);
+            Require((await reader.ReadLineAsync(ct))?.StartsWith("GET /fixture ", StringComparison.Ordinal) == true, "method");
+            for (int i = 0; ; ++i)
+            {
+                if (i == 32) throw new InvalidDataException();
+                string? line = await reader.ReadLineAsync(ct);
+                Require(line != null && !line.StartsWith("Proxy-Authorization:", StringComparison.OrdinalIgnoreCase), "header");
+                if (line!.Length == 0) break;
+            }
+            await stream.WriteAsync(request == count - 1 ? Reply : KeepAlive, ct);
             await stream.WriteAsync(Body, ct);
-            return;
         }
-        throw new InvalidDataException();
     }
 
-    private static async Task Request(HttpClient client, TcpListener target, CancellationToken ct)
+    private static async Task Request(HttpClient client, TcpListener target, CancellationToken ct, int count = 1)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        deadline.CancelAfter(TimeSpan.FromSeconds(8));
-        var receive = Serve(target, deadline.Token);
+        deadline.CancelAfter(TimeSpan.FromSeconds(8 + count / 5));
+        var receive = Serve(target, count, deadline.Token);
         try
         {
-            var response = await client.GetByteArrayAsync("fixture", deadline.Token);
-            Require(response.AsSpan().SequenceEqual(Body), "payload");
+            for (int i = 0; i < count; ++i)
+            {
+                if (i != 0) await Task.Delay(50, deadline.Token);
+                var response = await client.GetByteArrayAsync("fixture", deadline.Token);
+                Require(response.AsSpan().SequenceEqual(Body), "payload");
+            }
         }
         finally
         {
@@ -67,6 +75,10 @@ internal static class Loopback
             processes = 2,
             hostMiB = Rounded(self.WorkingSet64 / 1048576d),
             xrayMiB = Rounded(engine.WorkingSet64 / 1048576d),
+            managedHeapMiB = Rounded(GC.GetTotalMemory(false) / 1048576d),
+            hostPrivateMiB = Rounded(self.PrivateMemorySize64 / 1048576d),
+            xrayPrivateMiB = Rounded(engine.PrivateMemorySize64 / 1048576d),
+            generation2 = GC.CollectionCount(2),
             combinedPrivateMiB = Rounded((self.PrivateMemorySize64 + engine.PrivateMemorySize64) / 1048576d),
             handles = self.HandleCount + engine.HandleCount
         };
@@ -104,6 +116,8 @@ internal static class Loopback
         int received = 0;
         var milestones = new List<object>();
         double cpu = 0, actual = 0;
+        int batch = seconds >= 300 ? 100 : 1;
+        double? retainedBeforeMiB = null, retainedAfterMiB = null;
         int handlesBefore = self.HandleCount;
         int checkedExits = 0;
         var checks = new List<string>();
@@ -167,19 +181,26 @@ internal static class Loopback
                         using var supervision = CancellationTokenSource.CreateLinkedTokenSource(timeout.Token);
                         var supervise = Method<Func<Profile, CancellationToken, Func<bool, Task>?, Task>>(host, "Supervise");
                         var monitorTask = supervise(profile, supervision.Token, null);
+                        // Force collections only outside the timed long run to
+                        // distinguish retained memory from temporary allocations.
+                        if (batch > 1) retainedBeforeMiB = Rounded(GC.GetTotalMemory(true) / 1048576d);
                         TimeSpan begin = self.TotalProcessorTime + engine.TotalProcessorTime;
                         elapsed.Restart();
                         while (elapsed.Elapsed < TimeSpan.FromSeconds(seconds))
                         {
                             if (received % 100 == 0) milestones.Add(Footprint(self, engine));
-                            await Request(http, target, timeout.Token);
-                            ++received;
+                            // Reuse connections in a long soak. Thousands of
+                            // TIME_WAIT sockets would distort a live machine.
+                            int take = Math.Clamp((int)((seconds - elapsed.Elapsed.TotalSeconds) * 16), 1, batch);
+                            await Request(http, target, timeout.Token, take);
+                            received += take;
                             // Fixed cadence avoids unbounded load and ephemeral port exhaustion.
                             await Task.Delay(50, timeout.Token);
                         }
                         actual = Rounded(elapsed.Elapsed.TotalSeconds);
                         cpu = Rounded((self.TotalProcessorTime + engine.TotalProcessorTime - begin).TotalSeconds * 100 / actual);
                         milestones.Add(Footprint(self, engine));
+                        if (batch > 1) retainedAfterMiB = Rounded(GC.GetTotalMemory(true) / 1048576d);
                         await supervision.CancelAsync();
                         try { await monitorTask; throw new InvalidDataException("supervision returned unexpectedly"); }
                         catch (OperationCanceledException) when (!timeout.IsCancellationRequested) { }
@@ -210,6 +231,7 @@ internal static class Loopback
         {
             rounds, checkedExits, exits, checks, connectMs = connections, launchMs = launches, closeMs = releases,
             requests = received, duration = actual, MiB = Rounded(received * Body.Length / 1048576d),
+            batch, retainedBeforeMiB, retainedAfterMiB,
             oneCpuPercent = cpu, handlesBefore, handlesAfter = self.HandleCount, milestones
         };
     }

@@ -177,11 +177,15 @@ internal static class Program
             Render(window);
             Require(!state.Subscriptions.Any(s => s.AutoUpdate), "automatic updates must stay disabled");
             pulse.Stop();
+            stage = "regression";
+            var tests = Regression.Check();
+            if (idleSeconds >= 3)
+                Require(ticks is > 0 && ticks <= 1 + idleSeconds / 60, "excess idle ticks");
             app.Shutdown();
             var summary = new
             {
                 source = typeof(App).Assembly.GetName().Version!.ToString(), coldMs, firstRenderMs,
-                idle, transfer, known, chunked, clone, validate, refresh
+                idle, transfer, known, chunked, clone, validate, refresh, tests
             };
             File.WriteAllText(Path.Combine(folder, "results.json"),
                 JsonSerializer.Serialize(summary, new JsonSerializerOptions { WriteIndented = true }));
