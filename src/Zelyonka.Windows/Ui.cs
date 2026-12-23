@@ -280,9 +280,23 @@ internal static class Ui
     }
     internal static StackPanel Field(string title, FrameworkElement view, string? hint = null)
     {
-        AutomationProperties.SetName(view, title);
-        if (!string.IsNullOrEmpty(hint)) AutomationProperties.SetHelpText(view, hint);
-        return V(Txt(title, 13.5, "Ink", true, true), Gap(6), view, hint == null ? null : Detail(hint).MarginOf(1, 5, 0, 0)).MarginOf(0, 0, 0, 14);
+        // Privacy covers and the trailing browse / regenerate buttons wrap the actual editor.
+        // Label the focusable field, never the outer panel or the current input value.
+        static FrameworkElement? Editor(UIElement element)
+        {
+            if (element is TextBox or PasswordBox or ComboBox) return (FrameworkElement)element;
+            if (element is Panel panel)
+                foreach (UIElement child in panel.Children)
+                    if (Editor(child) is { } editor) return editor;
+            if (element is Border { Child: { } inner }) return Editor(inner);
+            return null;
+        }
+        var target = Editor(view) ?? view;
+        var label = Txt(title, 13.5, "Ink", true, true);
+        AutomationProperties.SetName(target, title);
+        AutomationProperties.SetLabeledBy(target, label);
+        if (!string.IsNullOrEmpty(hint)) AutomationProperties.SetHelpText(target, hint);
+        return V(label, Gap(6), view, hint == null ? null : Detail(hint).MarginOf(1, 5, 0, 0)).MarginOf(0, 0, 0, 14);
     }
     internal static Border Segments(string[] names, int selected, Action<int> change)
     {

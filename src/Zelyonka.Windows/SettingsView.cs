@@ -153,6 +153,7 @@ internal sealed partial class MainWindow
                 {
                     case 0:
                         var provider = Select((int)Pref.DefaultService, ProviderLabels);
+                        AutomationProperties.SetName(provider, "Сервис видеосвязи");
                         provider.SelectionChanged += (_, _) => { Pref.DefaultService = (ServiceKind)provider.SelectedIndex; Save(); };
                         view.AddViews(Card(V(Txt("Сервис видеосвязи", 14, "Accent", true), Gap(10), provider, Gap(8),
                             Detail("Вставьте ссылку участника или ID встречи. Для новой встречи откройте Телемост и скопируйте ссылку.")), "Tint", 13, 14),
@@ -166,7 +167,7 @@ internal sealed partial class MainWindow
                         break;
                     case 1:
                         view.AddViews(Row("Добавить Xray", "Ссылка, JSON, Base64 или файл", () => AddProfile(0), "plus", "selected"),
-                        Gap(6), Row("Подписки", Data.Subscriptions.Count + " источников", () => OpenSettings(2), "link"));
+                        Gap(6), Row("Подписки", "Источников · " + Data.Subscriptions.Count, () => OpenSettings(2), "link"));
                         break;
                     default:
                         view.AddViews(Row("Установить на VPS", "Мастер установки через SSH", () => NewWire(engine), "node", "selected"), Gap(6),
@@ -394,6 +395,7 @@ internal sealed partial class MainWindow
         if (Pref.UpstreamInterface != "auto" && !names.Contains(Pref.UpstreamInterface))
             names.Add(Pref.UpstreamInterface);
         var picker = Select(names.IndexOf(Pref.UpstreamInterface) + 1, ["Автоматически", .. names]);
+        AutomationProperties.SetName(picker, "Внешний интерфейс");
         void Apply()
         {
             Pref.UpstreamInterface = picker.SelectedIndex == 0 ? "auto" : Validate.Text(names[picker.SelectedIndex - 1], "Интерфейс", 128);
@@ -554,7 +556,9 @@ internal sealed partial class MainWindow
     private Button Setting(string caption, string value, Action change)
     {
         var b = Btn(Between(Txt(caption, 13.8, "Ink", true, true),
-            H(Txt(value, 12.4, "Muted").Limit(Wide ? 192 : 138), Gap(8), Icon("next", 14, "Muted"))), change, "bare");
+            H(Txt(value, 12.4, "Muted").Limit(Wide ? 192 : 138).Tip(value), Gap(8), Icon("next", 14, "Muted"))), change, "bare");
+        AutomationProperties.SetName(b, caption);
+        AutomationProperties.SetHelpText(b, value);
         b.HorizontalContentAlignment = HorizontalAlignment.Stretch;
         b.Padding = new Thickness(1, 11, 1, 11);
         return b;
@@ -564,6 +568,8 @@ internal sealed partial class MainWindow
     private void Prompt(string title, string current, string hint, Action<string> apply)
     {
         var box = Box(current, 500);
+        AutomationProperties.SetName(box, title);
+        AutomationProperties.SetHelpText(box, hint);
         void Yes()
         {
             apply(box.Text.Trim());
@@ -573,7 +579,7 @@ internal sealed partial class MainWindow
         }
         PopUp(V(Caption(title), box, Gap(8), Detail(hint), Gap(14),
             Pair(ActionButton("Отмена", Dismiss, style: "soft"), ActionButton("Сохранить", () => Safe(Yes)))));
-        box.Focus();
+        if (IsActive) box.Focus();
         box.SelectAll();
     }
 }
