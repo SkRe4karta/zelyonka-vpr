@@ -90,6 +90,7 @@ internal sealed partial class MainWindow
         }
         PopUp(V(Caption("Сканировать QR-код"),
             Row("Область экрана", "Выделите код мышью. Esc — отмена.", () => Safe(FromScreen), "monitor", "line"), Gap(7),
+            Row("Камера", "Выбрать устройство и включить сканирование", () => Safe(() => { Dismiss(); ScanCamera(accept); }), "qr", "line"), Gap(7),
             Row("Из буфера обмена", "Снимок экрана или картинка", () => Safe(FromClipboard), "clipboard", "line"), Gap(7),
             Row("Из изображения", "PNG, JPEG или BMP", () => Safe(FromImage), "file", "line"), Gap(12),
             Detail("Распознавание на устройстве. Проверьте конфигурацию перед добавлением."), Gap(12),
