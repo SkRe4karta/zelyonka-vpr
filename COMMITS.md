@@ -1,4 +1,13 @@
-# Коммиты zelenoglasska 1.0.0-rc.2
+# Коммиты zelenoglasska 1.0.0-rc.3
+
+Предыдущий выпуск — `v1.0.0-rc.2` на `dc9c1c8`. Текущая ветка — `feature/olcrtc-developer-mode`. Клиент собран из `b5dc677`. Следующий коммит содержит только документацию.
+
+| Дата | Коммит | Автор | Изменение |
+|---|---|---|---|
+| 2026-12-23 | f7cde63 | SkRe4karta | Limit all olcRTC surfaces and startup paths to developer tools and offline demo |
+| 2026-12-23 | b5dc677 | SkRe4karta | Exercise hidden meeting restores, developer navigation, tray and VPS visibility for RC3 |
+
+## Коммиты zelenoglasska 1.0.0-rc.2
 
 Предыдущий кандидат помечен локальным тегом `v1.0.0-rc.1` на `6968903`. Ниже перечислены последующие изменения до коммита с этим перечнем. Исходники Windows-клиента и служб в проверенном EXE соответствуют `242f1ca`. Следующие коммиты затрагивают только средства тестирования и документацию.
 
