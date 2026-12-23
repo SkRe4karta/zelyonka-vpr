@@ -84,6 +84,76 @@ internal static class Loopback
         };
     }
 
+    private static string Config(LocalBridge proxy, int targetPort) => JsonSerializer.Serialize(new
+    {
+        log = new { loglevel = "none" },
+        inbounds = new[] { new { listen = "127.0.0.1", port = proxy.Port, protocol = "socks",
+            settings = new { auth = "password", udp = false, accounts = new[] { new { user = proxy.User, pass = proxy.Password } } } } },
+        outbounds = new[] { new { protocol = "freedom", settings = new { redirect = "127.0.0.1:" + targetPort } } }
+    });
+
+    // Outside timed measurements, exercise cancellation with a live worker and
+    // loss of either listener in a multi-worker job. Only this fixture's own
+    // hidden processes can receive an interrupt. No adapter is created.
+    private static async Task CheckFailures(CoreKit kit, Profile profile, int targetPort,
+        Func<LocalBridge> free, List<string> checks, CancellationToken token)
+    {
+        var type = Desktop("TransportHost");
+        var workers = type.GetField("children", Instance)!;
+        var interrupt = type.GetMethod("InterruptOnlyThisConsole", System.Reflection.BindingFlags.NonPublic |
+            System.Reflection.BindingFlags.Static)!.CreateDelegate<Func<Process, bool>>();
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
+        limit.CancelAfter(TimeSpan.FromSeconds(30));
+        try
+        {
+            await kit.ValidateAsync(Engine.Xray, "{", new CancellationToken(true));
+            throw new InvalidDataException("pre-canceled validation");
+        }
+        catch (OperationCanceledException) { checks.Add("pre-canceled validation"); }
+        try
+        {
+            await kit.ValidateAsync(Engine.Xray, "{", limit.Token);
+            throw new InvalidDataException("invalid JSON accepted");
+        }
+        catch (ClientException) { checks.Add("invalid JSON rejected"); }
+        var canceled = free();
+        await using (var host = (IAsyncDisposable)Construct(type, kit, null))
+        {
+            var ready = Method<Func<Func<bool>, TimeSpan, string, CancellationToken, bool, Task>>(host, "RequireReady");
+            try
+            {
+                await ready(() => false, TimeSpan.FromMilliseconds(35), "timeout", limit.Token, true);
+                throw new InvalidDataException("readiness timeout");
+            }
+            catch (ClientException ex) when (ex.Message == "timeout") { checks.Add("readiness timeout"); }
+            var start = Method<Func<Profile, string, int, CancellationToken, AlternateTun?, Task>>(host, "StartXray");
+            using var cancel = CancellationTokenSource.CreateLinkedTokenSource(limit.Token);
+            var pending = start(profile, Config(canceled, targetPort), canceled.Port, cancel.Token, null);
+            Require(workers.GetValue(host) is List<Process> { Count: 1 }, "worker started");
+            await cancel.CancelAsync();
+            try { await pending; throw new InvalidDataException("canceled handshake"); }
+            catch (OperationCanceledException) when (!limit.IsCancellationRequested) { }
+        }
+        checks.Add("canceled handshake releases listener");
+
+        var first = free();
+        await using (var host = (IAsyncDisposable)Construct(type, kit, null))
+        {
+            var start = Method<Func<Profile, string, int, CancellationToken, AlternateTun?, Task>>(host, "StartXray");
+            await start(profile, Config(first, targetPort), first.Port, limit.Token, null);
+            var second = free();
+            await start(profile, Config(second, targetPort), second.Port, limit.Token, null);
+            var children = (List<Process>)workers.GetValue(host)!;
+            Require(children.Count == 2, "nested workers");
+            var watch = Method<Func<Profile, CancellationToken, Func<bool, Task>?, Task>>(host, "Supervise");
+            var monitored = watch(profile, limit.Token, null);
+            Require(interrupt(children[0]), "private interrupt");
+            try { await monitored; throw new InvalidDataException("missing worker not detected"); }
+            catch (ClientException) when (children[0].HasExited && !children[1].HasExited) { }
+        }
+        checks.Add("worker loss detected and sibling released");
+    }
+
     internal static async Task<object> Run(CoreKit kit, int seconds, int rounds)
     {
         using var self = Process.GetCurrentProcess();
@@ -115,6 +185,7 @@ internal static class Loopback
         var elapsed = new Stopwatch();
         int received = 0;
         var milestones = new List<object>();
+        var reconnectSamples = new List<object>();
         double cpu = 0, actual = 0;
         int batch = seconds >= 300 ? 100 : 1;
         double? retainedBeforeMiB = null, retainedAfterMiB = null;
@@ -132,13 +203,7 @@ internal static class Loopback
         for (int round = 0; round < rounds; ++round)
         {
             var proxy = FreeSocket();
-            string config = JsonSerializer.Serialize(new
-            {
-                log = new { loglevel = "none" },
-                inbounds = new[] { new { listen = "127.0.0.1", port = proxy.Port, protocol = "socks",
-                    settings = new { auth = "password", udp = false, accounts = new[] { new { user = proxy.User, pass = proxy.Password } } } } },
-                outbounds = new[] { new { protocol = "freedom", settings = new { redirect = "127.0.0.1:" + targetPort } } }
-            });
+            string config = Config(proxy, targetPort);
             using var http = new HttpClient(new SocketsHttpHandler
             {
                 UseProxy = true,
@@ -218,6 +283,13 @@ internal static class Loopback
                 ++checkedExits;
             }
             finally { monitor?.Dispose(); }
+            if (rounds >= 10 && (round + 1) % 10 == 0)
+            {
+                self.Refresh();
+                reconnectSamples.Add(new { completed = round + 1, handles = self.HandleCount,
+                    privateMiB = Rounded(self.PrivateMemorySize64 / 1048576d),
+                    managedMiB = Rounded(GC.GetTotalMemory(false) / 1048576d) });
+            }
         }
         if (rounds >= 3)
         {
@@ -226,13 +298,15 @@ internal static class Loopback
             Require(releases.Skip(1).Any(ms => ms < 3500), "repeated forced-shutdown timeout");
             checks.Add("repeated graceful shutdown");
         }
+        await CheckFailures(kit, profile, targetPort, FreeSocket, checks, timeout.Token);
+        Require(owner(targetPort, Environment.ProcessId), "origin listener intact");
         self.Refresh();
         return new
         {
             rounds, checkedExits, exits, checks, connectMs = connections, launchMs = launches, closeMs = releases,
             requests = received, duration = actual, MiB = Rounded(received * Body.Length / 1048576d),
             batch, retainedBeforeMiB, retainedAfterMiB,
-            oneCpuPercent = cpu, handlesBefore, handlesAfter = self.HandleCount, milestones
+            oneCpuPercent = cpu, handlesBefore, handlesAfter = self.HandleCount, milestones, reconnectSamples
         };
     }
 }
