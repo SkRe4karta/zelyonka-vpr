@@ -23,6 +23,7 @@ internal static class ControlChecks
     internal static void VerifyControls(FrameworkElement root, string scene)
     {
         var views = Elements(root).ToArray();
+        RenderChecks.VerifyLayout(root, views);
         if (scene is "proxy-system" or "proxy-local" or "running-short" or "stopping" or "setup" or "starting" or "repair")
         {
             var labels = views.OfType<TextBlock>().Select(t => t.Text).ToHashSet();
