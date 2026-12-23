@@ -223,6 +223,7 @@ internal sealed partial class MainWindow
     {
         var fields = V(Caption("Установить на VPS"),
             Row("AmneziaWG 3.1", "Расширенные параметры туннеля", "awg", Engine.AmneziaWG),
+            Awg20InstallRow(),
             Gap(8), Row("WireGuard", "Стандартная установка на Linux", "wg", Engine.WireGuard),
             Gap(16), Caption("Конфигурация"),
             Ui.Row("Открыть файл", ".conf или ZIP с несколькими профилями", () => ImportFile(1), "file", "line"), Gap(8),

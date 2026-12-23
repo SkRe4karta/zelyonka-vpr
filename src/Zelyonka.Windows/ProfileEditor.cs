@@ -609,8 +609,9 @@ internal sealed partial class MainWindow
             foreach (string k in new[]{"Jc","Jmin","Jmax","S1","S2","S3","S4","H1","H2","H3","H4","I1","I2","I3","I4","I5",
                 "HeaderProtectionKey","ContentPaddingAddition","RandomTrailers","DisableCookies","RekeyAfterTime","RekeyTimeout",
                 "RejectAfterTime","KeepaliveTimeout","MaxHandshakeAttempts"})
-                FieldFor(extra, cfg.Interface, k, k, k == "HeaderProtectionKey", p.Managed);
-            fields.AddViews(Advanced(extra, "AmneziaWG 3.1 · параметры протокола"));
+                if (p.Protocol != WireConfig.Awg20Protocol || WireConfig.Awg20Field(k))
+                    FieldFor(extra, cfg.Interface, k, k, k == "HeaderProtectionKey", p.Managed);
+            fields.AddViews(Advanced(extra, p.TypeLabel + " · параметры протокола"));
         }
         void Apply()
         {

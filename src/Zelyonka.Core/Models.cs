@@ -311,7 +311,7 @@ public sealed class Profile
     {
         Engine.Xray => Protocol == "hysteria" ? "Hysteria 2" : Protocol.ToUpperInvariant(),
         Engine.OlcRtc => Rtc?.ProviderLabel ?? "olcRTC",
-        Engine.AmneziaWG => "AmneziaWG 3.1",
+        Engine.AmneziaWG => Protocol == WireConfig.Awg20Protocol ? "AmneziaWG 2.0" : "AmneziaWG 3.1",
         _ => "WireGuard"
     };
 }

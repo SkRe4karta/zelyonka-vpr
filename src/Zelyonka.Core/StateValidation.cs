@@ -90,6 +90,7 @@ public static class StateValidation
                     break;
                 default:
                     var config = WireConfig.Parse(profile.Payload);
+                    if (profile.Protocol == WireConfig.Awg20Protocol) config.RequireAwg20();
                     if (config.Amnezia && profile.Engine != Engine.AmneziaWG)
                         throw Invalid();
                     break;

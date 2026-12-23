@@ -87,6 +87,7 @@ static partial class Checks
         CheckRefresh();
         CheckState();
         Wire();
+        CheckAwg20();
         Routing();
         CheckRoutePreview();
         More(args);
