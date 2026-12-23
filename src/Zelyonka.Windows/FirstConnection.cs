@@ -9,7 +9,7 @@ internal sealed partial class MainWindow
     private FrameworkElement FirstConnection(int index)
     {
         var selected = index == 0 ? Engine.Xray : index == 2 ? Engine.OlcRtc : firstWire;
-        var choices = V();
+        var choices = new System.Windows.Controls.Primitives.UniformGrid { Columns = Wide ? 1 : 2 };
         void Choice(Engine engine, string title, string hint, string icon)
         {
             bool current = selected == engine;
@@ -21,7 +21,7 @@ internal sealed partial class MainWindow
             }, icon, current ? "selected" : "line", current ? "check" : "next");
             AutomationProperties.SetName(button, "Тип · " + title);
             button.MinHeight = Wide ? 64 : 40;
-            choices.AddViews(button, Gap(7));
+            choices.Children.Add(button.MarginOf(0, 0, !Wide && choices.Children.Count % 2 == 0 ? 6 : 0, 7));
         }
         Choice(Engine.Xray, "Xray", "Подписка или отдельный узел", "xray");
         Choice(Engine.AmneziaWG, "AmneziaWG", "Конфигурация или установка на VPS", "awg");
