@@ -65,7 +65,7 @@ internal sealed partial class MainWindow
     }
     private string HostSummary(Server item)
     {
-        int n = Data.Profiles.Count(p => p.ServerId == item.Id);
+        int n = Data.Profiles.Count(p => p.ServerId == item.Id && VisibleProfile(p));
         return (Pref.MaskHosts ? "SSH" : Validate.Endpoint(item.Address, item.Port)) + "  ·  " + (item.Login == LoginKind.Key ? "Ключ" : "Пароль") + "  ·  Профилей " + n;
     }
     private void Manage(Profile p, HostAction action)
@@ -128,14 +128,14 @@ internal sealed partial class MainWindow
             "Если ключ изменится, клиент остановит подключение до отправки пароля."));
         if (current != null && deploy == null && !manage)
         {
-            var linked = Data.Profiles.Where(p => p.ServerId == current.Id).ToArray();
+            var linked = Data.Profiles.Where(p => p.ServerId == current.Id && VisibleProfile(p)).ToArray();
             if (linked.Length > 0)
             {
                 fields.AddViews(Caption("Связанные профили"));
                 foreach (var p in linked)
                     fields.AddViews(Row(Friendly(p), p.Managed ? p.TunnelName + ".service" : Summary(p), () => EditProfile(p), TabIcons[p.Tab], "line"), Gap(6));
             }
-            else
+            else if (!Data.Profiles.Any(p => p.ServerId == current.Id))
                 fields.AddViews(Gap(10), ActionButton("Удалить запись о VPS", () => Confirm("Удалить запись?", "На сервере ничего не изменится.", "Удалить", () =>
                 {
                     Commit(s => s.Servers.RemoveAll(x => x.Id == original.Id));

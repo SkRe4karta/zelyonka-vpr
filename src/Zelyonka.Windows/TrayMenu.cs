@@ -29,9 +29,10 @@ internal sealed partial class MainWindow
         foreach (var old in menu.Items.Cast<Forms.ToolStripItem>().ToArray()) old.Dispose();
         menu.Items.Clear();
         var snapshot = Data;
+        var developerMenu = DeveloperMode;
         var state = session.Status;
         if (tab < 3) trayLastTab = tab;
-        var selected = state.Busy ? Data.Profiles.FirstOrDefault(p => p.Id == state.ProfileId) : Data.Pick(trayLastTab);
+        var selected = state.Busy ? Data.Profiles.FirstOrDefault(p => p.Id == state.ProfileId) : CurrentProfile(trayLastTab);
         int index = selected?.Tab ?? trayLastTab;
         bool canEdit = !TrayEditing && !state.Busy;
         var root = menu.Items;
@@ -41,7 +42,7 @@ internal sealed partial class MainWindow
         // Never start a different profile or discard edits with a stale command.
         void Change(Action action, bool reveal = false)
         {
-            if (TrayEditing || session.Busy || !ReferenceEquals(snapshot, Data))
+            if (TrayEditing || session.Busy || !ReferenceEquals(snapshot, Data) || developerMenu != DeveloperMode)
             {
                 Reveal();
                 Toast("Состояние клиента изменилось. Откройте меню заново.");
@@ -132,10 +133,10 @@ internal sealed partial class MainWindow
         {
             int destination = i;
             Item(protocol.DropDownItems, TabNames[i], () => Change(() => Go(destination),
-                reveal: Data.Pick(destination) == null), chosen: index == destination);
+                reveal: CurrentProfile(destination) == null), chosen: index == destination);
         }
 
-        var all = Data.Profiles.Where(p => !p.Archived && p.Tab == index)
+        var all = Data.Profiles.Where(p => !p.Archived && p.Tab == index && VisibleProfile(p))
             .OrderByDescending(p => p.Managed).ThenByDescending(p => Pref.ShowFavoritesFirst && p.Favorite).ToArray();
         if (index == 0)
         {

@@ -5,24 +5,33 @@ namespace Zelyonka.Windows;
 internal sealed partial class MainWindow
 {
     private static readonly string[] ProviderLabels = ["Яндекс Телемост", "Jitsi Meet", "WB Stream"];
+    private void OpenTelemost()
+    {
+        if (Previewing) return;
+        Safe(() =>
+        {
+            using var browser = Process.Start(new ProcessStartInfo("https://telemost.yandex.ru/") { UseShellExecute = true });
+        });
+    }
     private void NewRtc(bool auto = false) => Keep(() => MeetingForm(null, auto));
     private void EditRtc(Profile p) => Keep(() => MeetingForm(p, false));
-    private FrameworkElement MeetingForm(Profile? source, bool auto, bool previewGuest = false, Server? cabinetHost = null)
+    private FrameworkElement MeetingForm(Profile? source, bool auto, bool previewGuest = false, Server? cabinetHost = null, bool telemost = false)
     {
         var old = source == null ? null : Data.Copy(source);
         var options = old?.Rtc ?? new RtcOptions
         {
             Key = RtcConfig.NewKey(),
-            Service = auto || cabinetHost != null ? ServiceKind.Telemost : Pref.DefaultService,
+            Service = telemost || auto || cabinetHost != null ? ServiceKind.Telemost : Pref.DefaultService,
             Udp = Pref.DefaultRtcUdp,
             Resolver = Pref.RtcDns
         };
+        auto &= DeveloperMode;
         var name = Box(old?.Title ?? options.ProviderLabel);
         var service = Select((int)options.Service, ProviderLabels);
         var role = Select(0, "Установить на VPS", "Подключить готовый сервер");
         var room = Box(options.Room, 1024);
         var roomHelp = Detail("");
-        var linkId = Box(Pref.YandexClientId, 80);
+        var linkId = Box(developer && !demo ? Pref.YandexClientId : "", 80);
         var key = Secret(options.Key, 64);
         var newKey = IconButton("refresh", "Создать новый ключ", () => Confirm("Заменить ключ?",
             "После замены ключа обновите обе стороны подключения.", "Заменить", () => key.Password = RtcConfig.NewKey()), "Accent", 19);
@@ -40,9 +49,11 @@ internal sealed partial class MainWindow
         }));
         copyRoom.IsEnabled = room.Text.Length > 0;
         room.TextChanged += (_, _) => copyRoom.IsEnabled = room.Text.Length > 0;
-        var manual = V(Field("Ссылка участника или ID", Between(ProtectedImport(room), copyRoom.MarginOf(6, 0, 0, 0))).MarginOf(0, 0, 0, 4), roomHelp, Gap(12));
+        var browser = ActionButton("Создать встречу в браузере", OpenTelemost, "arrow", "soft").MarginOf(0, 9, 0, 0);
+        var manual = V(Field("Ссылка участника или ID", Between(ProtectedImport(room), copyRoom.MarginOf(6, 0, 0, 0))).MarginOf(0, 0, 0, 4),
+            roomHelp, demo ? null : browser, Gap(12));
         var created = Detail("Создастся встреча без комнаты ожидания. Присоединиться сможет любой, у кого есть ссылка.", "Warn");
-        var automatic = demo ? V(Note("В этом окне можно попробовать создать профиль с вымышленным ID встречи. Вход в Яндекс и создание встречи отключены."), Gap(12)) : V(Field("Client ID приложения Яндекс OAuth", linkId, "Для приложения нужно право " + Telemost.Scope + "."),
+        var automatic = !DeveloperMode ? V() : demo ? V(Note("В этом окне можно попробовать создать профиль с вымышленным ID встречи. Вход в Яндекс и создание встречи отключены."), Gap(12)) : V(Field("Client ID приложения Яндекс OAuth", linkId, "Для приложения нужно право " + Telemost.Scope + "."),
             Detail("Адрес возврата"), Between(Box(Telemost.Callback).ReadOnlyField().MarginOf(0, 5, 0, 5),
                 IconButton("copy", "Скопировать адрес возврата", () => Safe(() =>
                     CopyPrivateLink(Telemost.Callback, "Адрес возврата скопирован на 60 секунд."))).MarginOf(6, 0, 0, 0)),
@@ -64,6 +75,7 @@ internal sealed partial class MainWindow
                 Toast("Демо · подставлен пример. Встреча не создавалась.");
                 return;
             }
+            if (!developer || Previewing) return;
             var id = Validate.Text(linkId.Text, "Client ID", 80);
             if (id.Length < 12)
                 throw new ClientException("Сначала укажите Client ID приложения.");
@@ -80,7 +92,7 @@ internal sealed partial class MainWindow
                 }, failed: _ => ManualMeeting(), cancelled: ManualMeeting);
             });
         }), "arrow", "soft");
-        automatic.AddViews(create, Gap(13));
+        if (DeveloperMode) automatic.AddViews(create, Gap(13));
         var method = new Border();
         var keyHint = Detail("");
         var channel = Select(options.Guest ? 0 : (int)options.Transport, "VP8", "DataChannel · Jitsi", "SEI");
@@ -92,7 +104,7 @@ internal sealed partial class MainWindow
         var guest = Switch("Телемост + WireGuard  ·  тестовый режим", options.Guest || previewGuest, _ => refreshMeeting?.Invoke());
         guest.IsEnabled = old == null;
         if (options.Guest) service.IsEnabled = false;
-        bool ViaGuest() => service.SelectedIndex == 0 && guest.IsChecked == true;
+        bool ViaGuest() => DeveloperMode && service.SelectedIndex == 0 && guest.IsChecked == true;
         var guestField = V(guest, Gap(8));
         var linked = V(Field("WireGuard на VPS", picker, "Два гостя подключаются по ссылке. Понадобится отдельная служба на том же VPS. Камера и микрофон не используются."),
             wires.Length > 0 ? null : V(
@@ -119,7 +131,8 @@ internal sealed partial class MainWindow
         var timeout = Box(options.Timeout.ToString(), 3);
         var limit = Box(options.Failures.ToString(), 2);
         var duration = Box(options.SessionMinutes.ToString(), 5);
-        var meeting = V(Field("Сервис видеосвязи", service), guestField, linked, method, automatic, manual,
+        var meeting = V(Field("Сервис видеосвязи", service), DeveloperMode ? guestField : null,
+            DeveloperMode ? linked : null, method, DeveloperMode ? automatic : null, manual,
             roleField, Field("Название профиля", name),
             Field("Общий ключ встречи", Between(key, newKey.MarginOf(6, 0, 0, 0))).MarginOf(0, 0, 0, 4), keyHint);
         var network = V(Field("Канал WebRTC", channel, "Для Телемоста используется VP8. Перед запуском VPN клиент проверит HTTPS через встречу. Для WB Stream доступны VP8 и SEI."),
@@ -149,7 +162,7 @@ internal sealed partial class MainWindow
         {
             bool tm = service.SelectedIndex == 0;
             bool useGuest = ViaGuest();
-            guestField.ShowIf(cabinetHost == null && tm && (old == null || options.Guest));
+            guestField.ShowIf(DeveloperMode && cabinetHost == null && tm && (old == null || options.Guest));
             linked.ShowIf(useGuest);
             roleField.ShowIf(old == null && !useGuest);
             if (old == null && useGuest && name.Text == ProviderLabels[0]) name.Text = "Телемост + WireGuard";
@@ -158,12 +171,13 @@ internal sealed partial class MainWindow
             if (tm) channel.SelectedIndex = 0;
             channel.IsEnabled = !tm;
             fps.IsEnabled = batch.IsEnabled = channel.SelectedIndex != 1;
-            method.Child = tm ? Segments(["Готовая ссылка", "Создать встречу"], auto ? 1 : 0, i => { auto = i == 1; DrawMeeting(); }).MarginOf(0, 0, 0, 14) : null;
-            automatic.ShowIf(tm && auto);
+            method.Child = tm && DeveloperMode ? Segments(["Готовая ссылка", demo ? "Пример встречи" : "Яндекс ID"], auto ? 1 : 0, i => { auto = i == 1; DrawMeeting(); }).MarginOf(0, 0, 0, 14) : null;
+            automatic.ShowIf(tm && auto && DeveloperMode);
+            browser.ShowIf(tm && !demo);
             manual.ShowIf(!tm || !auto);
             roomHelp.Text = service.SelectedIndex switch
             {
-                0 => "Например, https://telemost.yandex.ru/j/… . Ссылка на трансляцию не подходит.",
+                0 => "Вставьте ссылку вида https://telemost.yandex.ru/j/… или номер встречи. Ссылка на трансляцию не подходит.",
                   1 => "Jitsi Meet можно развернуть самостоятельно. Вставьте полную ссылку, например https://meet.example.org/room.",
                   _ => "Вставьте ID комнаты или ссылку https://stream.wb.ru/meet/… . Для WB Stream используйте VP8 или SEI."
             };

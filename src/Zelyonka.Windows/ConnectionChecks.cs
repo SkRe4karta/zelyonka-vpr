@@ -8,109 +8,170 @@ namespace Zelyonka.Windows;
 
 internal sealed partial class MainWindow
 {
-    // Volatile UI feedback only. Never persist an address, a trace or credentials.
-    private readonly Dictionary<Guid, (int Revision, long At, string Label)> measurements = [];
-    private static int ProbeRevision(Profile p) => HashCode.Combine(p.Host, p.Port, p.Payload, p.Rtc?.Room, p.Rtc?.Service);
-    private string ProbeLabel(Profile p) =>
-        measurements.TryGetValue(p.Id, out var saved) && saved.Revision == ProbeRevision(p) &&
-        Environment.TickCount64 - saved.At < 300_000 ? saved.Label : "";
+    // Never persist traces, IP addresses, timings or credentials.
+    private sealed record ProbeResult(string Label, string Message, bool Success = false, bool Skipped = false);
+    private readonly Dictionary<(Guid Id, bool Ping), (int Revision, long At, ProbeResult Result)> measurements = [];
 
-    private FrameworkElement ProbeActions(Profile p)
+    private static int ProbeRevision(Profile p) =>
+        HashCode.Combine(p.Host, p.Port, p.Payload, p.Rtc?.Room, p.Rtc?.Service, p.Rtc?.Transport, p.Rtc?.Key, p.PendingInstall);
+
+    private FrameworkElement? ProbeResults(Profile p)
     {
-        bool icmp = !session.Busy && p.Engine != Engine.OlcRtc;
+        var labels = V();
+        foreach (bool ping in new[] { true, false })
+        {
+            if (!measurements.TryGetValue((p.Id, ping), out var saved) ||
+                saved.Revision != ProbeRevision(p) || Environment.TickCount64 - saved.At >= 300_000) continue;
+            var result = saved.Result;
+            var text = (ping ? "Пинг " : "HTTPS ") + result.Label;
+            labels.AddViews(Txt(text, 11, result.Success ? "Accent" : result.Skipped ? "Muted" : "Warn", true)
+                .Tip(text + " · " + result.Message));
+        }
+        return labels.Children.Count == 0 ? null : labels.MarginOf(5, 0, 5, 0);
+    }
+
+    private FrameworkElement ProbeActions(int index, bool compactHome = false)
+    {
         Button Make(string title, string icon, string hint, bool ping)
         {
-            var b = ActionButton(title, () => ProbeProfile(p, ping), icon, "text");
+            var b = ActionButton(title, () => Safe(() => ProbeBatch(index, ping, compactHome)), icon, "text");
             b.ToolTip = hint;
             System.Windows.Automation.AutomationProperties.SetHelpText(b, hint);
             b.MinHeight = 30;
             b.Padding = new Thickness(9, 4, 9, 4);
-            b.IsEnabled = !session.Busy || session.Status.Stage == ConnectionStage.Running && session.ProfileId == p.Id;
             return b;
         }
-        var result = H(Make("Пинг", "speed", icmp ? "ICMP до сервера без запуска VPN" :
-                "Задержка HTTPS через подключение до Cloudflare (1.1.1.1)", true),
-            Gap(6), Make("Проверить", "globe", "Проверка HTTPS через профиль и адреса выхода у Cloudflare (1.1.1.1)", false));
-        if (ProbeLabel(p) is { Length: > 0 } label)
-            result.AddViews(Gap(5), Badge(label));
-        return result.Centered();
+        var latency = index == 2 || session.Busy ? "Задержка HTTPS до Cloudflare через профиль" : "ICMP до серверов без запуска VPN";
+        return H(Txt("По списку", 11.5, "Muted").Centered(), Gap(6),
+            Make("Пинг", "speed", latency + " · все страницы выбранного списка", true), Gap(4),
+            Make("Проверить", "globe", "Проверка HTTPS у Cloudflare через каждый профиль выбранного списка", false)).Centered();
     }
 
-    private void ProbeProfile(Profile p, bool pingOnly) => Safe(() =>
+    private static ProbeResult? ProbeUnavailable(Profile p, SessionStatus state)
     {
-        if (Previewing) { DemoInfo(); return; }
-        if (operation != null) return;
-        var status = session.Status;
-        if (status.Busy && status.ProfileId != p.Id)
-            throw new ClientException("Сначала отключите другой профиль.");
-        if (status.Busy && status.Stage != ConnectionStage.Running)
-            throw new ClientException("Дождитесь подключения.");
         if (p.Archived || p.PendingInstall || p.PendingMeeting != null)
-            throw new ClientException("Сначала проверьте состояние профиля.");
-        bool rtc = p.Engine == Engine.OlcRtc;
-        bool icmp = pingOnly && !status.Busy && !rtc;
-        var request = SessionRequest.Capture(Data, p);
-        var target = p.Managed || request.GuestWire != null
-            ? Data.Servers.SingleOrDefault(x => x.Id == p.ServerId)?.Address : null;
+            return new("Пропуск", "Сначала проверьте состояние профиля и службы на VPS.", Skipped: true);
+        if (state.Busy && (state.ProfileId != p.Id || state.Stage != ConnectionStage.Running))
+            return new("Занято", "VPN активен. Чтобы проверить остальные профили отдельно, сначала отключите VPN.", Skipped: true);
+        return null;
+    }
 
+    private void ProbeBatch(int index, bool ping, bool compactHome)
+    {
+        if (Previewing) { if (demo) DemoInfo(); return; }
+        if (operation != null || tab != index) return;
+        var state = Data;
+        var status = session.Status;
+        var targets = FilteredProfiles(index, ProfilesOnTab(index), compactHome);
+        if (targets.Count == 0) { Toast("В выбранном списке нет профилей."); return; }
+
+        bool icmp = ping && index != 2 && !status.Busy;
         void Start()
         {
-            if (!ReferenceEquals(status, session.Status))
-                throw new ClientException("Состояние подключения изменилось. Повторите проверку.");
-            Work(icmp ? "Измеряю пинг до сервера…" : "Проверяю HTTPS через профиль…", async ct =>
+            if (!ReferenceEquals(status, session.Status) || !ReferenceEquals(state, Data) ||
+                !targets.SequenceEqual(FilteredProfiles(index, ProfilesOnTab(index), compactHome)))
+                throw new ClientException("Список или подключение изменились. Повторите проверку.");
+            var results = new ProbeResult?[targets.Count];
+            int completed = 0;
+            string ProgressText(int done) => (icmp ? "Пинг" : "Проверка HTTPS") + $" · {done} из {targets.Count}";
+            var label = Txt(ProgressText(0), 16, "Ink", true, true);
+            IProgress<int> progress = new Progress<int>(n => label.Text = ProgressText(n));
+            Work(label.Text, async ct =>
             {
-                using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                limit.CancelAfter(TimeSpan.FromSeconds(icmp ? 8 : status.Busy ? 20 : rtc ? 105 : 40));
+                var options = new ParallelOptions
+                {
+                    CancellationToken = ct,
+                    MaxDegreeOfParallelism = status.Busy || index == 2 ? 1 : icmp ? 6 : index == 0 ? 2 : 1
+                };
                 try
                 {
-                    if (icmp) return await PingServer(request.Profile, request.Settings, limit.Token);
-                    var sample = status.Busy
-                        ? await ProbeRunning(request, status, limit.Token)
-                        : await ProbeDetached(request, limit.Token);
-                    var label = $"{sample.Ms} мс";
-                    var message = $"HTTPS через профиль · {label}.";
-                    if (!pingOnly)
+                    await Parallel.ForEachAsync(Enumerable.Range(0, targets.Count), options, async (i, token) =>
                     {
-                        if (IPAddress.TryParse(target, out var expected) && expected.AddressFamily == AddressFamily.InterNetwork)
-                        {
-                            if (!sample.Address.Equals(expected))
-                                throw new ClientException("HTTPS работает, но внешний адрес отличается от IP сервера. Проверьте NAT и маршрут.");
-                            message += " Адрес выхода совпал с VPS.";
-                        }
-                        else message += " Получен внешний IPv4. Сравнение с VPS недоступно.";
-                    }
-                    return (Label: label, Message: message);
+                        token.ThrowIfCancellationRequested();
+                        var p = targets[i];
+                        results[i] = ProbeUnavailable(p, status) ??
+                            await MeasureProfile(state, status, p, ping, icmp, token);
+                        int done = Interlocked.Increment(ref completed);
+                        if (targets.Count < 100 || done % 10 == 0 || done == targets.Count)
+                            progress.Report(done);
+                    });
                 }
-                catch (OperationCanceledException) when (!ct.IsCancellationRequested)
-                {
-                    throw new ClientException("Время проверки истекло. Повторите попытку.");
-                }
-                catch (Exception ex) when (ex is HttpRequestException or SocketException or InvalidDataException or IOException)
-                {
-                    throw new ClientException(icmp ? "Не удалось определить доступный адрес сервера." :
-                        "HTTPS через профиль не отвечает. Проверьте сервер, маршрут и доступ к 1.1.1.1.");
-                }
-            }, sample =>
+                catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
+                return ct.IsCancellationRequested;
+            }, cancelled =>
             {
-                if (!ReferenceEquals(status, session.Status))
+                if (!ReferenceEquals(status, session.Status) || !ReferenceEquals(state, Data))
                 {
-                    Toast("Состояние подключения изменилось. Повторите проверку.", true);
+                    Toast("Список или подключение изменились. Повторите проверку.", true);
                     return;
                 }
-                measurements[p.Id] = (ProbeRevision(request.Profile), Environment.TickCount64, sample.Label);
+                int ok = 0, skipped = 0;
+                for (int i = 0; i < targets.Count; i++)
+                {
+                    var p = targets[i];
+                    var result = results[i] ?? new ProbeResult("Отмена", "Проверка отменена.", Skipped: true);
+                    measurements[(p.Id, ping)] = (ProbeRevision(p), Environment.TickCount64, result);
+                    if (result.Success) ok++;
+                    if (result.Skipped) skipped++;
+                }
                 RenderBody();
-                Toast(sample.Message);
-            }, failed: _ =>
-            {
-                if (measurements.Remove(p.Id)) RenderBody();
-            });
+                if (targets.Count == 1 && results[0] is { } only) Toast(only.Message, !only.Success);
+                else Toast((cancelled ? "Отменено. " : "") + $"Успешно {ok} из {targets.Count} · ошибок {targets.Count - ok - skipped} · пропущено {skipped}.");
+            }, progressText: label);
         }
-        if (rtc && !status.Busy)
-            Confirm("Проверить канал встречи?", "Клиент временно войдёт во встречу, проверит HTTPS у Cloudflare (1.1.1.1) и выйдет. Сеть Windows останется без изменений.", "Проверить", Start);
-        else Start();
-    });
 
-    private static async Task<(string Label, string Message)> PingServer(Profile p, Preferences pref, CancellationToken ct)
+        string info = status.Busy ? "Через активный VPN проверяется только его профиль. Остальные будут отмечены как пропущенные." :
+            icmp ? "Клиент отправит ICMP-запросы на публичные адреса серверов без запуска VPN." :
+            index == 2 ? "Клиент по очереди войдёт в каждую встречу, проверит HTTPS у Cloudflare (1.1.1.1) и выйдет." :
+            "Клиент откроет временные подключения и проверит HTTPS у Cloudflare (1.1.1.1) через каждый профиль.";
+        if (targets.Count > 1 || index == 2 && !status.Busy)
+            Confirm(ping ? "Измерить пинг по списку?" : "Проверить подключения?",
+                $"Профилей в выбранном списке — {targets.Count}, включая все страницы. " + info +
+                " Системные маршруты и прокси Windows не изменятся.", "Проверить", Start);
+        else Start();
+    }
+
+    private async Task<ProbeResult> MeasureProfile(ClientState state, SessionStatus status, Profile p, bool ping,
+        bool icmp, CancellationToken ct)
+    {
+        if (!ReferenceEquals(status, session.Status))
+            return new("Пропуск", "Состояние VPN изменилось.", Skipped: true);
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        limit.CancelAfter(TimeSpan.FromSeconds(icmp ? 8 : status.Busy ? 20 : p.Engine == Engine.OlcRtc ? 105 : 40));
+        try
+        {
+            if (icmp) return await PingServer(p, state.Settings, limit.Token);
+            var request = SessionRequest.Capture(state, p);
+            var sample = status.Busy ? await ProbeRunning(request, status, limit.Token) :
+                await ProbeDetached(request, limit.Token);
+            string label = $"{sample.Ms} мс";
+            string message = $"HTTPS через профиль · {label}.";
+            if (!ping)
+            {
+                var target = p.Managed || request.GuestWire != null
+                    ? state.Servers.SingleOrDefault(x => x.Id == p.ServerId)?.Address : null;
+                if (IPAddress.TryParse(target, out var expected) && expected.AddressFamily == AddressFamily.InterNetwork)
+                {
+                    if (!sample.Address.Equals(expected))
+                        return new("Другой IP", "HTTPS работает, но внешний адрес отличается от IP сервера. Проверьте NAT и маршрут.");
+                    message += " Адрес выхода совпал с VPS.";
+                }
+                else message += " Получен внешний IPv4. Сравнение с VPS недоступно.";
+            }
+            return new(label, message, true);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            return new("Таймаут", "Время проверки истекло.");
+        }
+        catch (Exception ex) when (!ct.IsCancellationRequested && ex is not OutOfMemoryException)
+        {
+            return new("Ошибка", ex is ClientException ? Feedback.Explain(ex) : icmp ?
+                "Не удалось определить доступный адрес сервера." : "HTTPS через профиль не отвечает. Проверьте настройки и доступ к 1.1.1.1.");
+        }
+    }
+
+    private static async Task<ProbeResult> PingServer(Profile p, Preferences pref, CancellationToken ct)
     {
         string host = Validate.Host(p.Host);
         IPAddress[] answers;
@@ -132,11 +193,11 @@ internal sealed partial class MainWindow
             if (reply.Status == IPStatus.Success)
             {
                 string label = reply.RoundtripTime == 0 ? "<1 мс" : $"{reply.RoundtripTime} мс";
-                return (label, $"ICMP до сервера · {label}. Для проверки VPN нажмите «Проверить».");
+                return new(label, $"ICMP до сервера · {label}. Для проверки VPN нажмите «Проверить».", true);
             }
         }
         catch (PingException) { }
-        throw new ClientException("Нет ответа ICMP. Сервер может блокировать пинг. Нажмите «Проверить» для теста HTTPS.");
+        return new("Нет ответа", "Сервер может блокировать ICMP. Нажмите «Проверить» для теста HTTPS.");
     }
 
     private async Task<(IPAddress Address, long Ms)> ProbeDetached(SessionRequest request, CancellationToken ct)

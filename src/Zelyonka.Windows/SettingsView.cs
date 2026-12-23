@@ -16,7 +16,7 @@ internal sealed partial class MainWindow
         ("DNS и сеть","globe","адаптер wintun tun прокси ipv6 порт socks5 http доступ локальная сеть lan"),
         ("VPS и SSH","node","впс кабинет пользователи доступ лимит трафик срок сервер пароль логин ключ хост смена адреса порт отпечаток установка linux"),
         ("Безопасность","lock","архив защита обрыв dpapi резервная копия восстановление скрыть адреса"),
-        ("Приложение","monitor","тема светлая темная трей окно уведомления горячие клавиши запуск переподключение"),
+        ("Приложение","monitor","версия тема светлая темная трей окно уведомления горячие клавиши запуск переподключение"),
         ("Ядра и журнал","code","версии проверка sha256 безопасность журнал логи события компоненты диагностика")
     ];
     private void OpenSettings(int index, int segment = 0)
@@ -52,14 +52,14 @@ internal sealed partial class MainWindow
                 var tone = active ? "Accent" : "Muted";
                 int? n = i switch
                 {
-                    0 => Data.Profiles.Count(p => p.Tab == 2 && !p.Archived),
+                    0 => Data.Profiles.Count(p => p.Tab == 2 && !p.Archived && VisibleProfile(p)),
                     1 => Data.Profiles.Count(p => p.Tab == 0 && !p.Archived),
                     2 => Data.Subscriptions.Count,
                     3 => Data.Profiles.Count(p => p.Engine == Engine.WireGuard && !p.Archived),
                     4 => Data.Profiles.Count(p => p.Engine == Engine.AmneziaWG && !p.Archived),
                     5 => Data.Rules.Effective().Count(),
                     7 => Data.Servers.Count,
-                    8 => Data.Profiles.Count(p => p.Archived),
+                    8 => Data.Profiles.Count(p => p.Archived && VisibleProfile(p)),
                     _ => null
                 };
                 var tail = H(n > 0 ? Txt(n.ToString()!, 12, tone) : null, !Wide ? Icon("next", 15, "Hint").MarginOf(8, 0, 0, 0) : null);
@@ -111,7 +111,7 @@ internal sealed partial class MainWindow
             3 => Engine.WireGuard,
             _ => Engine.AmneziaWG
         };
-        var profiles = Data.Profiles.Where(p => p.Engine == engine && !p.Archived).OrderByDescending(x => x.Favorite).ToArray();
+        var profiles = Data.Profiles.Where(p => p.Engine == engine && !p.Archived && VisibleProfile(p)).OrderByDescending(x => x.Favorite).ToArray();
         var area = new Border();
         var segment = new Border();
         string[] labels = index switch
@@ -133,12 +133,13 @@ internal sealed partial class MainWindow
                         var provider = Select((int)Pref.DefaultService, ProviderLabels);
                         provider.SelectionChanged += (_, _) => { Pref.DefaultService = (ServiceKind)provider.SelectedIndex; Save(); };
                         view.AddViews(Card(V(Txt("Сервис видеосвязи", 14, "Accent", true), Gap(10), provider, Gap(8),
-                            Detail("Для новой встречи используйте ссылку участника или создайте её через Яндекс ID. Сервис не меняется автоматически.")), "Tint", 13, 14),
+                            Detail("Вставьте ссылку участника или ID встречи. Для новой встречи откройте Телемост и скопируйте ссылку.")), "Tint", 13, 14),
                             Gap(9), Row("Встреча", "Готовая ссылка или идентификатор", () => NewRtc(), "link"), Line(),
-                            Row("Создать в Телемосте", "Вход через Яндекс ID", () => NewRtc(true), "arrow"), Line(),
+                            demo ? null : Row("Открыть Телемост", "Создать встречу в браузере", OpenTelemost, "arrow"), demo ? null : Line(),
                             Row("Сервер olcRTC", "Выбрать VPS и установить службу", () => NewRtc(), "node"));
-                        if (Pref.Advanced)
-                            view.AddViews(Line(), Setting("Client ID Яндекса", Pref.YandexClientId == "" ? "Не задан" : "Настроен", () => Prompt("Client ID Яндекса",
+                        if (developer && !demo)
+                            view.AddViews(Line(), Row("Создать через Яндекс ID", "Инструменты skre4karta", () => NewRtc(true), "arrow"),
+                            Line(), Setting("Client ID Яндекса", Pref.YandexClientId == "" ? "Не задан" : "Настроен", () => Prompt("Client ID Яндекса",
                             Pref.YandexClientId, "Адрес возврата — " + Telemost.Callback, v => Pref.YandexClientId = v.Trim().Length == 0 ? "" : Validate.Text(v, "Client ID", 80))));
                         break;
                     case 1:
@@ -282,9 +283,9 @@ internal sealed partial class MainWindow
             Gap(10), ActionButton("Приложения и домены", () => OpenRules(), "routes")), "Tint", 12, 15), Gap(9),
             Row("Проверить маршрут", "Приложение, домен, IP и порт", () => TestRoute(Data.Rules, null), "search"), Line(),
             Caption("Правила профиля"));
-        group.AddViews(ProfileRows(Data.Profiles.Where(p => !p.Archived), p => Row(Friendly(p),
+        group.AddViews(ProfileRows(Data.Profiles.Where(p => !p.Archived && VisibleProfile(p)), p => Row(Friendly(p),
             p.TypeLabel + "  ·  " + (p.CustomRules == null ? "Общий набор" : "Собственные правила"), () => OpenRules(p.Id), TabIcons[p.Tab])));
-        if (!Data.Profiles.Any(p => !p.Archived))
+        if (!Data.Profiles.Any(p => !p.Archived && VisibleProfile(p)))
             group.AddViews(Detail("После добавления профиля для него можно создать свой набор."));
         return group;
     }
@@ -402,7 +403,7 @@ internal sealed partial class MainWindow
             Row("Сохранить резервную копию", "Зашифрованный файл .vpr для этой учётной записи", BackupState, "folder"), Line(),
             Row("Восстановить копию", "Текущее состояние будет заменено после подтверждения.", RestoreState, "refresh"), Line(),
             Caption("Архив профилей"));
-        var archived = Data.Profiles.Where(p => p.Archived).ToList();
+        var archived = Data.Profiles.Where(p => p.Archived && VisibleProfile(p)).ToList();
         if (archived.Count == 0)
             group.AddViews(Detail("Здесь появятся скрытые или удалённые поставщиком узлы."));
         group.AddViews(ProfileRows(archived, p => Row(Friendly(p), p.TypeLabel, () => EditProfile(p), TabIcons[p.Tab])));
@@ -488,16 +489,18 @@ internal sealed partial class MainWindow
             Option("Уведомления Windows", Pref.ShowNotifications, on => Pref.ShowNotifications = on), Line(),
             Option("Свернуть после запуска подключения", Pref.MinimizeOnConnect, on => Pref.MinimizeOnConnect = on), Line(),
             Option("Показывать избранное первым", Pref.ShowFavoritesFirst, on => Pref.ShowFavoritesFirst = on),
-            Line(), Row(demo ? "О деморежиме" : "Открыть демо", "Вымышленные профили в отдельном окне без подключения", DemoInfo, "monitor"),
             Caption("Соединение"), ReconnectOptions(), Gap(9),
             Note("Ctrl+1…4 — вкладки   ·   Ctrl+M — размер окна\nCtrl+N — добавить   ·   Ctrl+O — открыть файл\nEsc — назад   ·   Ctrl+Q — выход", "monitor"),
-            Gap(15), Detail($"zelyonka vpr  ·  {typeof(App).Assembly.GetName().Version!.ToString(3)}  ·  Windows x64"));
+            Gap(15), Btn(Detail($"zelyonka vpr  ·  {typeof(App).Assembly.GetName().Version!.ToString(3)}  ·  Windows x64"),
+                VersionTap, "bare", "Версия приложения"),
+            DeveloperMode ? Row("skre4karta", demo ? "Офлайн-демо" : "Режим разработчика", DeveloperPanel, "code") : null);
     }
     private FrameworkElement ComponentsSettings()
     {
         var list = V(Caption("Ядра подключения"));
         foreach (var (file, name, version) in ComponentInfo.All)
         {
+            if (!DeveloperMode && (file == CoreKit.Guest || file == CoreKit.GuestServer)) continue;
             bool exists = File.Exists(kit.Location(file));
             list.AddViews(Between(V(Txt(name, 14, "Ink", true), Detail(version)), Badge(exists ? "На диске" : "Отсутствует", exists ? "Muted" : "Warn", exists ? "Soft" : "WarnTint")).MarginOf(0, 9), Line());
         }
