@@ -126,7 +126,7 @@ internal static class LabCheck
                 failure = 16;
                 return await LabAdapter.Test(request, address, ct, transfer, continuity: continuity, selected: true);
             }
-            if (args[2] == "xray")
+            if (args[2] is "xray" or "hy2")
             {
                 failure = 14;
                 byte[] input = await ReadInput(8192, ct);
@@ -135,7 +135,8 @@ internal static class LabCheck
                     var source = new Subscription { Name = "Lab", Url = Encoding.UTF8.GetString(input).Trim() };
                     var tmp = new ClientState();
                     Subscriptions.Merge(tmp, source, await Subscriptions.FetchAsync(source, 25, ct));
-                    profile = tmp.Profiles.First(p => p.Engine == Engine.Xray);
+                    profile = tmp.Profiles.First(p => p.Engine == Engine.Xray &&
+                        (args[2] != "hy2" || p.Protocol == "hysteria"));
                 }
                 finally { CryptographicOperations.ZeroMemory(input); }
             }
