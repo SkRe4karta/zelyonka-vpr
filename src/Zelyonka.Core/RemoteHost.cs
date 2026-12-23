@@ -69,6 +69,8 @@ public static partial class RemoteHost
 
     public static void ValidateServer(Server server)
     {
+        if (!Enum.IsDefined(server.Login))
+            throw new ClientException("Выберите способ входа по SSH.");
         server.Name = Validate.Text(server.Name, "Название VPS");
         server.Address = Validate.Host(server.Address);
         server.EndpointOverride = string.IsNullOrWhiteSpace(server.EndpointOverride) ? "" : Validate.Host(server.EndpointOverride);
@@ -112,32 +114,47 @@ public static partial class RemoteHost
         return value ?? throw new ClientException("Сервер не предоставил ключ SSH.");
     }
 
-    private static async Task<T> WithSession<T>(Server server, string secret, int seconds, CancellationToken cancel, Func<SshClient, Task<T>> action)
+    public static Task<bool> VerifyLoginAsync(Server server, SshCredential credential, int seconds, CancellationToken cancel) =>
+        WithSession(server, credential, seconds, cancel, _ => Task.FromResult(true));
+
+    private static async Task<T> WithSession<T>(Server server, SshCredential credential, int seconds, CancellationToken cancel, Func<SshClient, Task<T>> action)
     {
         ValidateServer(server);
         if (server.Fingerprint.Length < 16)
             throw new ClientException("Сначала сверьте отпечаток ключа хоста.");
-        if (server.Login == LoginKind.Password && string.IsNullOrEmpty(secret))
-            throw new ClientException("Укажите пароль SSH для текущего сеанса.");
+        cancel.ThrowIfCancellationRequested();
+        string pinned = server.Fingerprint;
         PrivateKeyFile? file = null;
         try
         {
-            if (server.Login == LoginKind.Key)
+            var (secret, key) = credential.Open(server);
+            try
             {
-                if (!File.Exists(server.KeyPath) || new FileInfo(server.KeyPath).Length > 1024 * 1024)
-                    throw new ClientException("Выберите файл закрытого ключа SSH размером до 1 МБ.");
-                try
+                if (server.Login == LoginKind.Password && (string.IsNullOrEmpty(secret) || key != null))
+                    throw new ClientException("Укажите пароль SSH для текущего сеанса.");
+                if (server.Login == LoginKind.Key)
                 {
-                    using var stream = File.OpenRead(server.KeyPath);
-                    file = new PrivateKeyFile(stream, secret.Length == 0 ? null : secret);
+                    if (key == null && !File.Exists(server.KeyPath))
+                        throw new ClientException("Выберите файл закрытого ключа SSH.");
+                    try
+                    {
+                        using Stream stream = key != null ? new MemoryStream(key, writable: false) : File.OpenRead(server.KeyPath);
+                        if (stream.Length is 0 or > 1024 * 1024)
+                            throw new ClientException("Выберите файл закрытого ключа SSH размером до 1 МБ.");
+                        file = new PrivateKeyFile(stream, secret.Length == 0 ? null : secret);
+                    }
+                    catch (Exception e) when (e is not (OutOfMemoryException or ClientException))
+                    {
+                        throw new ClientException("Не удалось прочитать ключ SSH. Проверьте формат и парольную фразу.");
+                    }
                 }
-                catch (Exception e) when (e is not OutOfMemoryException) { throw new ClientException("Не удалось прочитать ключ SSH. Проверьте формат и парольную фразу."); }
             }
+            finally { if (key != null) CryptographicOperations.ZeroMemory(key); }
             using AuthenticationMethod auth = file == null ? new PasswordAuthenticationMethod(server.Username, secret) : new PrivateKeyAuthenticationMethod(server.Username, file);
             var connection = new ConnectionInfo(server.Address, server.Port, server.Username, auth) { Timeout = TimeSpan.FromSeconds(Math.Clamp(seconds, 5, 90)) };
             using var client = new SshClient(connection) { KeepAliveInterval = TimeSpan.FromSeconds(15) };
             bool mismatch = false;
-            client.HostKeyReceived += (_, e) => { e.CanTrust = Fingerprint(e) == server.Fingerprint; mismatch = !e.CanTrust; };
+            client.HostKeyReceived += (_, e) => { e.CanTrust = Fingerprint(e) == pinned; mismatch = !e.CanTrust; };
             try
             {
                 await client.ConnectAsync(cancel);
@@ -225,10 +242,10 @@ public static partial class RemoteHost
         return m.Success && int.TryParse(m.Groups[1].Value, out int port) && port is >= 1024 and <= 65535 ?
             $"Порт занят. Вернитесь к параметрам установки и попробуйте свободный порт {port}." : "Порт на VPS занят. Выберите другой.";
     }
-    public static Task<HostReport> PreflightAsync(Server server, string secret, int timeout, ProvisionPlan plan, CancellationToken cancel) =>
+    public static Task<HostReport> PreflightAsync(Server server, SshCredential secret, int timeout, ProvisionPlan plan, CancellationToken cancel) =>
         WithSession(server, secret, timeout, cancel, async client => plan.Review(await Run(client, plan.CheckCommand(), cancel)));
 
-    public static Task<ServiceReport> InstallAsync(Server server, string secret, int timeout, ProvisionPlan plan, HostReport approved, CoreKit kit, CancellationToken cancel) =>
+    public static Task<ServiceReport> InstallAsync(Server server, SshCredential secret, int timeout, ProvisionPlan plan, HostReport approved, CoreKit kit, CancellationToken cancel) =>
         WithSession(server, secret, timeout, cancel, async client =>
         {
             if (server.Id != plan.Profile.ServerId)
@@ -347,7 +364,7 @@ public static partial class RemoteHost
             return result;
         });
 
-    public static Task<ServiceReport> ManageAsync(Server server, string secret, int timeout, Profile profile, HostAction action, CancellationToken cancel) =>
+    public static Task<ServiceReport> ManageAsync(Server server, SshCredential secret, int timeout, Profile profile, HostAction action, CancellationToken cancel) =>
         WithSession(server, secret, timeout, cancel, async client =>
         {
             if (profile.ServerId != server.Id)

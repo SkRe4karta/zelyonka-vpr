@@ -95,6 +95,8 @@ static partial class Checks
             host.KeyPath = keyPath;
             File.WriteAllText(keyPath, data.Key, new UTF8Encoding(false));
             host.Login = LoginKind.Key;
+            RemoteHost.VerifyLoginAsync(host, new SshCredential(_ => (data.Password, System.Text.Encoding.UTF8.GetBytes(data.Key))),
+                timeout, token).GetAwaiter().GetResult();
             Check("SSH encrypted key login and AmneziaWG package digest", () =>
             {
                 var awg = ProvisionPlan.Prepare(host, new DeployChoice { Engine = Engine.AmneziaWG, Name = "Sample AWG", Port = 51821 });

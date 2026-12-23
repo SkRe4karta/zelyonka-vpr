@@ -210,6 +210,7 @@ internal static class Preview
             if (QrCodec.Read(png) != payload.Trim()) throw new InvalidOperationException("QR PNG import");
         }
         var store = new ProfileVault(work);
+        SshVaultChecks.Run(work);
         var sample = Sample(true);
         var sub = new Subscription { Name = "test", Url = "https://invalid.example/docs/REDACT_ME" };
         sample.Subscriptions.Add(sub);

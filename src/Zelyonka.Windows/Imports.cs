@@ -233,7 +233,7 @@ internal sealed partial class MainWindow
             }), "qr", "line"), Gap(8),
             Ui.Row("Открыть файл", ".conf или ZIP с несколькими профилями", () => ImportFile(1), "file", "line"), Gap(8),
             Ui.Row("Вставить текст", "Секции [Interface] и [Peer]", () => Push(WireTextInput), "clipboard", "line"),
-            Gap(16), Note("Пароль SSH и парольная фраза ключа используются только для сеанса установки.", "lock"));
+            Gap(16), Note("Сохранение данных входа на этом компьютере можно включить в профиле VPS.", "lock"));
         return Editor("Добавить туннель", fields);
         Button Row(string title, string hint, string icon, Engine engine) => Ui.Row(title, hint, () => NewWire(engine), icon, "line");
     }

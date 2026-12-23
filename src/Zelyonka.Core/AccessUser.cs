@@ -166,7 +166,7 @@ public static partial class RemoteHost
         return result;
     }
 
-    public static Task<List<AccessUser>> UsersAsync(Server server, string secret, int seconds, Profile[] profiles,
+    public static Task<List<AccessUser>> UsersAsync(Server server, SshCredential secret, int seconds, Profile[] profiles,
         List<AccessUser> previous, AccessUser? change, CancellationToken ct) =>
         WithSession(server, secret, seconds, ct, async client =>
         {
