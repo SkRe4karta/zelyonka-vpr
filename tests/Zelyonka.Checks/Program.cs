@@ -78,6 +78,7 @@ static partial class Checks
             return failed == 0 ? 0 : 1;
         }
         Imports();
+        CheckSplitLists();
         WfpChecks();
         CheckForeignFormats(args);
         CheckHysteria(args);

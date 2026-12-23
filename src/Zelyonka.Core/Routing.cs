@@ -1,7 +1,10 @@
 using System.Net;
 using System.Net.Sockets;
+using System.Text.Json.Serialization;
 
 namespace Zelyonka.Core;
+
+public enum SplitListMode { Off, Only, Except }
 
 public sealed class RoutingPolicy
 {
@@ -11,21 +14,90 @@ public sealed class RoutingPolicy
     }
     public FailPolicy OnFailure { get; set; } = FailPolicy.Selective;
     public List<RouteRule> Items { get; set; } = [];
-    public PathChoice Default => Mode == TrafficMode.Only ? PathChoice.Direct : PathChoice.Tunnel;
+    public SplitListMode ApplicationMode { get; set; }
+    public SplitListMode DomainMode { get; set; }
+    public List<string> Applications { get; set; } = [];
+    public List<string> Domains { get; set; } = [];
+    public bool ApplicationsFirst { get; set; }
+    [JsonIgnore] public bool HasLists => ApplicationMode != SplitListMode.Off || DomainMode != SplitListMode.Off;
+    [JsonIgnore] public string ListSummary
+    {
+        get
+        {
+            var parts = new List<string>();
+            if (ApplicationMode != SplitListMode.Off)
+                parts.Add((ApplicationMode == SplitListMode.Only ? "Только приложения" : "Кроме приложений") + $" ({Applications.Count})");
+            if (DomainMode != SplitListMode.Off)
+                parts.Add((DomainMode == SplitListMode.Only ? "Только домены" : "Кроме доменов") + $" ({Domains.Count})");
+            return string.Join(" · ", parts);
+        }
+    }
+
+    // Both positive lists form a union. An explicit exclusion can override
+    // a positive match according to the user's choice of the first list.
+    public PathChoice Default =>
+        (HasLists ? ApplicationMode == SplitListMode.Only || DomainMode == SplitListMode.Only : Mode == TrafficMode.Only)
+            ? PathChoice.Direct : PathChoice.Tunnel;
     public bool Active(RouteRule rule) => rule.Enabled && (Mode != TrafficMode.All || rule.Action != PathChoice.Direct);
-    public IEnumerable<RouteRule> Effective() => Items.Where(Active);
+
+    public static List<string> NormalizeList(IEnumerable<string> source, bool applications)
+    {
+        var result = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var value in source)
+        {
+            var rule = new RouteRule { Kind = applications ? RuleKind.Application : RuleKind.DomainTree, Value = value };
+            rule.Normalize();
+            if (seen.Add(rule.Value)) result.Add(rule.Value);
+            if (result.Count > 1024) throw new ClientException("Список превысит 1024 правила.");
+        }
+        return result;
+    }
+
+    public void NormalizeLists()
+    {
+        if (!Enum.IsDefined(ApplicationMode) || !Enum.IsDefined(DomainMode) || Applications == null || Domains == null)
+            throw new ClientException("Проверьте списки маршрутизации.");
+        Applications = NormalizeList(Applications, true);
+        Domains = NormalizeList(Domains, false);
+        if (ApplicationMode != SplitListMode.Off && Applications.Count == 0)
+            throw new ClientException("Добавьте приложение или выключите список приложений.");
+        if (DomainMode != SplitListMode.Off && Domains.Count == 0)
+            throw new ClientException("Добавьте домен или выключите список доменов.");
+        if (Items.Count + Applications.Count + Domains.Count > 1024)
+            throw new ClientException("Суммарный предел для списков и расширенных правил — 1024.");
+    }
+
+    // Compile once in the same order for Xray, the WFP proof and the preview.
+    // Keep the original numbers of advanced rules, including disabled rows.
+    private IEnumerable<(RouteRule Rule, int? Number)> Ordered()
+    {
+        for (int i = 0; i < Items.Count; i++)
+            if (Active(Items[i]))
+                yield return (Items[i], i + 1);
+        if (!HasLists) yield break;
+        foreach (bool apps in new[] { ApplicationsFirst, !ApplicationsFirst })
+        {
+            var listMode = apps ? ApplicationMode : DomainMode;
+            if (listMode == SplitListMode.Off) continue;
+            foreach (var value in apps ? Applications : Domains)
+                yield return (new RouteRule
+                {
+                    Kind = apps ? RuleKind.Application : RuleKind.DomainTree,
+                    Action = listMode == SplitListMode.Only ? PathChoice.Tunnel : PathChoice.Direct,
+                    Value = value
+                }, null);
+        }
+    }
+    public IEnumerable<RouteRule> Effective() => Ordered().Select(entry => entry.Rule);
 
     public RouteDecision Decide(Traffic flow, bool lost = false, IEnumerable<IPNetwork>? allowed = null, bool allowLan = false)
     {
         if (lost && OnFailure == FailPolicy.Strict)
             return new(PathChoice.Block, "Строгая защита при обрыве");
-        int index = 0;
         bool uncertain = false, maybeBlocked = false;
-        foreach (var item in Items)
+        foreach (var (item, index) in Ordered())
         {
-            index++;
-            if (!Active(item))
-                continue;
             bool? match = item.Matches(flow);
             if (match is false)
                 continue;
@@ -37,7 +109,9 @@ public sealed class RoutingPolicy
                     maybeBlocked = true;
                 continue;
             }
-            return Finish(item.Action, $"Правило {index} · {item.Value}", index);
+            var label = index != null ? $"Правило {index}" :
+                item.Kind == RuleKind.Application ? "Список приложений" : "Список доменов";
+            return Finish(item.Action, $"{label} · {item.Value}", index);
         }
         if (allowLan && flow.Ip != null && RoutePreview.IsLan(flow.Ip))
             return Finish(PathChoice.Direct, "Разрешён доступ к локальной сети.", null);

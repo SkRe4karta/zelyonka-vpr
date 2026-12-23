@@ -125,6 +125,7 @@ public static class StateValidation
         if (!Enum.IsDefined(rules.Mode) || !Enum.IsDefined(rules.OnFailure) ||
             rules.Items == null || rules.Items.Count > 1024)
             throw Invalid();
+        rules.NormalizeLists();
         var ids = new HashSet<Guid>();
         foreach (var rule in rules.Items)
         {
