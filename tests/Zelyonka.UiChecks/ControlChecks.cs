@@ -22,6 +22,10 @@ internal static class ControlChecks
     internal static void VerifyControls(FrameworkElement root, string scene)
     {
         var views = Elements(root).ToArray();
+        if (scene == "startup-failure" && (!views.OfType<Button>().Any(b =>
+                AutomationProperties.GetName(b) == "Автоподключение пропущено · Подробнее") ||
+            views.OfType<TextBlock>().Any(x => x.Text.Contains("Подробности проверки"))))
+            throw new InvalidOperationException("Hidden startup must retain the error without revealing details.");
         if (scene.StartsWith("many-feeds", StringComparison.Ordinal))
         {
             if (!views.OfType<Button>().Any(b => AutomationProperties.GetName(b) == "Следующие источники" && b.IsEnabled))
@@ -56,6 +60,10 @@ internal static class ControlChecks
         if (MainWindow.ProtocolSection(0, null) != 1 || MainWindow.ProtocolSection(2, null) != 0 ||
             MainWindow.ProtocolSection(1, Engine.WireGuard) != 3 || MainWindow.ProtocolSection(1, Engine.AmneziaWG) != 4)
             throw new InvalidOperationException("Protocol settings must match the current protocol filter.");
+        if (MainWindow.SessionNoticeTitle(new SessionStatus(ConnectionStage.Failed, "Отключено")) == null ||
+            MainWindow.SessionNoticeTitle(new SessionStatus(ConnectionStage.Repair, "Повтор", "Ошибка")) == null ||
+            MainWindow.SessionNoticeTitle(new SessionStatus(ConnectionStage.Running, "Подключено")) != null)
+            throw new InvalidOperationException("The failure indicator must track the session state.");
         foreach (var theme in new[] { Theme.Dark, Theme.Light })
         {
             Ui.ApplyTheme(theme);

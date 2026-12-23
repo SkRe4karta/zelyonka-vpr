@@ -141,8 +141,7 @@ internal sealed partial class MainWindow
             }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
-                Reveal();
-                Toast(Feedback.Explain(ex), true);
+                ReportConnectionProblem("Автоподключение пропущено", Feedback.Explain(ex));
             }
         }
     }

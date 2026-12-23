@@ -365,7 +365,9 @@ internal sealed partial class MainWindow : Window
         quickTheme = IconButton(Dark ? "sun" : "moon", Dark ? "Светлая тема" : "Тёмная тема", ToggleTheme);
         quickTheme.ShowIf(pages.Count == 0);
         var expand = IconButton("panel", (Wide ? "Компактный вид" : "Развернуть") + " · Ctrl+M", ToggleWindow);
-        var controls = H(cabinet, Gap(3), quickTheme, expand, Line(true).Size(1, 17).MarginOf(8), IconButton("min", "Свернуть", () => WindowState = WindowState.Minimized, size: 15),
+        sessionNotice = IconButton("alert", "Ошибка подключения", ShowSessionProblem, "Danger", 19);
+        UpdateSessionNotice();
+        var controls = H(sessionNotice, cabinet, Gap(3), quickTheme, expand, Line(true).Size(1, 17).MarginOf(8), IconButton("min", "Свернуть", () => WindowState = WindowState.Minimized, size: 15),
             IconButton(WindowState == WindowState.Maximized ? "restore" : "max", "Изменить размер", Maximize, size: 14),
             IconButton("cross", !demo && Pref.TrayOnClose ? "Скрыть в трей" : "Закрыть", Close, size: 15)).MarginOf(0, 0, 9, 0);
         var brand = new Viewbox

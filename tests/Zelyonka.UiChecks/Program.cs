@@ -51,6 +51,8 @@ internal static class Program
         yield return new("rtc", 520, 720, 2, Theme.Dark);
         yield return new("settings", 408, 536, 3, Theme.Light);
         yield return new("settings-wide", 1000, 710, 3, Theme.Dark);
+        yield return new("startup-failure", 408, 536, 0, Theme.Dark,
+            w => w.ReportConnectionProblem("Автоподключение пропущено", "Подробности проверки"), Demo: false);
         yield return new("narrow", 408, 536, 0, Theme.Dark, w => w.PreviewServers("FI"));
         yield return new("medium", 700, 536, 0, Theme.Light, w => w.PreviewServers("DE"));
         yield return new("panorama", 1120, 810, 0, Theme.Dark, w => w.PreviewServers("FI"));
