@@ -100,7 +100,7 @@ internal static class Broker
 {
     internal const string Rejoining = "Телемост · восстановление через DNS over HTTPS";
     internal const string MediaRepair = "Телемост · повторный вход с сохранением адаптера";
-    private delegate Task ReportStatus(ConnectionStage stage, string caption, string? problem, WfpProblem? filterError = null,
+    internal delegate Task ReportStatus(ConnectionStage stage, string caption, string? problem, WfpProblem? filterError = null,
         ulong dnsBlockV4 = 0);
     private static readonly UTF8Encoding Utf8 = new(false, true);
     internal static int Run(string name)
@@ -171,6 +171,21 @@ internal static class Broker
         finally { shutdown.Cancel(); await stop; }
     }
 
+    // A failed retry or even a failed filter transaction must not tear down
+    // an already active dynamic WFP session. Its owner is the IPC session.
+    internal static async Task WatchProtection(Func<Task> attempts, Func<ulong?> filter,
+        ReportStatus report, CancellationToken cancel)
+    {
+        try { await attempts(); }
+        catch (Exception ex) when (!cancel.IsCancellationRequested && filter() is ulong dnsId)
+        {
+            string caption = ex is WfpException ? "Сбой WFP · проверьте защиту" : "Защита активна · сеть ограничена";
+            await report(ConnectionStage.Repair, caption, Feedback.Explain(ex) +
+                " Отключите сеанс, чтобы снять защиту.", (ex as WfpException)?.Problem, dnsId);
+            await Task.Delay(Timeout.Infinite, cancel);
+        }
+    }
+
     private static async Task RunSession(SessionRequest request, ReportStatus report, CancellationToken cancel)
     {
         var p = request.Profile;
@@ -224,8 +239,8 @@ internal static class Broker
             cancel.ThrowIfCancellationRequested();
             guard = new WfpGuard(kit, p, policy, settings);
         }
-        SystemProxy? lease = null;
-        try
+        SystemProxy.Snapshot? proxyBaseline = null;
+        async Task Attempts()
         {
             // The first Telemost probe is performed with the user's original
             // network intact. Never release an existing guard during recovery.
@@ -268,8 +283,10 @@ internal static class Broker
                     guard?.Attach(p.TunnelName);
                     if (adapter && p.Rtc?.Guest == true)
                         host.AuthorizeRejoin(guard != null && GuestChannel.UseRecoveryDns(p, settings) ? tries : 0);
-                    if (p.Access == AccessMode.SystemProxy)
-                        lease ??= new SystemProxy(settings.LocalPort);
+                    // Release WinINet before the process relinquishes the port.
+                    // Never reapply it over changes made between two attempts.
+                    using var lease = p.Access == AccessMode.SystemProxy ? new SystemProxy(settings.LocalPort, proxyBaseline) : null;
+                    proxyBaseline ??= lease?.Before;
                     uptime.Start();
                     string caption = p.Access switch
                     {
@@ -290,32 +307,27 @@ internal static class Broker
                         else
                         {
                             await CheckMeeting();
+                            lease?.RequireOwnership();
                             await report(ConnectionStage.Running, caption, null, null, guard?.DnsBlockV4 ?? 0);
                         }
                     });
                 }
-                catch (Exception ex) when (!cancel.IsCancellationRequested && ex is ClientException or IOException or TimeoutException or System.Net.NetworkInformation.NetworkInformationException)
+                catch (Exception ex) when (!cancel.IsCancellationRequested)
                 {
                     guard?.Detach();
                     if (uptime.Elapsed > TimeSpan.FromMinutes(2))
                         attempt = 0;
-                    if (ex is ClientException { CanRetry: false } || attempt++ >= tries)
-                    {
-                        if (guard == null)
-                            throw;
-                        await report(ConnectionStage.Repair, "Защита активна · сеть ограничена", Feedback.Explain(ex) +
-                            " Отключите сеанс, чтобы снять защиту.", (ex as WfpException)?.Problem, guard.DnsBlockV4);
-                        await Task.Delay(Timeout.Infinite, cancel);
-                    }
-                    await report(ConnectionStage.Repair, $"Повтор {attempt} из {tries}", Feedback.Explain(ex), (ex as WfpException)?.Problem);
+                    if (ex is not (ClientException or IOException or TimeoutException or System.ComponentModel.Win32Exception)
+                        || ex is ClientException { CanRetry: false } || attempt++ >= tries)
+                        throw;
+                    string retry = $"Повтор {attempt} из {tries}";
+                    if (proxyBaseline != null) retry += " · прокси приостановлен";
+                    await report(ConnectionStage.Repair, retry, Feedback.Explain(ex), (ex as WfpException)?.Problem);
                     await Task.Delay(TimeSpan.FromSeconds(Math.Min(1 << attempt, 30)), cancel);
                 }
             }
         }
-        finally
-        {
-            try { lease?.Dispose(); }
-            finally { guard?.Dispose(); }
-        }
+        try { await WatchProtection(Attempts, () => guard?.DnsBlockV4, report, cancel); }
+        finally { guard?.Dispose(); }
     }
 }

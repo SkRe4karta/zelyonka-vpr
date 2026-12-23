@@ -287,14 +287,57 @@ internal static class Preview
             _ => { }, CancellationToken.None)).GetAwaiter().GetResult();
         if (result.Stage != ConnectionStage.Checked)
             throw new InvalidOperationException("Audit helper failed: " + result.Problem);
+        Task.Run(AuditRepair).GetAwaiter().GetResult();
         var ui = MainWindow.AuditInterface(restored);
         File.WriteAllText(Path.Combine(folder, "audit.log"), "PASS CurrentUser DPAPI, backup rotation, integrity, WFP native layouts, named pipe IPC, broker validation-only mode\n" +
             "PASS Unchanged settings preserve backup and a stale writer cannot overwrite profiles\n" +
+            "PASS WFP detach and process-start failures retain active protection until cancellation\n" +
+            "PASS Proxy retries refuse external changes to the server, flags or exclusions\n" +
             "PASS Native WFP application identifiers for all four Windows engines and loopback interface LUID\n" +
             "PASS Port ownership and rejection of foreign listeners\nPASS Meeting reconnect, refusal and conference end handling\n" +
             "PASS UI VPS automatic SSH sign-in, replacement cancellation and missing-login setup\n" +
             string.Join("\n", ui.Select(msg => "PASS UI " + msg)));
     }
+    private static async Task AuditRepair()
+    {
+        foreach (var error in new Exception[] { new WfpException(new WfpProblem(5, WfpStep.Detach, 0)),
+            new System.ComponentModel.Win32Exception(2) })
+        {
+            using var cancel = new CancellationTokenSource();
+            SessionReply? reply = null;
+            Task Report(ConnectionStage stage, string caption, string? problem, WfpProblem? filter, ulong dns)
+            {
+                reply = new SessionReply(stage, caption, problem, filter, dns);
+                return Task.CompletedTask;
+            }
+            var active = Broker.WatchProtection(() => Task.FromException(error), () => 17, Report, cancel.Token);
+            if (active.IsCompleted || reply is not { Stage: ConnectionStage.Repair, DnsBlockV4: 17 } ||
+                reply.FilterError != (error as WfpException)?.Problem)
+                throw new InvalidOperationException("Protection returned without a stop request.");
+            cancel.Cancel();
+            try { await active.WaitAsync(TimeSpan.FromSeconds(2)); }
+            catch (OperationCanceledException) when (active.IsCanceled) { }
+            if (!active.IsCanceled) throw new InvalidOperationException("Protection did not release.");
+            try
+            {
+                await Broker.WatchProtection(() => Task.FromException(error), () => null, Report,
+                    CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(2));
+                throw new InvalidOperationException("Failure without protection was lost.");
+            }
+            catch (Exception ex) when (ReferenceEquals(ex, error)) { }
+        }
+        var baseline = new SystemProxy.Snapshot(1, "", "");
+        SystemProxy.RequireUnchanged(null, baseline);
+        SystemProxy.RequireUnchanged(baseline, baseline with { });
+        foreach (var changed in new[] { baseline with { Flags = 3 }, baseline with { Bypass = "localhost" },
+            baseline with { Server = "127.0.0.1:12345" } })
+        {
+            try { SystemProxy.RequireUnchanged(baseline, changed); }
+            catch (ClientException e) when (!e.CanRetry) { continue; }
+            throw new InvalidOperationException("Unexpected proxy edit accepted.");
+        }
+    }
+
     private static void WriteIcon(string folder)
     {
         var all = new List<(int Size, byte[] Bytes)>();

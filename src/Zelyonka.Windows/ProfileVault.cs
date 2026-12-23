@@ -166,6 +166,7 @@ internal static class Feedback
         HttpRequestException => "Не удалось получить ответ по HTTPS. Проверьте сеть и сертификат сервиса.",
         System.Net.Sockets.SocketException => "Сетевое соединение недоступно. Проверьте адрес и порт.",
         System.ComponentModel.Win32Exception { NativeErrorCode: 1223 } => "Запрос прав администратора отменён.",
+        System.ComponentModel.Win32Exception => "Windows не смогла выполнить системную операцию. Проверьте права и доступность компонентов.",
         FileNotFoundException => "Файл не найден. Проверьте расположение.",
         IOException => "Не удалось прочитать или записать файл. Проверьте доступ и свободное место.",
         JsonException => "Не удалось прочитать JSON. Проверьте формат.",

@@ -10,13 +10,16 @@ internal sealed class SystemProxy : IDisposable
     internal sealed record Undo(Snapshot Before, Snapshot Applied);
     private static readonly string Marker = Path.Combine(ProfileVault.Root, "proxy.vprdata");
     private bool owns;
+    internal Snapshot Before { get; }
+    private readonly Snapshot applied;
 
-    internal SystemProxy(int port)
+    internal SystemProxy(int port, Snapshot? expected)
     {
         Validate.Number(port.ToString(), "Порт", 1024, 65535);
         Recover();
-        var before = Read();
-        var after = new Snapshot(3, $"127.0.0.1:{port}", "localhost;127.*;[::1]");
+        var before = Before = Read();
+        RequireUnchanged(expected, before);
+        var after = applied = new Snapshot(3, $"127.0.0.1:{port}", "localhost;127.*;[::1]");
         if (Same(before, after))
             throw new ClientException("Этот адрес уже назначен системным прокси. Сначала проверьте настройки Windows.");
         Directory.CreateDirectory(ProfileVault.Root);
@@ -30,6 +33,12 @@ internal sealed class SystemProxy : IDisposable
         }
         catch { Recover(); throw; }
     }
+    internal static void RequireUnchanged(Snapshot? expected, Snapshot current)
+    {
+        if (expected != null && !Same(expected, current))
+            throw new ClientException("Параметры прокси Windows изменены. Проверьте их перед подключением.", false);
+    }
+    internal void RequireOwnership() => RequireUnchanged(applied, Read());
     internal static bool Same(Snapshot one, Snapshot other) => one.Flags == other.Flags && one.Server.Equals(other.Server, StringComparison.OrdinalIgnoreCase) &&
         one.Bypass.Equals(other.Bypass, StringComparison.OrdinalIgnoreCase);
     internal static bool Recover()
