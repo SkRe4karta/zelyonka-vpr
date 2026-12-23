@@ -260,6 +260,9 @@ public sealed class Profile
         get; set;
     }
     public int MuxConcurrency { get; set; } = 8;
+    public bool FragmentTls { get; set; }
+    public int FragmentBytes { get; set; } = 128;
+    public int FragmentDelayMs { get; set; } = 1;
     public int TcpKeepAlive
     {
         get; set;

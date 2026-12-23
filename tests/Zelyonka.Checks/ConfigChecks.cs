@@ -121,9 +121,26 @@ static partial class Checks
         });
         Additional(args);
         BetaDnsChecks();
+        Check("Fragment only TLS and validate limits before starting the core", () =>
+        {
+            var p = XrayImport.Parse(Vless).Profiles.Single();
+            p.FragmentTls = p.Mux = true;
+            var root = JsonNode.Parse(XrayConfig.Build(p, new(), new()))!;
+            var vpn = root["outbounds"]!.AsArray().Single(n => n!["tag"]!.ToString() == "vpn")!;
+            Expect(vpn["streamSettings"]!["finalmask"]!["tcp"]![0]!["settings"]!["packets"]!.ToString() == "tlshello");
+            Expect(vpn["mux"]!["enabled"]!.GetValue<bool>());
+            p.FragmentBytes = 0;
+            Reject(() => XrayConfig.Build(p, new(), new()));
+        });
         if (args.Length < 2 || args[0] != "--cores")
             return;
         var kit = new CoreKit(args[1]);
+        Check("Core -test TLS fragmentation and mux", () =>
+        {
+            var node = XrayImport.Parse(Vless).Profiles.Single();
+            node.Mux = node.FragmentTls = true;
+            kit.ValidateAsync(Engine.Xray, XrayConfig.Build(node, new(), new()), CancellationToken.None).GetAwaiter().GetResult();
+        });
         foreach (var mode in Enum.GetValues<AccessMode>())
             Check("Core -test global DNS " + mode, () =>
             {

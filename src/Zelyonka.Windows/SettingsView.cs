@@ -180,7 +180,7 @@ internal sealed partial class MainWindow
                 view.AddViews(Caption("Новые профили"), Field("Стратегия доменов", strategy),
                     Option("Распознавать HTTP, TLS и QUIC", Pref.DefaultSniff, on => Pref.DefaultSniff = on),
                     Line(), Option("Блокировать UDP на порту 443", Pref.DefaultBlockQuic, on => Pref.DefaultBlockQuic = on),
-                    Note("TLS и REALITY, SNI, ALPN, WS, XHTTP, gRPC, Mux и Keepalive зависят от типа узла и доступны в его параметрах."));
+                    Note("Фрагментация TLS и мультиплексор Mux настраиваются отдельно в параметрах узла Xray."));
                 ListProfiles(view, "Параметры узлов", p => Push(() => XrayPage(p.Id)));
             }
             else if (index == 1)

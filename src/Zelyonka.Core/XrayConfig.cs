@@ -346,6 +346,20 @@ public static class XrayConfig
                 var node = JsonNode.Parse(parsed.Profiles[0].Payload)!.AsObject();
                 if (parsed.Profiles[0].Protocol == "hysteria" && (p.Mux || p.TcpKeepAlive > 0))
                     throw new ClientException("Отключите TCP Keepalive и Mux для Hysteria 2.");
+                if (p.FragmentTls)
+                {
+                    if (node["streamSettings"] is not JsonObject stream ||
+                        stream["security"]?.ToString() is not ("tls" or "reality") ||
+                        stream["network"]?.ToString() is not ("tcp" or "raw" or "ws" or "grpc" or "httpupgrade" or "xhttp") ||
+                        stream["tlsSettings"]?["alpn"] is JsonArray protocols && protocols.Any(x => x?.ToString() == "h3"))
+                        throw new ClientException("Фрагментация доступна для TLS и REALITY по TCP без HTTP/3.");
+                    int length = Validate.Number(p.FragmentBytes.ToString(), "Размер фрагмента", 16, 4096);
+                    int delay = Validate.Number(p.FragmentDelayMs.ToString(), "Пауза", 0, 50);
+                    stream["finalmask"] = Node(new
+                    {
+                        tcp = new[] { new { type = "fragment", settings = new { packets = "tlshello", length, delay } } }
+                    });
+                }
                 if (p.Mux)
                 {
                     if (!string.IsNullOrEmpty(node["settings"]?["flow"]?.ToString()))

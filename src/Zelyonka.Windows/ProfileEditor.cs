@@ -90,7 +90,7 @@ internal sealed partial class MainWindow
             },
                 p.Engine switch
                 {
-                    Engine.Xray => "Транспорт, TLS, Mux и Keepalive",
+                    Engine.Xray => "Транспорт, TLS, фрагментация и Mux",
                     Engine.OlcRtc when p.Rtc?.Guest == true => "Телемост, WireGuard и параметры видео",
                     Engine.OlcRtc => "Сервис, UDP, liveness и ICE",
                     _ => "Endpoint, AllowedIPs и ключи"
@@ -458,12 +458,25 @@ internal sealed partial class MainWindow
         main.IsEnabled = editable;
         var concurrency = Box(p.MuxConcurrency.ToString(), 3);
         var keep = Box(p.TcpKeepAlive.ToString(), 4);
-        var mux = Switch("Объединять потоки · Mux", p.Mux);
+        var mux = Switch("Мультиплексор · Mux", p.Mux);
+        var fragment = Switch("Фрагментация TLS ClientHello", p.FragmentTls);
+        var bytes = Box(p.FragmentBytes.ToString(), 4);
+        var delay = Box(p.FragmentDelayMs.ToString(), 2);
+        bool supportsFragments = secure is "tls" or "reality" && network is "tcp" or "raw" or "ws" or "grpc" or "httpupgrade" or "xhttp";
         if (network == "hysteria")
             fields.AddViews(main, Note("Hysteria 2 использует QUIC поверх UDP. Серверу нужна поддержка TLS 1.3 и HTTP/3."));
         else
             fields.AddViews(main, Caption("Транспорт"), mux, Gap(10), Field("Одновременные потоки", concurrency, "1–128. Для Vision Mux следует отключить."),
             Field("TCP Keepalive, с", keep, "0 — использовать настройки ядра."));
+        if (supportsFragments || p.FragmentTls)
+        {
+            var options = Columns(Field("Размер, байт", bytes, "16–4096").MarginOf(0, 0, 10, 0),
+                Field("Пауза, мс", delay, "0–50"), 0, 135);
+            void ShowFragmentOptions() => options.ShowIf(fragment.IsChecked == true);
+            fragment.Click += (_, _) => ShowFragmentOptions();
+            ShowFragmentOptions();
+            fields.AddViews(Gap(10), fragment, Gap(6), options);
+        }
         void SaveXray()
         {
             if (editable)
@@ -476,6 +489,12 @@ internal sealed partial class MainWindow
                 p.Payload = parsed.Payload;
                 p.Host = parsed.Host;
                 p.Port = parsed.Port;
+            }
+            p.FragmentTls = fragment.IsChecked == true;
+            if (p.FragmentTls)
+            {
+                p.FragmentBytes = Validate.Number(bytes.Text, "Размер фрагмента", 16, 4096);
+                p.FragmentDelayMs = Validate.Number(delay.Text, "Пауза", 0, 50);
             }
             p.Mux = mux.IsChecked == true;
             p.MuxConcurrency = Validate.Number(concurrency.Text, "Mux", 1, 128);
