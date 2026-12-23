@@ -57,18 +57,13 @@ public partial class App : Application
                 if (e.Args[0] == "--demo-vps") demo.OpenDemoCabinet();
                 return;
             }
-            bool startup = e.Args is ["--startup"] or ["--startup", "--stand"];
-            if (e.Args.FirstOrDefault() == "--startup" && !startup)
-                throw new ClientException("Неверные параметры автозапуска.");
-            bool stand = e.Args is ["--stand"] or ["--startup", "--stand"];
-            bool lab = stand || e.Args is ["--lab", _];
+            bool lab = e.Args is ["--lab", _] or ["--stand"];
             if (e.Args.FirstOrDefault() == "--lab" && !lab)
                 throw new ClientException("Укажите IPv4-адрес стенда.");
             mutex = new Mutex(true, @"Local\zelyonka-vpr-" + Suffix, out ownsMutex);
             activate = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\zelyonka-open-" + Suffix);
             if (!ownsMutex)
             {
-                if (startup) { Shutdown(0); return; }
                 if (lab)
                 {
                     MessageBox.Show("Перед открытием стенда закройте запущенный клиент через Ctrl+Q.", "zelenoglasska");
@@ -79,7 +74,7 @@ public partial class App : Application
                 Shutdown(0);
                 return;
             }
-            var store = stand ? ProfileVault.SingleStand() :
+            var store = e.Args is ["--stand"] ? ProfileVault.SingleStand() :
                 lab ? ProfileVault.Lab(e.Args[1]) : new ProfileVault(ProfileVault.Root);
             ClientState state;
             try
@@ -97,13 +92,11 @@ public partial class App : Application
                     return;
                 }
                 state = ProfileVault.Read(store.Backup);
-                state.Settings.ConnectAtLaunch = false;
                 if (File.Exists(store.Location))
                     File.Copy(store.Location, store.Location + ".bad-" + Guid.NewGuid().ToString("N"));
                 ProfileVault.Atomic(store.Location, ProfileVault.Protect(state));
             }
             var window = new MainWindow(state, store);
-            if (startup || lab || e.Args.Length == 0) window.PrepareLaunch(startup);
             MainWindow = window;
             DispatcherUnhandledException += HandleError;
             registration = ThreadPool.RegisterWaitForSingleObject(activate, (_, _) => Dispatcher.BeginInvoke(window.Reveal), null, Timeout.Infinite, false);
