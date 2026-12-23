@@ -80,6 +80,31 @@ public sealed class CoreKit(string root)
         return info;
     }
 
+    // A redirected anonymous pipe may be blocked inside a synchronous flush.
+    // Limit this phase independently of the listener/adapter readiness timeout.
+    public static async Task SendConfigAsync(Process child, string config, CancellationToken cancel)
+    {
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+        limit.CancelAfter(TimeSpan.FromSeconds(15));
+        using var stop = limit.Token.Register(() =>
+        {
+            try { if (!child.HasExited) child.Kill(); }
+            catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception) { }
+        });
+        try
+        {
+            await child.StandardInput.WriteAsync(config.AsMemory(), limit.Token).ConfigureAwait(false);
+            await child.StandardInput.FlushAsync(limit.Token).ConfigureAwait(false);
+            child.StandardInput.Close();
+            limit.Token.ThrowIfCancellationRequested();
+        }
+        catch (Exception e) when (limit.IsCancellationRequested && e is IOException or OperationCanceledException)
+        {
+            cancel.ThrowIfCancellationRequested();
+            throw new ClientException("Ядро не приняло настройки за 15 секунд.");
+        }
+    }
+
     public async Task ValidateAsync(Engine engine, string config, CancellationToken cancel)
     {
         cancel.ThrowIfCancellationRequested();
@@ -99,8 +124,7 @@ public sealed class CoreKit(string root)
         {
             var output = outputReader.BaseStream.CopyToAsync(Stream.Null, 8192, timeout.Token);
             var errors = errorReader.BaseStream.CopyToAsync(Stream.Null, 8192, timeout.Token);
-            await process.StandardInput.WriteAsync(config.AsMemory(), timeout.Token).ConfigureAwait(false);
-            process.StandardInput.Close();
+            await SendConfigAsync(process, config, timeout.Token).ConfigureAwait(false);
             await process.WaitForExitAsync(timeout.Token).ConfigureAwait(false);
             await Task.WhenAll(output, errors).ConfigureAwait(false);
             if (process.ExitCode != 0)

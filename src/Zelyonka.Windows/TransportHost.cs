@@ -201,8 +201,7 @@ internal sealed class TransportHost : IAsyncDisposable
         // to disappear before a reconnect can safely reuse this port.
         int proxyPort = capture?.Socks.Port ?? (adapter ? 0 : port);
         if (proxyPort != 0) listeners.Add(new(proxyPort, child.Id));
-        await child.StandardInput.WriteAsync(json.AsMemory(), cancel);
-        child.StandardInput.Close();
+        await CoreKit.SendConfigAsync(child, json, cancel);
         if (capture != null)
         {
             await RequireReady(() => ListenerOwner.IsReady(proxyPort, child.Id), TimeSpan.FromSeconds(15),
@@ -210,8 +209,7 @@ internal sealed class TransportHost : IAsyncDisposable
             if (capture.SingBoxConfig is { } config)
             {
                 var sing = Start(CoreKit.SingBox, "run", "-c", "stdin");
-                await sing.StandardInput.WriteAsync(config.AsMemory(), cancel);
-                sing.StandardInput.Close();
+                await CoreKit.SendConfigAsync(sing, config, cancel);
             }
             else
             {
@@ -356,7 +354,7 @@ internal sealed class TransportHost : IAsyncDisposable
             }
             catch (OperationCanceledException)
             {
-                throw new ClientException("Windows не подтвердила завершение ядра или освобождение локального порта.");
+                throw new ClientException("Windows не подтвердила завершение ядра или освобождение локального порта.", false);
             }
             finally
             {

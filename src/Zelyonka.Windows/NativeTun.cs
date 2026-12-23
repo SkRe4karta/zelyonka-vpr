@@ -46,7 +46,7 @@ internal sealed class NativeTun : IAsyncDisposable
         try { await run.WaitAsync(TimeSpan.FromSeconds(10)).ConfigureAwait(false); }
         catch (TimeoutException)
         {
-            throw new ClientException("tun2proxy не подтвердил остановку. Проверьте адаптер Windows.");
+            throw new ClientException("tun2proxy не подтвердил остановку. Проверьте адаптер Windows.", false);
         }
         finally
         {
