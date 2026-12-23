@@ -99,10 +99,13 @@ internal sealed partial class MainWindow
                 H(IconButton("settings", "Адрес и вход по SSH", () => Keep(() => HostForm(host))),
                     section == 0 ? null : IconButton("refresh", "Обновить трафик по SSH", () => MemberRequest(host, profiles, null), "Accent")),
                 Card(Icon("node", 22, "Accent"), "Tint", 10, 11).MarginOf(0, 0, 12, 0));
-            var bodyView = V(Card(info, "Raised", 14, 14, "Line"), Gap(14),
-                Segments(["Пользователи", "Протоколы"], section, i => { section = i; RenderBody(); }), Gap(14));
+            var tabs = Segments(["Пользователи", "Протоколы"], section, i => { section = i; RenderBody(); });
+            tabs.VerticalAlignment = VerticalAlignment.Center;
+            var overview = new AdaptiveGrid(328, gap: 14).AddViews(info, tabs);
+            var bodyView = V(Card(overview, "Raised", 14, 14, "Line"), Gap(16));
             if (section == 1)
             {
+                var protocols = new AdaptiveGrid(310, 3, 12);
                 foreach (var engine in new[] { Engine.WireGuard, Engine.AmneziaWG, Engine.OlcRtc })
                 {
                     void Deploy()
@@ -121,9 +124,9 @@ internal sealed partial class MainWindow
                         rows.AddViews(Gap(5), Line(), Row(p.Title, detail, () => EditProfile(p), style: "bare"));
                     }
                     if (group.Length == 0) rows.AddViews(Gap(7), ActionButton("Установить по SSH", Deploy, "plus", "line"));
-                    bodyView.AddViews(Card(rows, "Raised", 12, 14, "Line"), Gap(10));
+                    protocols.AddViews(Card(rows, "Raised", 12, 14, "Line"));
                 }
-                bodyView.AddViews(Note("Каждая служба устанавливается отдельно. Проверка VPS и подтверждение изменений выполняются перед установкой.", "lock"));
+                bodyView.AddViews(protocols, Gap(12), Note("Каждая служба устанавливается отдельно. Проверка VPS и подтверждение изменений выполняются перед установкой.", "lock"));
                 return Editor("Кабинет VPS", bodyView);
             }
             if (profiles.Length == 0)
@@ -145,15 +148,18 @@ internal sealed partial class MainWindow
                 {
                     var pending = members.Any(u => u.Parent == owner.Id && u.Pending);
                     bool legacy = members.Any(u => u.Parent == owner.Id && u.Room != owner.Rtc!.Room);
-                    var entry = V(Between(Txt(owner.Title, 15, "Ink", true, true), Badge("Владелец"),
+                    var identity = V(Between(Txt(owner.Title, 15, "Ink", true, true), Badge("Владелец"),
                             Icon("rtc", 17, "Accent").MarginOf(0, 0, 9, 0)), Gap(5),
-                        Detail(legacy ? "Телемост · сохранена отдельная встреча участников" : "Телемост · общая встреча"),
-                        Gap(10), Between(Row(pending ? "Завершить выдачу" : "Создать участника",
+                        Detail(legacy ? "Телемост · сохранена отдельная встреча участников" : "Телемост · общая встреча"));
+                    identity.VerticalAlignment = VerticalAlignment.Center;
+                    var invite = Between(Row(pending ? "Завершить выдачу" : "Создать участника",
                             pending ? "Проверьте ожидающий ключ" : "Личный ключ без лимитов",
                             () => IssueMeeting(owner), "plus", "line"),
-                            IconButton("edit", "Открыть профиль владельца", () => EditProfile(owner), "Accent").MarginOf(7, 0, 0, 0)));
-                    list.AddViews(Card(entry, "Raised", 12, 14, "Line"), Gap(9));
+                            IconButton("edit", "Открыть профиль владельца", () => EditProfile(owner), "Accent").MarginOf(7, 0, 0, 0));
+                    var entry = new AdaptiveGrid(332, gap: 12).AddViews(identity, invite);
+                    list.AddViews(Card(entry, "Raised", 12, 14, "Line"), Gap(12));
                 }
+                var users = new AdaptiveGrid(318, 4, 12);
                 foreach (var u in members.Where(u => u.Name.Contains(search.Trim(), StringComparison.OrdinalIgnoreCase))
                     .OrderByDescending(u => u.Pending).ThenBy(u => u.Name))
                 {
@@ -174,8 +180,9 @@ internal sealed partial class MainWindow
                     button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
                     button.Padding = new Thickness(14, 10, 14, 11);
                     AutomationProperties.SetName(button, u.Name);
-                    list.AddViews(button, Gap(9));
+                    users.AddViews(button);
                 }
+                if (users.Children.Count > 0) list.AddViews(users);
                 if (list.Children.Count == 0) list.AddViews(Note(members.Length == 0 ?
                     "Здесь появятся выданные ключи. Для загрузки пользователей с VPS нажмите «Обновить»." : "Никого не найдено."));
             }
@@ -221,19 +228,27 @@ internal sealed partial class MainWindow
         var fields = V();
         if (current != null)
         {
-            fields.AddViews(Card(V(Between(Txt(UsageText(current), 15, "Ink", true), Badge(current.Status)),
+            var summary = V(Between(Txt(UsageText(current), 15, "Ink", true), Badge(current.Status)),
                 Gap(6), Detail(current.Checked == null ? "Повторите отправку или обновите список по SSH." :
-                    $"Последняя сверка {current.Checked.Value.LocalDateTime:dd.MM.yyyy HH:mm}"))), Gap(12));
+                    $"Последняя сверка {current.Checked.Value.LocalDateTime:dd.MM.yyyy HH:mm}"));
+            var actions = new AdaptiveGrid(310, gap: 12).AddViews(summary);
             if (current.Secret.Length == 0)
-                fields.AddViews(Note("Ключ выдан на другом компьютере. На этом устройстве можно управлять доступом."), Gap(10));
+                actions.AddViews(Note("Ключ выдан на другом компьютере. На этом устройстве можно управлять доступом."));
             else if (!current.Pending && current.Allowed && current.Applied)
-                fields.AddViews(ActionButton("Выдать конфигурацию", () => ShowAccessKey(Selected(), current), "file", "soft"), Gap(12));
+                actions.AddViews(ActionButton("Выдать конфигурацию", () => ShowAccessKey(Selected(), current), "file", "line"));
+            fields.AddViews(Card(actions, "Raised", 14, 14, "Line"), Gap(12));
         }
-        fields.AddViews(Field("Имя пользователя", name), Field("Протокол", choose, current == null ? null :
-                "Для другого протокола выдайте новый ключ."),
-            Pair(Field("Лимит, ГиБ", limit, "Пусто — без лимита."),
-                Field("Действует по", until, "ДД.ММ.ГГГГ или пусто.")),
-            enabled, Gap(11), help);
+        var identity = new AdaptiveGrid(184, gap: 10).AddViews(Field("Имя пользователя", name),
+            Field("Протокол", choose, current == null ? null : "Для другого протокола выдайте новый ключ."));
+        var limits = new AdaptiveGrid(148, gap: 10).AddViews(
+            Field("Лимит, ГиБ", limit, "Пусто — без лимита."),
+            Field("Действует по", until, "ДД.ММ.ГГГГ или пусто."));
+        var layout = new AdaptiveGrid(340, gap: 12).AddViews(
+            FormGroup("Профиль", "key", identity, help),
+            FormGroup("Условия доступа", "lock", limits, Line(), Gap(10), enabled));
+        // When the two groups stack, shorter fields can share a row within each group.
+        layout.SizeChanged += (_, _) => identity.Stack = limits.Stack = layout.MultipleColumns;
+        fields.AddViews(layout);
         void Submit()
         {
             decimal cap = 0;
