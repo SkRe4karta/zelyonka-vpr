@@ -50,7 +50,12 @@ internal sealed partial class MainWindow
         );
         yield return ("new-wire", false, true, 1, w => w.AddProfile(1));
         yield return ("meeting", true, false, 2, w => w.NewRtc());
-        yield return ("telemost", false, true, 2, w => w.NewRtc(true));
+        yield return ("telemost", false, true, 2, w => w.Keep(() => w.MeetingForm(null, false, telemost: true)));
+        yield return ("developer", true, true, 3, w =>
+        {
+            w.OpenSettings(9);
+            for (int i = 0; i < 5; i++) w.VersionTap();
+        });
         yield return ("guest", true, true, 2, w => w.Keep(() => w.MeetingForm(null, false, true)));
         yield return ("server", true, true, 1, w => w.Keep(() => w.HostForm(null, new DeployChoice { Engine = Engine.AmneziaWG })));
         yield return ("tunnel", false, false, 1, w => w.NewWire(Engine.AmneziaWG));

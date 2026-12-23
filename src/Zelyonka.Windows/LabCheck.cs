@@ -13,7 +13,7 @@ internal static class LabCheck
     internal static async Task<int> Run(string[] args)
     {
         LabSignals? signals = args is ["--lab-signals", _, "wg" or "awg" or "rtc" or "guest"] or
-            ["--lab-bridge" or "--lab-204", _, "rtc" or "guest"] or
+            ["--lab-bridge" or "--lab-204", _, "rtc" or "rtc-room" or "rtc-tile" or "rtc-qr" or "guest"] or
             ["--lab-channel", _, "direct-guest"] ? new() : null;
         int result = await Execute(args, signals);
         signals?.Summary(result);
@@ -112,7 +112,7 @@ internal static class LabCheck
             bool loss = args is ["--lab-loss", _, "guest"];
             bool web = args is ["--lab-web", _, "wg" or "awg"];
             bool adapter = web || transfer || loss || recovery || endurance || continuity ||
-                args is ["--lab-adapter", _, "wg" or "awg" or "rtc" or "guest" or "xray"];
+                args is ["--lab-adapter", _, "wg" or "awg" or "rtc" or "rtc-room" or "rtc-tile" or "rtc-qr" or "guest" or "xray"];
             if (args is not ["--lab-check", _, _] && signals == null && !adapter) return failure;
             Profile profile;
             Profile? guestWire = null;
@@ -145,7 +145,8 @@ internal static class LabCheck
                 failure = 15;
                 var kind = args[2] switch
                 {
-                    "wg" => Engine.WireGuard, "awg" => Engine.AmneziaWG, "rtc" or "guest" or "direct-guest" => Engine.OlcRtc,
+                    "wg" => Engine.WireGuard, "awg" => Engine.AmneziaWG,
+                    "rtc" or "rtc-room" or "rtc-tile" or "rtc-qr" or "guest" or "direct-guest" => Engine.OlcRtc,
                     _ => throw new ArgumentException()
                 };
                 var state = vault.Load();
@@ -170,6 +171,21 @@ internal static class LabCheck
                         profile = GuestChannel.Trial(profile, peer);
                     }
                     guestWire = GuestChannel.Resolve(state, profile);
+                }
+                else if (args[2] is "rtc-room" or "rtc-tile" or "rtc-qr")
+                {
+                    // A one-off participant link, never a guest fallback or a vault update.
+                    byte[] room = await ReadInput(1024, ct);
+                    try
+                    {
+                        profile = TrialRoom(state, server, Encoding.UTF8.GetString(room).Trim());
+                        if (args[2] != "rtc-room")
+                        {
+                            profile.Rtc!.Transport = args[2] == "rtc-tile" ? RtcTransport.VideoTile : RtcTransport.Video;
+                            profile.Rtc.Frames = 30;
+                        }
+                    }
+                    finally { CryptographicOperations.ZeroMemory(room); }
                 }
                 else profile = candidates.Single(p => p.Rtc?.Guest != true);
             }
@@ -288,6 +304,20 @@ internal static class LabCheck
             return profile.Engine == Engine.Xray || exit.Equals(IPAddress.Parse(address)) ? 0 : 21;
         }
         catch (Exception) { return failure; }
+    }
+
+    internal static Profile TrialRoom(ClientState state, Server server, string link)
+    {
+        var source = state.Profiles.Single(p => p.ServerId == server.Id &&
+            p is { Engine: Engine.OlcRtc, Managed: true, PendingInstall: false, Archived: false,
+                PendingMeeting: null, Rtc: { Guest: false, Service: ServiceKind.Telemost } });
+        var profile = state.Copy(source);
+        var options = profile.Rtc!;
+        options.Room = RtcConfig.NormalizeRoom(ServiceKind.Telemost, link);
+        if (state.Profiles.Any(p => p.Rtc is { Guest: true } g && g.Room == options.Room))
+            throw new ClientException("Эта комната уже используется тестовым профилем.");
+        RtcConfig.Check(options);
+        return profile;
     }
 
     // Refuse to silently substitute lab defaults or a different Telemost room.

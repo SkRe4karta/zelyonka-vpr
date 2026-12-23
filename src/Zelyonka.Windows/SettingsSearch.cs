@@ -37,7 +37,8 @@ internal sealed partial class MainWindow
             menu.AddViews(b);
         }
 
-        Link("Новая встреча Телемоста", 0, "яндекс создать yandex id oauth client вход", () => NewRtc(true));
+        if (!demo) Link("Открыть Телемост", 0, "яндекс создать yandex браузер встреча", OpenTelemost);
+        if (developer && !demo) Link("Создать через Яндекс ID", 0, "телемост yandex id oauth client вход", () => NewRtc(true));
         Link("Вставить ссылку встречи", 0, "телемост яндекс jitsi wb stream ссылка комната id room ключ", () => NewRtc());
         Link("Сеть olcRTC", 0, "ключ udp потоки ipv4 канал vp8 ice dns resolver статистика", () => OpenSettings(0, 1));
         Link("Связь olcRTC", 0, "liveness проверка таймаут связь перезапуск минуты пропуски", () => OpenSettings(0, 2));
@@ -65,7 +66,7 @@ internal sealed partial class MainWindow
     {
         Push(() =>
         {
-            var profiles = Data.Profiles.Where(p => !p.Archived).ToList();
+            var profiles = Data.Profiles.Where(p => !p.Archived && VisibleProfile(p)).ToList();
             var view = profiles.Count == 0 ? V(Note("Сначала добавьте профиль. Общие адреса можно изменить в разделе «DNS и сеть».")) :
                 ProfileRows(profiles, p => Row(Friendly(p), Summary(p), () => Push(() => NetworkPage(p.Id)), TabIcons[p.Tab]));
             return Editor("DNS профиля", view, subtitle: "Выберите профиль для настройки обычного DNS, DNS over HTTPS и отдельных доменов.");

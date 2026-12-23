@@ -18,7 +18,7 @@ internal static class Preview
         {
             var state = Sample(sample);
             state.Settings = new Preferences { Expanded = wide, Theme = theme, LastTab = tab, Advanced = true };
-            var win = new MainWindow(state, null, sample && name is not ("telemost" or "server" or "service" or "import"));
+            var win = new MainWindow(state, null, sample && name is not ("telemost" or "meeting" or "developer" or "server" or "service" or "import"));
             if (width.HasValue)
                 win.Width = width.Value;
             if (height.HasValue)

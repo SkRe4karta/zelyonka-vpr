@@ -32,7 +32,7 @@ internal sealed partial class MainWindow
         DateTimeOffset.FromUnixTimeSeconds(u.Expires - 1).LocalDateTime.ToString("dd.MM.yyyy");
 
     private Profile[] Services(Guid serverId) => Data.Profiles.Where(p =>
-        p.ServerId == serverId && AccessUser.Supports(p)).OrderBy(p => p.Engine).ToArray();
+        p.ServerId == serverId && VisibleProfile(p) && AccessUser.Supports(p)).OrderBy(p => p.Engine).ToArray();
 
     private void OpenCabinet()
     {
@@ -191,8 +191,9 @@ internal sealed partial class MainWindow
         var until = Box(current == null ? "" : Until(current), 10);
         var enabled = Switch("Разрешить доступ", current?.Enabled ?? true);
         var room = Box("", 1024);
-        var roomView = Field("Встреча для пользователей", ProtectedImport(room),
-            "Создайте отдельную встречу Телемоста и вставьте ссылку или ID. Комната владельца останется без изменений.");
+        var roomView = V(Field("Встреча для пользователей", ProtectedImport(room),
+            "Создайте отдельную встречу Телемоста и вставьте ссылку или ID. Комната владельца останется без изменений."),
+            demo ? null : ActionButton("Создать встречу в браузере", OpenTelemost, "arrow", "soft").MarginOf(0, 0, 0, 10));
         var help = Detail("");
         Profile Selected() => profiles[choose.SelectedIndex];
         string? MembersRoom() => Data.Users.FirstOrDefault(u => u.Parent == Selected().Id && !u.Pending)?.Room;

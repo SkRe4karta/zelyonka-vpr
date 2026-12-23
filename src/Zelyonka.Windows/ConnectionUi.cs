@@ -13,6 +13,7 @@ internal sealed partial class MainWindow
             AddProfile(index);
             return;
         }
+        if (!VisibleProfile(p)) return;
         if (demo)
         {
             CheckProfile(p);

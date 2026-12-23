@@ -337,10 +337,10 @@ internal sealed partial class MainWindow : Window
     {
         var title = H(Icon("logo", 23, "Accent"), Gap(11), Txt(vault?.IsLab == true ? "zelyonka vpr · Стенд" : "zelyonka vpr",
             vault?.IsLab == true && !Wide ? 15 : 19.5).MarginOf(0, 0, 0, 2));
-        if (demo || Data.Profiles.Count == 0)
+        if (DeveloperMode)
         {
-            var demoButton = Btn(Txt("Демо", 11.6, "Accent", true), DemoInfo, "selected",
-                demo ? "О деморежиме" : "Открыть демо без подключения");
+            var demoButton = Btn(Txt(demo ? "Демо" : "skre4karta", 11.6, "Accent", true), DeveloperPanel, "selected",
+                demo ? "О деморежиме" : "Режим разработчика skre4karta");
             demoButton.Padding = new Thickness(7, 3, 7, 3);
             demoButton.MinHeight = 24;
             title.Children.Add(demoButton.MarginOf(7));
@@ -402,7 +402,7 @@ internal sealed partial class MainWindow : Window
                 Gap(17), ActionButton("Понятно", Dismiss)));
             return;
         }
-        if (Previewing)
+        if (Previewing || !developer)
             return;
         Safe(() =>
         {
@@ -495,7 +495,7 @@ internal sealed partial class MainWindow : Window
         toastTimer.Stop();
     }
     private async void Work<T>(string message, Func<CancellationToken, Task<T>> job, Action<T> success, bool local = false,
-        Action<Exception>? failed = null, Action? cancelled = null)
+        Action<Exception>? failed = null, Action? cancelled = null, TextBlock? progressText = null)
     {
         if (operation != null)
             return;
@@ -507,7 +507,7 @@ internal sealed partial class MainWindow : Window
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
         operation = cts;
         var cancel = ActionButton("Отменить", () => cts.Cancel(), style: "soft");
-        PopUp(V(Txt(message, 16, "Ink", true, true), Gap(16), new ProgressBar
+        PopUp(V(progressText ?? Txt(message, 16, "Ink", true, true), Gap(16), new ProgressBar
         {
             IsIndeterminate = true,
             Height = 4,

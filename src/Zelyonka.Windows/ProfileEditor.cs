@@ -15,6 +15,7 @@ internal sealed partial class MainWindow
 
     private void EditProfile(Profile item)
     {
+        if (!VisibleProfile(item)) return;
         if (item.Id == session.ProfileId)
         {
             Toast("Остановите подключение перед изменением активного профиля.", true);

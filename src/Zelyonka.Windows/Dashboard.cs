@@ -178,7 +178,7 @@ internal sealed partial class MainWindow
 
     private FrameworkElement Dashboard(int index)
     {
-        Profile? current = Data.Pick(index);
+        Profile? current = CurrentProfile(index);
         var hero = Hero(index, current, session.Status);
         var add = ActionButton(AddNames[index], () => AddProfile(index), "plus", "soft");
         if (Wide)
@@ -194,13 +194,13 @@ internal sealed partial class MainWindow
             var right = Frame(ProfileList(index), bottom: add.MarginOf(22, 10, 22, 20));
             return Columns(left, new Border { BorderBrush = Ink("Line"), BorderThickness = new Thickness(1, 0, 0, 0), Child = right });
         }
-        var profile = current == null ? Row(index < 2 ? "Открыть файл" : "Создать встречу", index switch
+        var profile = current == null ? Row(index < 2 ? "Открыть файл" : "Яндекс Телемост", index switch
         {
             0 => "JSON, YAML, TXT или список в Base64",
             1 => "Конфигурация .conf или архив ZIP",
-            _ => "Яндекс Телемост через Яндекс ID"
+            _ => "Вставить ссылку или создать встречу"
         },
-            () => { if (index < 2) ImportFile(index); else NewRtc(true); }, index < 2 ? "file" : "rtc", "line") : ProfileButton(current, false, () => Push(() => ProfilePicker(index)));
+            () => { if (index < 2) ImportFile(index); else Keep(() => MeetingForm(null, false, telemost: true)); }, index < 2 ? "file" : "rtc", "line") : ProfileButton(current, false, () => Push(() => ProfilePicker(index)));
         profile.MinHeight = 72;
         var feed = index == 0 && current?.SubscriptionId is Guid sid ? Data.Subscriptions.FirstOrDefault(x => x.Id == sid) : null;
         var actions = V(feed == null ? null : Between(Txt(ProviderName(feed), 13, "Muted", true),
@@ -285,8 +285,8 @@ internal sealed partial class MainWindow
                         Protection[(int)guard] : "127.0.0.1:" + Pref.LocalPort, 12, "Muted").Centered());
             }
         }
-        if (current != null && (!state.Busy || ready))
-            group.AddViews(Gap(10), ProbeActions(current).Centered());
+        if (current != null)
+            group.AddViews(Gap(10), ProbeActions(index, compactHome: !Wide).Centered());
         group.Centered();
         var g = new Grid { ClipToBounds = true };
         g.AddViews(new WaveField(ready), new Viewbox
@@ -332,12 +332,32 @@ internal sealed partial class MainWindow
     private Guid? sourceAnchor;
     private Engine? wireFilter;
     private Guid? wireAnchor;
-    private FrameworkElement ProfileList(int index, bool compact = false)
-    {
-        var all = Data.Profiles.Where(p => p.Tab == index && !p.Archived)
+
+    private List<Profile> ProfilesOnTab(int index) =>
+        Data.Profiles.Where(p => p.Tab == index && !p.Archived && VisibleProfile(p))
             .OrderByDescending(p => index == 1 && p.Managed)
             .ThenByDescending(p => Pref.ShowFavoritesFirst && p.Favorite).ToList();
-        var current = Data.Pick(index);
+
+    // Both the list and the batch commands use this filter BEFORE paging.
+    // On the compact home screen it is the displayed profile's source that is visible.
+    private List<Profile> FilteredProfiles(int index, List<Profile> all, bool compactHome = false)
+    {
+        var current = CurrentProfile(index);
+        Guid source = compactHome || sourceAnchor != current?.Id ? current?.SubscriptionId ?? Guid.Empty :
+            filterSource ?? current?.SubscriptionId ?? Guid.Empty;
+        var wire = compactHome || wireAnchor != current?.Id ? current?.Engine : wireFilter ?? current?.Engine;
+        bool useSearch = index == 2 && all.Count >= 5;
+        var query = useSearch ? profileSearch[index] : "";
+        return all.Where(p => (index != 0 || (p.SubscriptionId ?? Guid.Empty) == source) &&
+            (index != 1 || p.Engine == wire) && (!useSearch || !favoritesOnly[index] || p.Favorite) &&
+            (query.Length == 0 || Friendly(p).Contains(query, StringComparison.OrdinalIgnoreCase) ||
+            Summary(p).Contains(query, StringComparison.OrdinalIgnoreCase))).ToList();
+    }
+
+    private FrameworkElement ProfileList(int index, bool compact = false)
+    {
+        var all = ProfilesOnTab(index);
+        var current = CurrentProfile(index);
         var active = current?.Id;
         string title = index switch
         {
@@ -434,6 +454,7 @@ internal sealed partial class MainWindow
             top.AddViews(Between(search, filterIcon.MarginOf(6, 0, 0, 0)).MarginOf(0, 9, 0, 0));
         }
         else { profileSearch[index] = ""; favoritesOnly[index] = false; }
+        if (compact && all.Count > 0) top.AddViews(ProbeActions(index).MarginOf(0, 6, 0, 0));
         top.AddViews(pager);
         void Filter(string query, bool scrollToSelected = false)
         {
@@ -441,10 +462,7 @@ internal sealed partial class MainWindow
             list.Children.Clear();
             pager.Child = null;
             viewport.ScrollToTop();
-            var matches = all.Where(p => (index != 0 || (p.SubscriptionId ?? Guid.Empty) == filterSource) &&
-                (index != 1 || p.Engine == wireFilter) && (!favoritesOnly[index] || p.Favorite) &&
-                (query.Length == 0 || Friendly(p).Contains(query, StringComparison.OrdinalIgnoreCase) ||
-                Summary(p).Contains(query, StringComparison.OrdinalIgnoreCase))).ToList();
+            var matches = FilteredProfiles(index, all);
             count.Child = Badge(matches.Count.ToString(), "Muted", "Soft");
             if (matches.Count == 0)
             {
@@ -512,8 +530,7 @@ internal sealed partial class MainWindow
     }
     private Button ProfileButton(Profile p, bool chosen, Action click)
     {
-        string timing = ProbeLabel(p);
-        var end = H(timing.Length == 0 ? null : Txt(timing, 11.5, "Accent", true).MarginOf(4),
+        var end = H(ProbeResults(p),
             p.Tab == 1 && p.Managed ? Badge("VPS").Tip("Создано в приложении").MarginOf(5) : null,
             p.Favorite ? Icon("starOn", 15, "Accent").MarginOf(4) : null, Icon(chosen ? "check" : "next", 17, chosen ? "Accent" : "Hint"));
         var content = Between(V(Txt(Friendly(p), 14.5, "Ink", true), Gap(3), Txt(Summary(p), 12, "Muted")), end,

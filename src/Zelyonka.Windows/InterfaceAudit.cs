@@ -127,6 +127,10 @@ internal sealed partial class MainWindow
         app.NewRtc();
         var provider = Find<ComboBox>(v => v.Items.Count == 3);
         Expect("Telemost is first", provider.SelectedIndex == 0 && provider.Items[0]?.ToString() == "Яндекс Телемост");
+        Expect("normal Telemost has a browser shortcut but no experiment or OAuth",
+            Find<Button>(b => AutomationProperties.GetName(b) == "Создать встречу в браузере").IsEnabled &&
+            !Walk<CheckBox>(app.body).Any(b => AutomationProperties.GetName(b).StartsWith("Телемост + WireGuard", StringComparison.Ordinal)) &&
+            !Walk<Button>(app.body).Any(b => AutomationProperties.GetName(b).Contains("Яндекс ID")));
         Click("Сеть");
         var channel = Find<ComboBox>(v => AutomationProperties.GetName(v) == "Канал WebRTC");
         Expect("The original Telemost transport stays on VP8", channel.SelectedIndex == 0 && !channel.IsEnabled);
@@ -180,6 +184,10 @@ internal sealed partial class MainWindow
         Expect("forget disabled local proxy password", !app.Pref.ProxyAuthentication && app.Pref.ProxyPassword.Length == 0);
         app.Go(2);
         app.NewRtc(true);
+        Arrange();
+        Expect("direct entry does not bypass the developer gate",
+            Walk<TextBox>(app.body).Any(v => v.MaxLength == 1024) &&
+            !Walk<TextBlock>(app.body).Any(v => v.Text.Contains("OAuth")));
         app.Back();
         Expect("cancelled creation leaves data intact", app.Data.Profiles.Count == 3 && !app.session.Busy);
         app.Go(0);
@@ -201,6 +209,13 @@ internal sealed partial class MainWindow
         Arrange();
         Expect("filter Xray by subscription without changing the selection", sources.Items.Count == 2 &&
             app.Data.Pick(0)?.Favorite == true && Walk<Button>(app.body).Any(b => AutomationProperties.GetName(b) == checkedProfile.Title));
+        List<Profile> Batch(int index) => app.FilteredProfiles(index, app.ProfilesOnTab(index));
+        Expect("both probe actions use the displayed subscription instead of the selected server",
+            Batch(0).Single().Id == checkedProfile.Id && app.Data.Pick(0)?.Id != checkedProfile.Id);
+        Click("Пинг");
+        Click("Проверить");
+        Expect("no batch can start in a preview window", app.operation == null && !app.session.Busy &&
+            app.measurements.Count == 0 && app.modal.Visibility != Visibility.Visible);
         Click("Закрепить подписку");
         using (var menu = app.BuildTrayMenu())
         {
@@ -216,6 +231,8 @@ internal sealed partial class MainWindow
             app.Data.Pick(0)?.Favorite == true && !Walk<TextBox>(app.body).Any(b => AutomationProperties.GetName(b) == "Поиск по профилям"));
         Find<ComboBox>(v => AutomationProperties.GetName(v) == "Источник профилей").SelectedIndex = 0;
         Click("Следующая страница");
+        Expect("batch scope spans every page of the selected source and no subscription rows",
+            Batch(0).Count == 2049 && Batch(0).All(p => p.SubscriptionId == null));
         Expect("paging keeps rendered servers bounded", Walk<Button>(app.body).Count() < 100);
         var pages = Find<ComboBox>(v => AutomationProperties.GetName(v) == "Страница профилей");
         pages.SelectedIndex = pages.Items.Count - 1;
@@ -273,7 +290,42 @@ internal sealed partial class MainWindow
             saved.Rules.Mode = TrafficMode.Only;
             meeting.CustomRules = new RoutingPolicy { OnFailure = FailPolicy.Strict };
             saved.Add(meeting);
+            app.Data.Selected.Remove(2);
+            var regular = app.CurrentProfile(2);
+            app.Data.Add(meeting);
+            Expect("hidden experiment leaves ordinary olcRTC selectable without changing saved selection",
+                regular != null && app.CurrentProfile(2)?.Id == regular.Id && app.Data.Pick(2)?.Id == meeting.Id);
+            app.OpenSettings(9);
+            for (int i = 0; i < 4; i++) Click("Версия приложения");
+            Expect("four taps leave developer tools hidden", !app.DeveloperMode && app.modal.Visibility != Visibility.Visible);
+            Click("Версия приложения");
+            Expect("fifth tap unlocks the experiment in this window",
+                app.DeveloperMode && !app.demo && app.CurrentProfile(2)?.Id == meeting.Id &&
+                Walk<TextBlock>(app.modal).Any(v => v.Text == "skre4karta"));
+            Click("Продолжить");
+            app.NewRtc(true);
+            Click("Создать через Яндекс ID");
+            Expect("preview blocks real OAuth even after unlocking", app.operation == null && app.modal.Visibility != Visibility.Visible);
+            app.Back();
+            Click("Версия приложения");
+            Click("Выйти из режима разработчика");
+            Expect("leaving developer tools restores ordinary olcRTC", !app.DeveloperMode && app.CurrentProfile(2)?.Id == regular?.Id);
             var snapshot = LabCheck.SelectedGuest(saved, host.Address, true);
+            var plain = ProvisionPlan.Prepare(host, new DeployChoice
+            {
+                Engine = Engine.OlcRtc, Name = "Synthetic stock",
+                Meeting = new RtcOptions { Room = "22222222222222", Key = RtcConfig.NewKey() }
+            }).Profile;
+            ManagedService.Reconcile(plain, new ServiceReport(true, plain.ServiceDigest));
+            saved.Profiles.Add(plain);
+            var trial = LabCheck.TrialRoom(saved, host, "https://telemost.yandex.ru/j/33333333333333");
+            Expect("trial uses stock olcRTC without mutating the saved room or guest selection",
+                trial.Rtc is { Guest: false, WireProfileId: null, Room: "33333333333333" } &&
+                plain.Rtc!.Room == "22222222222222" && trial.Rtc.Key == plain.Rtc.Key && saved.Pick(2)?.Id == meeting.Id);
+            bool rejected = false;
+            try { LabCheck.TrialRoom(saved, host, meeting.Rtc!.Room); }
+            catch (ClientException) { rejected = true; }
+            Expect("ordinary RTC trial rejects a WireGuard room", rejected);
             Expect("selected guest preserves the saved network options, profile policy and linked peer",
                 snapshot.Settings is { UseIPv6: true, AllowLan: false, AutoReconnect: true, ProxyPassword: "" } &&
                 snapshot.Rules is { Mode: TrafficMode.All, OnFailure: FailPolicy.Strict } &&
@@ -305,6 +357,28 @@ internal sealed partial class MainWindow
         Expect("demo is isolated from the real vault and defaults to Telemost", app.demo && app.vault == null && app.tab == 2 &&
             app.Data.Pick(2)?.Rtc?.Service == ServiceKind.Telemost &&
             Walk<Button>(app.body).Any(b => AutomationProperties.GetName(b) == "Проверить без подключения"));
+        Click("Проверить");
+        Expect("demo batch does not contact a meeting or produce synthetic results", app.operation == null &&
+            !app.session.Busy && app.measurements.Count == 0 && Walk<TextBlock>(app.modal).Any(v => v.Text == "Деморежим"));
+        Click("Понятно");
+        app.Go(1);
+        Click("WireGuard");
+        Expect("batch isolates ordinary WireGuard", Batch(1).Count > 0 && Batch(1).All(p => p.Engine == Engine.WireGuard));
+        Click("AmneziaWG 3.1");
+        Expect("batch isolates AmneziaWG", Batch(1).Count > 0 && Batch(1).All(p => p.Engine == Engine.AmneziaWG));
+        var running = new SessionStatus(ConnectionStage.Running, "Synthetic", ProfileId: Batch(1)[0].Id);
+        Expect("active VPN permits only its own HTTPS probe",
+            ProbeUnavailable(Batch(1)[0], running) == null && ProbeUnavailable(Batch(2)[0], running)?.Skipped == true);
+        var examples = Enumerable.Range(1, 3).Select(i => new Profile
+            { Engine = Engine.OlcRtc, Name = "Scope XYZ " + i, Favorite = i == 2, Archived = i == 3 }).ToArray();
+        app.Data.Profiles.AddRange(examples);
+        app.Go(2);
+        Find<TextBox>(b => AutomationProperties.GetName(b) == "Поиск по профилям").Text = "Scope XYZ";
+        Expect("RTC batch follows the search and omits archived meetings", Batch(2).Count == 2);
+        Click("Только избранные");
+        Expect("RTC batch respects the favorites filter", Batch(2).Single().Id == examples[1].Id);
+        app.Data.Profiles.RemoveAll(p => examples.Contains(p));
+        app.Go(2);
         app.NewRtc();
         var guest = Find<CheckBox>(v => AutomationProperties.GetName(v).StartsWith("Телемост + WireGuard", StringComparison.Ordinal));
         guest.IsChecked = true;
@@ -372,6 +446,9 @@ internal sealed partial class MainWindow
             app.Data.Rules.Items[0].Value == "site1024.example.org" && !app.Data.Rules.Items[1].Enabled && app.Data.Rules.Effective().Count(r => r.Action == PathChoice.Direct) == 1);
         app.Go(2);
         app.NewRtc(true);
+        Arrange();
+        Expect("offline demo uses fixtures only", app.Previewing && !Walk<Button>(app.body).Any(b =>
+            AutomationProperties.GetName(b) is "Создать встречу в браузере" or "Создать через Яндекс ID"));
         Click("Подставить пример встречи");
         Click("Далее  ·  Выбрать VPS");
         Click("VPS");
