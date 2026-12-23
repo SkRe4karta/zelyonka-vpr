@@ -39,14 +39,15 @@ internal sealed partial class MainWindow
         {
             menu.Children.Clear();
             var matches = SearchMatcher(query);
-            for (int i = 0; i < Sections.Length; i++)
+            // Keep the stable section IDs used by deep links and the search index.
+            foreach (int i in new[] { 1, 2, 4, 3, 0, 5, 6, 7, 8, 9, 10 })
             {
                 var info = Sections[i];
                 int idx = i;
                 if (!matches(info.Name + " " + info.Keys))
                     continue;
-                if (query.Length == 0 && (i == 0 || i == 5))
-                    menu.Children.Add(Txt(i == 0 ? "Подключения" : "Общие настройки", 12, "Muted", true).MarginOf(10, i == 0 ? 4 : 15, 0, 6));
+                if (query.Length == 0 && (i == 1 || i == 5))
+                    menu.Children.Add(Txt(i == 1 ? "Подключения" : "Общие настройки", 12, "Muted", true).MarginOf(10, i == 1 ? 4 : 15, 0, 6));
                 var active = Wide && i == settingsIndex;
                 var text = Txt(info.Name, Wide ? 13.5 : 14.5, active ? "Accent" : "Ink", active);
                 var tone = active ? "Accent" : "Muted";
@@ -230,11 +231,12 @@ internal sealed partial class MainWindow
                 stats += $"\n{(sub.UsedBytes ?? 0) / 1073741824d:F1} из {total / 1073741824d:F1} ГБ";
             if (sub.Expires is DateTimeOffset expires)
                 stats += "  ·  до " + expires.LocalDateTime.ToString("dd.MM.yyyy");
+            var history = sub.History.FirstOrDefault();
+            bool alert = history != null && (history.Status != RefreshStatus.Success || history.Rejected > 0 || history.Warnings > 0);
             group.AddViews(Between(Row(sub.Name, stats, () => Push(() => EditSource(sub.Id)), "link"),
-                IconButton("refresh", "Обновить источник", () => Fetch(sub), "Accent", 18)));
-            if (sub.History.FirstOrDefault() is { } last && (last.Status != RefreshStatus.Success || last.Rejected > 0 || last.Archived > 0))
-                group.AddViews(Row(last.Status != RefreshStatus.Success ? "Не удалось обновить" : "Изменился состав подписки",
-                    RefreshDescription(last), () => Push(() => RefreshLog(sub.Id)), "info", "line").MarginOf(0, 0, 0, 8));
+                H(history == null ? null : IconButton("info", "История обновлений", () => Push(() => RefreshLog(sub.Id)),
+                    alert ? "Warn" : "Muted", 17).Tip(RefreshDescription(history)),
+                    IconButton("refresh", "Обновить источник", () => Fetch(sub), "Accent", 18))));
             if (sub.PendingPolicy != null)
                 group.AddViews(Row("Рассмотреть изменения", "Предложения DNS и маршрутов", () => Push(() => ReviewPolicy(sub.Id)), "routes", "selected"));
             group.AddViews(Line());

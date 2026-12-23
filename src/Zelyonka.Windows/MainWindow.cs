@@ -25,7 +25,7 @@ internal sealed partial class MainWindow : Window
     private CancellationTokenSource? operation;
     private readonly CancellationTokenSource lifetime = new();
     private bool exiting, started;
-    private int tab, settingsIndex = 0;
+    private int tab, settingsIndex = 1;
     private bool Wide => Width >= 700 || WindowState == WindowState.Maximized && SystemParameters.WorkArea.Width >= 700;
     private bool Previewing => vault == null;
     private Forms.NotifyIcon? tray;
