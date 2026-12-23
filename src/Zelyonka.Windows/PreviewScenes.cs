@@ -7,6 +7,20 @@ internal sealed partial class MainWindow
         yield return ("import", false, false, 0, w => w.AddProfile(0));
         yield return ("proxy", false, true, 3, w => w.Push(w.ProxySettings));
         yield return ("quick-tun", true, true, 1, w => w.PickTunnel(w.Data.Pick(1)!));
+        yield return ("split-lists", true, true, 0, w =>
+        {
+            w.Data.Rules.ApplicationMode = SplitListMode.Only;
+            w.Data.Rules.Applications = [@"C:\Apps\Browser.exe"];
+            w.Data.Rules.DomainMode = SplitListMode.Except;
+            w.Data.Rules.Domains = ["example.org"];
+            w.OpenRules();
+        });
+        yield return ("compact-feed", false, true, 0, w =>
+        {
+            var source = w.PreviewSubscription();
+            w.Data.Selected[0] = w.Data.Profiles.Single(p => p.SubscriptionId == source.Id).Id;
+            w.Go(0);
+        });
         yield return ("hy2", false, true, 0, w => w.Keep(w.HysteriaForm));
         yield return ("xray-source", true, true, 0, w =>
         {
