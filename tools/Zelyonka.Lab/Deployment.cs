@@ -284,7 +284,9 @@ internal sealed class Deployment(IPAddress address, string pin, CoreKit kit)
         var engine = Parse(input.Engine);
         var profile = state.Profiles.Single(p => Matches(p, input.Engine));
         var first = await RemoteHost.CountersAsync(server, input.Secret, 20, profile, ct);
-        var exe = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(kit.Location(CoreKit.Xray))!, "..", "Zelyonka-VPR.exe"));
+        var exe = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(kit.Location(CoreKit.Xray))!, "..", ClientProduct.Executable));
+        if (!File.Exists(exe))
+            throw new ClientException($"Рядом с папкой cores нет {ClientProduct.Executable}. Проверьте комплект стенда.");
         var start = new ProcessStartInfo(exe) {
             ArgumentList = { "--lab-signals", address.ToString(), input.Engine },
             UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true

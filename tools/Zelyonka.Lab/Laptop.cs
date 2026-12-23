@@ -104,8 +104,9 @@ internal sealed class Laptop
         return cmd.Result.Trim();
     }
 
+    private const string ClientEntry = ClientProduct.Title + "/" + ClientProduct.Executable;
     private string Root => "$d=Join-Path $HOME '" + directory + "'; $z=Join-Path $d 'client.zip';" +
-        @"$exe=Join-Path $d 'Zelyonka-VPR\Zelyonka-VPR.exe';";
+        $"$exe=Join-Path $d '{ClientEntry}';";
     private async Task Upload(string part, CancellationToken ct)
     {
         string trusted = Path.GetTempFileName();
@@ -180,6 +181,7 @@ internal sealed class Laptop
         Add-Type -AssemblyName System.IO.Compression.FileSystem;
         $archive=[IO.Compression.ZipFile]::OpenRead($z);
         try{
+            if(!$archive.GetEntry('{{ClientEntry}}')){exit 32};
             foreach($item in $archive.Entries){
                 $dest=Join-Path $d $item.FullName;
                 if((Get-Item -LiteralPath $dest).Attributes -band [IO.FileAttributes]::ReparsePoint){exit 33};
