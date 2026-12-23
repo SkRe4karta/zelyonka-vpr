@@ -55,6 +55,29 @@ static partial class Checks
             Reject(() => RtcShare.Link(o));
             Reject(() => RtcShare.Configuration(o));
         });
+        Check("Quick Telemost invites use one existing profile, one room and a key per participant", () =>
+        {
+            var p = ProvisionPlan.Prepare(host, new DeployChoice
+            {
+                Engine = Engine.OlcRtc, Name = "RTC", Meeting = new RtcOptions { Room = "owner-room", Key = RtcConfig.NewKey() }
+            }).Profile;
+            Reject(() => AccessUser.QuickMeeting(p, []));
+            ManagedService.Reconcile(p, new(true, p.ServiceDigest));
+            var a = AccessUser.QuickMeeting(p, []);
+            Expect(a.Name == "Участник 1" && a.Room == p.Rtc!.Room && a.Parent == p.Id && a.Pending);
+            Reject(() => AccessUser.QuickMeeting(p, [a]));
+            a.Pending = false;
+            a.Applied = true;
+            var b = AccessUser.QuickMeeting(p, [a]);
+            Expect(b.Name == "Участник 2" && b.Room == a.Room && b.Secret != a.Secret && b.Secret != p.Rtc!.Key);
+            var link = RtcShare.Link(a.ClientMeeting(p));
+            var recipient = RtcConfig.Create("RTC", RtcShare.Read(link));
+            Expect(!recipient.Managed && recipient.ServerId == null && recipient.Rtc!.Key == a.Secret);
+            Expect(!link.Contains(a.Name) && !link.Contains(p.Rtc!.Key) && !link.Contains(b.Secret));
+            var legacy = AccessUser.Issue(p, "Legacy", "previous-room");
+            legacy.Pending = false;
+            Expect(AccessUser.QuickMeeting(p, [legacy]).Room == "previous-room");
+        });
         Check("olcRTC shares the room while keeping the owner and each member's credentials separate", () =>
         {
             var p = ProvisionPlan.Prepare(host, new DeployChoice

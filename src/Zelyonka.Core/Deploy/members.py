@@ -16,9 +16,11 @@ import sys
 import tempfile
 import time
 
-# The previous watcher uses an independent room. Keep installed registries
-# running under exactly their original verified helper, never an arbitrary file.
-LEGACY = "7f15dcb9587db7fb33cf55c07a1ec15b3833701deac8d9c13404d68ab658d888"
+# Preserve verified installations using a second room or inline key list.
+LEGACY = {
+    "7f15dcb9587db7fb33cf55c07a1ec15b3833701deac8d9c13404d68ab658d888",
+    "da3a3c5cd1d440c5bbbe2180c79a539a88f5c3a636ecb6ccc1d7469cc9872736",
+}
 
 
 def require(condition, code=40):
@@ -30,7 +32,7 @@ def digest(value):
     return hashlib.sha256(value).hexdigest()
 
 
-def write(path, data):
+def write(path, data, mode=None):
     if isinstance(data, str):
         data = data.encode()
     if path.exists() and path.read_bytes() == data:
@@ -38,6 +40,8 @@ def write(path, data):
     with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as f:
         f.write(data)
         f.flush()
+        if mode is not None:
+            os.chmod(f.name, mode)
         os.fsync(f.fileno())
     os.replace(f.name, path)
 
@@ -242,7 +246,8 @@ def override():
     require(not path.is_symlink() and not path.parent.is_symlink(), 41)
     if path.parent.exists():
         require(path.parent.stat().st_uid == 0 and not path.parent.stat().st_mode & 0o022, 41)
-    body = f"[Service]\nLoadCredential=\nLoadCredential=config:{root}/room.json\n"
+    body = (f"[Service]\nLoadCredential=\nLoadCredential=config:{root}/room.json\n"
+            f"BindReadOnlyPaths={root}/room-keys:/run/{unit}/room-keys\n")
     if path.exists():
         require(path.is_file() and path.stat().st_uid == 0 and path.read_bytes() == body.encode(), 41)
     return path, body
@@ -256,9 +261,38 @@ def reset_room(restart="try-restart"):
         path.unlink()
         run("systemctl", "daemon-reload")
         run("systemctl", restart, unit + ".service")
-    for name in ("room.json", "room.applied"):
+    require(not (root / "room-keys").is_symlink(), 41)
+    for name in ("room.json", "room.applied", "room-keys/active"):
         if (root / name).exists():
             (root / name).unlink()
+
+
+def reload_ring(path, service):
+    # 0.18 reads crypto.keys_file on SIGHUP. Observe its close of the newly
+    # published inode, never journal contents. If inotify is unavailable or
+    # the process does not reopen the file, restart with the verified key set.
+    try:
+        import ctypes
+        import select
+        import struct
+        libc = ctypes.CDLL(None)
+        fd = libc.inotify_init1(os.O_CLOEXEC | os.O_NONBLOCK)
+        if fd < 0:
+            return False
+        try:
+            close_read = 0x10  # IN_CLOSE_NOWRITE
+            watch = libc.inotify_add_watch(fd, os.fsencode(path), close_read)
+            if watch < 0:
+                return False
+            run("systemctl", "kill", "--signal=SIGHUP", service)
+            if not select.select([fd], [], [], 3)[0]:
+                return False
+            source, mask = struct.unpack_from("=iI", os.read(fd, 4096))
+            return source == watch and bool(mask & close_read)
+        finally:
+            os.close(fd)
+    except (ImportError, AttributeError, OSError, subprocess.SubprocessError):
+        return False
 
 
 def meeting(users):
@@ -268,10 +302,11 @@ def meeting(users):
     loaded = run("systemctl", "show", "-p", "DropInPaths", "--value", service).stdout.decode().strip()
     require(loaded == (str(path) if path.exists() else ""), 41)
     file = root / "room.json"
-    require(not file.is_symlink(), 41)
+    ring = root / "room-keys" / "active"
+    require(not file.is_symlink() and not ring.is_symlink() and not ring.parent.is_symlink(), 41)
     previous = json.loads(file.read_bytes()) if path.exists() else {}
     if previous:
-        require((root / "room.applied").read_text() == digest(file.read_bytes()))
+        require((root / "room.applied").read_text() == digest(file.read_bytes() + ring.read_bytes()))
         port = int(previous["stats"]["listen"].split(":")[1])
         generation = run("systemctl", "show", "-p", "InvocationID", "--value", service).stdout.decode().strip()
         require(generation)
@@ -286,13 +321,20 @@ def meeting(users):
             sock.bind(("127.0.0.1", 0))
             port = sock.getsockname()[1]
     keys = [u["key"] for u in users if allowed(u)]
-    config["crypto"] = {"keys": [config["crypto"]["key"], *keys]}
+    key_data = ("\n".join([config["crypto"]["key"], *keys]) + "\n").encode()
+    config["crypto"] = {"keys_file": f"/run/{unit}/room-keys/active"}
     config["stats"] = {"listen": "127.0.0.1:" + str(port)}
-    if not keys:
+    if not keys and not previous:
         reset_room()
-    elif config != previous:
+    elif config != previous or ring.read_bytes() != key_data:
         require(digest((root / "engine").read_bytes()) == engine, 22)
         write(root / "members.json", json.dumps(users, separators=(",", ":")))
+        # root and its parent are root-only (0700). A read-only directory
+        # bind *inside* the service namespace grants its DynamicUser access.
+        # Bind the directory, not the file, so an atomic rename is visible.
+        ring.parent.mkdir(mode=0o700, exist_ok=True)
+        ring.parent.chmod(0o711)
+        write(ring, key_data, mode=0o444)
         write(file, json.dumps(config, separators=(",", ":")))
         if not path.exists():
             path.parent.mkdir(mode=0o755, exist_ok=True)
@@ -300,7 +342,8 @@ def meeting(users):
             run("systemctl", "daemon-reload")
             require(run("systemctl", "show", "-p", "DropInPaths", "--value", service).stdout.decode().strip()
                     == str(path), 41)
-        run("systemctl", "restart", service)
+        if config != previous or not reload_ring(ring, service):
+            run("systemctl", "restart", service)
         for _ in range(25):
             time.sleep(0.4)
             try:
@@ -311,7 +354,8 @@ def meeting(users):
                 pass
         else:
             raise RuntimeError()
-        write(root / "room.applied", digest(file.read_bytes()))
+        require(ring.read_bytes() == key_data)
+        write(root / "room.applied", digest(file.read_bytes() + key_data))
     for u in users:
         u["applied"] = u["key"] in keys
 
@@ -432,7 +476,7 @@ def main():
     if existing.exists():
         require(not existing.is_symlink() and existing.is_file() and existing.stat().st_uid == 0
                 and not existing.stat().st_mode & 0o022, 41)
-        if digest(existing.read_bytes()) == LEGACY:
+        if digest(existing.read_bytes()) in LEGACY:
             os.execv("/usr/bin/python3", ["/usr/bin/python3", "-I", str(existing), *sys.argv[1:]])
     request = json.loads(sys.stdin.buffer.read(8192))
     require(request["op"] in ("list", "create", "update"), 39)

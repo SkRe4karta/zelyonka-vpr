@@ -3,7 +3,9 @@ import contextlib
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path
+import struct
 import sys
 import tempfile
 from types import SimpleNamespace
@@ -47,11 +49,14 @@ class RoomTest(unittest.TestCase):
             return result
 
         for ctx in (patch.object(Path, "stat", stat), patch.object(m.time, "sleep"),
+                    patch.object(m.os, "chmod"),
                     patch.object(m.socket, "socket", side_effect=AssertionError("network"))):
             ctx.start()
             self.addCleanup(ctx.stop)
         m.override = lambda: (self.dropin, "fixture")
         m.stats = Mock(return_value={})
+        m.reload_ring = Mock(return_value=True)
+        self.ring = m.root / "room-keys" / "active"
         self.starts = 0
 
         def command(*args, **kwargs):
@@ -88,25 +93,69 @@ class RoomTest(unittest.TestCase):
         self.m.stats.return_value = {self.m.digest(bytes.fromhex(a))[:16]: {"up": 25, "down": 30}}
         second = self.request(b)
         self.assertEqual(second[0]["used"], 55)
-        self.assertEqual(self.starts, 2)
+        self.assertEqual(self.starts, 1)
         config = self.m.root / "room.json"
-        self.assertEqual(json.loads(config.read_bytes())["crypto"]["keys"], [self.owner, a, b])
-        # Counter was reset by the restart. Charge this invocation only once.
-        self.m.stats.return_value = {self.m.digest(bytes.fromhex(a))[:16]: {"up": 4, "down": 6}}
+        self.assertEqual(json.loads(config.read_bytes())["crypto"]["keys_file"], f"/run/{self.m.unit}/room-keys/active")
+        self.assertNotIn(self.owner, config.read_text())
+        self.assertEqual(self.ring.read_text().splitlines(), [self.owner, a, b])
+        self.m.reload_ring.assert_called_once_with(self.ring, self.m.unit + ".service")
+        # A hot reload keeps counters alive. Repeated polls must not double bill.
+        self.m.stats.return_value = {self.m.digest(bytes.fromhex(a))[:16]: {"up": 36, "down": 32}}
         self.m.sync(None)
         self.m.sync(None)
-        self.assertEqual(self.starts, 2)
-        self.m.stats.return_value = {self.m.digest(bytes.fromhex(a))[:16]: {"up": 22, "down": 23}}
+        self.assertEqual(json.loads((self.m.root / "members.json").read_bytes())[0]["used"], 68)
+        self.assertEqual(self.starts, 1)
+        self.m.stats.return_value = {self.m.digest(bytes.fromhex(a))[:16]: {"up": 42, "down": 58}}
         self.m.sync(None)
         users = json.loads((self.m.root / "members.json").read_bytes())
         self.assertFalse(users[0]["applied"])
         self.assertEqual(users[0]["used"], 100)
         self.assertEqual(users[1]["used"], 0)
-        self.assertEqual(json.loads(config.read_bytes())["crypto"]["keys"], [self.owner, b])
+        self.assertEqual(self.ring.read_text().splitlines(), [self.owner, b])
         self.m.stats.return_value = {}
         self.request(b, enabled=False, op="update")
+        self.assertEqual(self.starts, 1)
+        self.assertEqual(self.m.reload_ring.call_count, 3)
+        self.assertEqual(self.ring.read_text().splitlines(), [self.owner])
+        self.assertEqual((self.m.root / "config").read_text(), self.original)
+
+    def test_reload_without_ack_restarts_and_keeps_quota(self):
+        a = "b" * 64
+        self.request(a)
+        self.m.stats.return_value = {self.m.digest(bytes.fromhex(a))[:16]: {"up": 5, "down": 2}}
+        self.m.reload_ring.return_value = False
+        self.request("c" * 64)
+        self.assertEqual(self.starts, 2)
+        self.m.stats.return_value = {self.m.digest(bytes.fromhex(a))[:16]: {"up": 3, "down": 1}}
+        self.m.sync(None)
+        self.assertEqual(json.loads((self.m.root / "members.json").read_bytes())[0]["used"], 11)
+
+    def test_reload_requires_read_of_the_new_key_file(self):
+        m = load_members()
+        m.run = Mock()
+        api = Mock()
+        api.inotify_init1.return_value = 31
+        api.inotify_add_watch.return_value = 9
+        with patch("ctypes.CDLL", return_value=api), patch.object(os, "O_CLOEXEC", 1, create=True), \
+                patch.object(os, "O_NONBLOCK", 2, create=True), patch.object(os, "close") as close, \
+                patch.object(os, "read") as read, patch("select.select", return_value=([31], [], [])) as wait:
+            read.return_value = struct.pack("=iIII", 9, 0x10, 0, 0)
+            self.assertTrue(m.reload_ring(self.ring, "example.service"))
+            api.inotify_add_watch.assert_called_once_with(31, os.fsencode(self.ring), 0x10)
+            m.run.assert_called_once_with("systemctl", "kill", "--signal=SIGHUP", "example.service")
+            read.return_value = struct.pack("=iIII", 9, 0x8000, 0, 0)  # IN_IGNORED
+            self.assertFalse(m.reload_ring(self.ring, "example.service"))
+            wait.return_value = ([], [], [])
+            self.assertFalse(m.reload_ring(self.ring, "example.service"))
+            self.assertEqual(close.call_count, 3)
+
+    def test_modified_key_file_restores_original_service(self):
+        self.request("b" * 64)
+        self.ring.write_text("0" * 64)
+        with self.assertRaises(SystemExit):
+            self.m.sync(None)
         self.assertFalse(self.dropin.exists())
-        self.assertFalse(config.exists())
+        self.assertFalse(self.ring.exists())
         self.assertEqual((self.m.root / "config").read_text(), self.original)
 
     def test_invalid_key_or_room_never_accepted(self):
@@ -136,6 +185,7 @@ class RoomTest(unittest.TestCase):
         self.assertTrue(self.request("b" * 64, op="update")[0]["applied"])
         self.m.sync(None, reset=True)
         self.assertFalse(self.dropin.exists())
+        self.assertFalse(self.ring.exists())
 
 
 if __name__ == "__main__":
