@@ -1,10 +1,19 @@
 using Microsoft.Win32;
+using System.Windows.Automation;
 
 namespace Zelyonka.Windows;
 
 internal sealed partial class MainWindow
 {
     private bool settingsSelected;
+    private string settingsQuery = "";
+    internal static int ProtocolSection(int tab, Engine? wireFilter) => tab switch
+    {
+        0 => 1,
+        1 => wireFilter == Engine.AmneziaWG ? 4 : 3,
+        2 => 0,
+        _ => throw new ArgumentOutOfRangeException(nameof(tab))
+    };
     private static readonly (string Name, string Glyph, string Keys)[] Sections =
     [
         ("olcRTC / WebRTC","rtc","телемост яндекс встреча jitsi wb stream канал vp8 ice udp ключ liveness сеанс создание yandex"),
@@ -21,6 +30,7 @@ internal sealed partial class MainWindow
     ];
     private void OpenSettings(int index, int segment = 0)
     {
+        if (tab != 3) settingsQuery = "";
         tab = Pref.LastTab = 3;
         settingsIndex = index;
         settingsSelected = true;
@@ -37,6 +47,7 @@ internal sealed partial class MainWindow
         var menu = V();
         void Filter(string query)
         {
+            settingsQuery = query;
             menu.Children.Clear();
             var matches = SearchMatcher(query);
             // Keep the stable section IDs used by deep links and the search index.
@@ -65,7 +76,10 @@ internal sealed partial class MainWindow
                 };
                 var tail = H(n > 0 ? Txt(n.ToString()!, 12, tone) : null, !Wide ? Icon("next", 15, "Hint").MarginOf(8, 0, 0, 0) : null);
                 var btn = Btn(Between(text, tail, Icon(info.Glyph, 17, tone).MarginOf(0, 0, 11, 0)), () => OpenSettings(idx), active ? "selected" : "ghost");
-                System.Windows.Automation.AutomationProperties.SetName(btn, info.Name);
+                AutomationProperties.SetName(btn, info.Name);
+                if (active) AutomationProperties.SetItemStatus(btn, "Текущий раздел");
+                if (active && query.Length == 0) btn.Loaded += (_, _) => btn.BringIntoView();
+                if (n > 0) AutomationProperties.SetHelpText(btn, $"Количество · {n}");
                 btn.HorizontalContentAlignment = HorizontalAlignment.Stretch;
                 btn.MinHeight = Wide ? 38 : 45;
                 btn.Padding = new Thickness(10, 6, 9, 6);
@@ -76,8 +90,9 @@ internal sealed partial class MainWindow
             if (menu.Children.Count == 0)
                 menu.AddViews(Detail("Раздел не найден. Попробуйте другое слово.").MarginOf(9, 8));
         }
-        Filter("");
-        var top = V(Wide ? Txt("Настройки", 19, "Ink", true).MarginOf(5, 0, 0, 14) : Caption("Настройки"), Search("Поиск настроек", Filter)).MarginOf(14, Wide ? 15 : 7, 14, 9);
+        Filter(settingsQuery);
+        var top = V(Wide ? Heading("Настройки", 19, false).MarginOf(5, 0, 0, 14) :
+            Heading("Настройки", 17).MarginOf(0, 7, 0, 10), Search("Поиск настроек", Filter, settingsQuery)).MarginOf(14, Wide ? 15 : 7, 14, 9);
         var side = Frame(Scroll(menu.MarginOf(11, 0, 11, 13)), top);
         if (!Wide)
             return side;
@@ -87,7 +102,8 @@ internal sealed partial class MainWindow
     private FrameworkElement SettingsSection()
     {
         var advanced = Switch(Wide ? "Расширенные" : "Ещё", Pref.Advanced, on => { Pref.Advanced = on; Save(); RenderBody(); });
-        var head = Between(Txt(Sections[settingsIndex].Name, Wide ? 21 : 18, "Ink", true), advanced,
+        AutomationProperties.SetHelpText(advanced, "Показывать дополнительные настройки");
+        var head = Between(Heading(Sections[settingsIndex].Name, Wide ? 21 : 18), advanced,
             Wide ? null : IconButton("back", "Назад", () => { settingsSelected = false; RenderBody(); }, "Ink").MarginOf(0, 0, 6, 0));
         var inside = settingsIndex switch
         {

@@ -1,3 +1,4 @@
+using System.Windows.Automation;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Shapes;
@@ -240,7 +241,7 @@ internal sealed partial class MainWindow
             () => { if (index < 2) ImportFile(index); else Keep(() => MeetingForm(null, false, telemost: true)); }, index < 2 ? "file" : "rtc", "line") : ProfileButton(current, false, () => Push(() => ProfilePicker(index)));
         profile.MinHeight = 62;
         var feed = index == 0 && current?.SubscriptionId is Guid sid ? Data.Subscriptions.FirstOrDefault(x => x.Id == sid) : null;
-        var source = feed == null ? null : Between(Txt(ProviderName(feed), 13, "Muted", true),
+        var source = feed == null ? null : Between(Txt(ProviderName(feed), 13, "Muted", true).Tip(ProviderName(feed)),
             SubscriptionTools(feed), Icon("link", 16, "Accent").MarginOf(4, 0, 9, 0)).MarginOf(0, 0, 0, 4);
         FrameworkElement tools = current == null ? add : Between(ProbeActions(index, compactHome: true),
             IconButton("plus", AddNames[index], () => AddProfile(index), "Accent", 19));
@@ -315,8 +316,8 @@ internal sealed partial class MainWindow
         var add = ActionButton("Добавить", () => AddProfile(index), "plus");
         add.MinHeight = 35;
         add.Tip(AddNames[index]);
-        var heading = Between(Txt(title, Wide ? 20 : 18, "Ink", true), H(count,
-            IconButton("settings", "Настройки протокола", () => OpenSettings(index switch { 0 => 1, 1 => 3, _ => 0 })).MarginOf(7, 0, 9, 0), add),
+        var heading = Between(Heading(title, Wide ? 20 : 18), H(count,
+            IconButton("settings", "Настройки протокола", () => OpenSettings(ProtocolSection(index, wireFilter))).MarginOf(7, 0, 9, 0), add),
             compact ? IconButton("back", "Назад", Back, "Ink").MarginOf(0, 0, 8, 0) : null);
         var top = V(heading);
         var list = V();
@@ -347,7 +348,8 @@ internal sealed partial class MainWindow
                     VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
                     PanningMode = PanningMode.HorizontalOnly, VerticalAlignment = VerticalAlignment.Center
                 };
-                System.Windows.Automation.AutomationProperties.SetName(sources, "Источники Xray");
+                AutomationProperties.SetName(sources, "Источники Xray");
+                KeyboardNavigation.SetDirectionalNavigation(row, KeyboardNavigationMode.Contained);
                 sources.PreviewMouseWheel += (_, e) =>
                 {
                     if (sources.ScrollableWidth <= 0) return;
@@ -372,22 +374,25 @@ internal sealed partial class MainWindow
                     chip.BorderBrush = Ink(chosen ? "Ring" : "Line");
                     chip.Padding = new Thickness(10, 5, 10, 5);
                     chip.MinHeight = 34;
-                    System.Windows.Automation.AutomationProperties.SetName(chip, "Источник · " + name);
+                    AutomationProperties.SetName(chip, "Источник · " + name);
+                    AutomationProperties.SetHelpText(chip, $"Профилей · {totals.GetValueOrDefault(id)}");
+                    if (chosen) AutomationProperties.SetItemStatus(chip, "Выбрано");
                     chip.GotKeyboardFocus += (_, _) => chip.BringIntoView();
                     if (chosen) chip.Loaded += (_, _) => chip.BringIntoView();
                     row.AddViews(chip.MarginOf(0, 0, 6, 0));
                 }
                 foreach (var feed in feeds) AddSource(feed);
                 AddSource(null);
+                var strip = SourceStrip(sources);
                 var selected = feeds.FirstOrDefault(s => s.Id == filterSource);
-                if (selected == null) { selector.Child = sources; return; }
+                if (selected == null) { selector.Child = strip; return; }
                 var star = IconButton(selected.Favorite ? "starOn" : "star",
                     selected.Favorite ? "Открепить подписку" : "Закрепить подписку", () => Safe(() =>
                     {
                         Commit(s => s.Subscriptions.Single(x => x.Id == selected.Id).Favorite = !selected.Favorite);
                         RenderBody();
                     }), selected.Favorite ? "Accent" : "Muted", 18);
-                selector.Child = V(sources, Between(SubscriptionStatus(selected),
+                selector.Child = V(strip, Between(SubscriptionStatus(selected),
                     H(star, SubscriptionTools(selected))).MarginOf(3, 5, 0, 0));
             }
             Sources();
@@ -456,6 +461,7 @@ internal sealed partial class MainWindow
                     0 when filterSource == Guid.Empty => "Добавьте ссылку узла или откройте файл JSON, YAML или TXT.",
                     0 => "Проверьте подписку или выберите другой источник.",
                     1 => "Откройте файл .conf или установите туннель на VPS.",
+                    2 when all.Count > 0 => "Измените запрос или сбросьте фильтр избранного.",
                     _ => "Добавьте встречу Яндекс Телемоста и подключите свой сервер olcRTC."
                 });
                 sub.TextAlignment = TextAlignment.Center;
@@ -468,6 +474,13 @@ internal sealed partial class MainWindow
                     prompt.AddViews(Gap(12), ActionButton("Открыть файл", () => ImportFile(index), "file", "text").Centered());
                 if (index == 1)
                     prompt.AddViews(Gap(8), ActionButton("Установить на VPS", () => NewWire(wireFilter!.Value), "node", "soft").Centered());
+                if (index == 2 && all.Count > 0)
+                    prompt.AddViews(Gap(8), ActionButton("Показать все", () =>
+                    {
+                        profileSearch[index] = "";
+                        favoritesOnly[index] = false;
+                        RenderBody();
+                    }, "refresh", "soft").Centered());
                 list.AddViews(prompt);
                 return;
             }
@@ -484,7 +497,7 @@ internal sealed partial class MainWindow
                 next.IsEnabled = page < lastPage;
                 var jump = Select(page, Enumerable.Range(0, lastPage + 1).Select(i =>
                     $"{i * pageSize + 1}–{Math.Min(matches.Count, (i + 1) * pageSize)} из {matches.Count}").ToArray());
-                System.Windows.Automation.AutomationProperties.SetName(jump, "Страница профилей");
+                AutomationProperties.SetName(jump, "Страница профилей");
                 jump.SelectionChanged += (_, _) => { if (jump.SelectedIndex >= 0) Move(jump.SelectedIndex); };
                 pager.Child = Between(jump, next, previous).MarginOf(0, 6, 0, 0);
             }
@@ -525,12 +538,55 @@ internal sealed partial class MainWindow
             };
         return panel;
     }
+    private static FrameworkElement SourceStrip(ScrollViewer sources)
+    {
+        void Move(int direction) => sources.ScrollToHorizontalOffset(sources.HorizontalOffset +
+            direction * Math.Max(90, sources.ViewportWidth * .75));
+        var previous = IconButton("previous", "Предыдущие источники", () => Move(-1)).ShowIf(false);
+        var next = IconButton("next", "Следующие источники", () => Move(1)).ShowIf(false);
+        static Border Fade(bool right)
+        {
+            var color = Ink("Surface").Color;
+            var fade = new LinearGradientBrush(Color.FromArgb(0, color.R, color.G, color.B), color, right ? 0 : 180);
+            fade.Freeze();
+            return new Border
+            {
+                IsHitTestVisible = false, Width = 15, Background = fade, Visibility = Visibility.Collapsed,
+                HorizontalAlignment = right ? HorizontalAlignment.Right : HorizontalAlignment.Left
+            };
+        }
+        var start = Fade(false);
+        var end = Fade(true);
+        var strip = Between(new Grid().AddViews(sources, start, end), next, previous);
+        void Update()
+        {
+            // The arrows reduce the viewport, so compare against the full strip.
+            bool overflow = sources.ExtentWidth > strip.ActualWidth + 1;
+            previous.ShowIf(overflow);
+            next.ShowIf(overflow);
+            previous.IsEnabled = sources.HorizontalOffset > 1;
+            next.IsEnabled = sources.HorizontalOffset < sources.ScrollableWidth - 1;
+            start.ShowIf(overflow && previous.IsEnabled && !SystemParameters.HighContrast);
+            end.ShowIf(overflow && next.IsEnabled && !SystemParameters.HighContrast);
+        }
+        strip.SizeChanged += (_, _) => Update();
+        sources.ScrollChanged += (_, _) => Update();
+        return strip;
+    }
+
     private Button ProfileButton(Profile p, bool chosen, Action click)
     {
-        var end = H(ProbeResults(p),
+        string title = Friendly(p);
+        string summary = Summary(p);
+        var tags = H(
             p.Tab == 1 && p.Managed ? Badge("VPS").Tip("Создано в приложении").MarginOf(5) : null,
-            p.Favorite ? Icon("starOn", 15, "Accent").MarginOf(4) : null, Icon(chosen ? "check" : "next", 17, chosen ? "Accent" : "Hint"));
-        var content = Between(V(Txt(Friendly(p), 14.5, "Ink", true), Gap(3), Txt(Summary(p), 12, "Muted")), end,
+            p.Favorite ? Icon("starOn", 15, "Accent").MarginOf(4) : null);
+        var end = H(ProbeResults(p), Icon(chosen ? "check" : "next", 17, chosen ? "Accent" : "Hint"));
+        // Keep enough width below the badges for the protocol, country and port.
+        var details = Txt(summary.Replace("  ·  ", " · ").Replace("UDP ", "UDP\u00A0"), 12, "Muted", wrap: true);
+        details.TextTrimming = TextTrimming.CharacterEllipsis;
+        details.MaxHeight = details.LineHeight * 2 + 1;
+        var content = Between(V(Between(Txt(title, 14.5, "Ink", true), tags), Gap(2), details), end,
             Mark(p, Wide ? 30 : 34).MarginOf(0, 0, 12, 0));
         var b = Btn(content, click, chosen ? "selected" : Wide ? "bare" : "line");
         b.HorizontalContentAlignment = HorizontalAlignment.Stretch;
@@ -538,14 +594,17 @@ internal sealed partial class MainWindow
         if (chosen)
             b.BorderBrush = Ink("Ring");
         b.MinHeight = 61;
-        System.Windows.Automation.AutomationProperties.SetName(b, Friendly(p));
+        b.ToolTip = title + Environment.NewLine + summary;
+        AutomationProperties.SetName(b, title);
+        AutomationProperties.SetHelpText(b, summary);
+        if (chosen) AutomationProperties.SetItemStatus(b, "Выбрано");
         return b;
     }
     private static Grid Search(string hint, Action<string> onText, string initial = "")
     {
         var box = Box(initial);
         box.Padding = new Thickness(34, 8, 31, 8);
-        System.Windows.Automation.AutomationProperties.SetName(box, hint);
+        AutomationProperties.SetName(box, hint);
         var icon = Icon("search", 16, "Muted");
         icon.HorizontalAlignment = HorizontalAlignment.Left;
         icon.Margin = new Thickness(11, 0, 0, 0);

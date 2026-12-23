@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Windows.Automation;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media.Animation;
@@ -293,6 +294,7 @@ internal sealed partial class MainWindow : Window
         if (operation != null)
             return;
         if (tab < 3) trayLastTab = tab;
+        if (index != 3) settingsQuery = "";
         if (index == 3 && !Wide)
             settingsSelected = false;
         tab = Pref.LastTab = index;
@@ -395,6 +397,8 @@ internal sealed partial class MainWindow : Window
             var text = Txt(!Wide && i == 2 ? "olcRTC" : TabNames[i], Wide ? 14 : 12, fg, active);
             var label = Wide ? (FrameworkElement)H(shape, Gap(8), text) : V(shape.Centered(), Gap(4), text.Centered());
             var button = Btn(label, () => Go(index), active ? "selected" : "ghost", TabNames[i] + " · Ctrl+" + (i + 1));
+            AutomationProperties.SetAcceleratorKey(button, $"Ctrl+{i + 1}");
+            if (active) AutomationProperties.SetItemStatus(button, "Текущий раздел");
             button.Padding = new Thickness(0);
             button.Margin = new Thickness(1, 1, 1, 1);
             var holder = new Grid().AddViews(button);

@@ -305,7 +305,18 @@ internal static class Ui
         }
         return Card(group, "Panel", 11, 4, "Line");
     }
-    internal static TextBlock Caption(string s) => Txt(s, 16, "Ink", true, true).MarginOf(0, 7, 0, 10);
+    internal static TextBlock Heading(string text, double size, bool wrap = true)
+    {
+        var title = Txt(text, size, "Ink", true, wrap);
+        AutomationProperties.SetHeadingLevel(title, AutomationHeadingLevel.Level1);
+        return title;
+    }
+    internal static TextBlock Caption(string s)
+    {
+        var caption = Txt(s, 16, "Ink", true, true).MarginOf(0, 7, 0, 10);
+        AutomationProperties.SetHeadingLevel(caption, AutomationHeadingLevel.Level2);
+        return caption;
+    }
     // Key by the built-in path data, never by a user-supplied label or an unknown icon name.
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, Geometry> IconPaths = new();
     internal static Viewbox Icon(string name, double size = 20, string tone = "Muted")
@@ -355,6 +366,7 @@ internal static class Ui
         ["cross"] = "M5,5 L19,19 M5,19 L19,5",
         ["back"] = "M20,12 H4 M11,5 L4,12 11,19",
         ["next"] = "M9,5 L16,12 9,19",
+        ["previous"] = "M15,5 L8,12 15,19",
         ["down"] = "M5,9 L12,16 19,9",
         ["up"] = "M5,15 L12,8 19,15",
         ["min"] = "M4,12 H20",
