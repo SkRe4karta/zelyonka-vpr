@@ -50,39 +50,39 @@ internal sealed class TransportHost : IAsyncDisposable
         if (uplink != 0 && name == CoreKit.Guest)
             info.Environment["ZV_TELEMOST_UPLINK"] = uplink.ToString(System.Globalization.CultureInfo.InvariantCulture);
         // Keep the core's console private and invisible, including in an SSH session.
+        info.CreateNoWindow = true;
         info.WindowStyle = ProcessWindowStyle.Hidden;
         var child = Process.Start(info) ?? throw new ClientException("Ядро не запустилось.");
         if (!AssignProcessToJobObject(job, child.SafeHandle))
         {
-            if (!child.HasExited)
-                child.Kill();
-            child.Dispose();
+            try
+            {
+                if (!child.HasExited)
+                    child.Kill();
+            }
+            finally { child.Dispose(); }
             throw new ClientException("Ядро не удалось привязать к сеансу. Запуск остановлен.");
         }
         children.Add(child);
-        if (metrics != null)
-            collectors.Add(metrics.Collect(child.StandardOutput.BaseStream));
-        else
-            _ = Drain(child.StandardOutput.BaseStream);
+        collectors.Add(metrics?.Collect(child.StandardOutput.BaseStream) ?? Drain(child.StandardOutput.BaseStream));
         if (name is CoreKit.Rtc or CoreKit.Guest)
         {
             meeting = child;
             observations = metrics?.Collect(child.StandardError.BaseStream) ?? signals.ObserveAsync(child.StandardError.BaseStream);
-            if (metrics != null) collectors.Add(observations);
+            collectors.Add(observations);
         }
-        else if (metrics != null)
-            collectors.Add(metrics.Collect(child.StandardError.BaseStream));
         else
-            _ = Drain(child.StandardError.BaseStream);
+            collectors.Add(metrics?.Collect(child.StandardError.BaseStream) ?? Drain(child.StandardError.BaseStream));
         return child;
     }
     private static async Task Drain(Stream source)
     {
-        try
-        {
-            await source.CopyToAsync(Stream.Null);
-        }
+        // Keep only a small private buffer per pipe. Discard output without
+        // copying it into a second stream or retaining it in the shared pool.
+        byte[] buffer = new byte[8192];
+        try { while (await source.ReadAsync(buffer).ConfigureAwait(false) != 0) { } }
         catch (Exception e) when (e is IOException or ObjectDisposedException) { }
+        finally { CryptographicOperations.ZeroMemory(buffer); }
     }
     internal static LocalBridge NewBridge(int except)
     {
@@ -361,7 +361,16 @@ internal sealed class TransportHost : IAsyncDisposable
             finally
             {
                 foreach (var child in children)
+                {
+                    // We took ownership via the synchronous stream getters.
+                    // Release all pipes now, including guest stdin kept open
+                    // for reconnect control, before dropping process handles.
+                    try { child.StandardInput.Dispose(); }
+                    catch (IOException) { }
+                    child.StandardOutput.Dispose();
+                    child.StandardError.Dispose();
                     child.Dispose();
+                }
                 foreach (var file in locks)
                     file.Dispose();
             }
