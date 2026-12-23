@@ -1,0 +1,108 @@
+using System.IO;
+using System.Windows;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using Zelyonka.Core;
+using Zelyonka.Windows;
+
+namespace Zelyonka.UiChecks;
+
+// Use the actual WPF resources, but never start the app, acquire a vault or present a window.
+internal static class Program
+{
+    private sealed record Scene(string Name, int Width, int Height, int Tab, Theme Theme,
+        Action<MainWindow>? Show = null, bool Empty = false, bool Demo = true);
+
+    private static IEnumerable<Scene> Scenes()
+    {
+        yield return new("first", 408, 536, 0, Theme.Dark, Empty: true, Demo: false);
+        yield return new("first-wide", 1120, 810, 0, Theme.Light, Empty: true, Demo: false);
+        yield return new("wire", 700, 536, 1, Theme.Light);
+        yield return new("rtc", 520, 720, 2, Theme.Dark);
+        yield return new("settings", 408, 536, 3, Theme.Light);
+        yield return new("settings-wide", 1000, 710, 3, Theme.Dark);
+        yield return new("narrow", 408, 536, 0, Theme.Dark, w => w.PreviewServers("FI"));
+        yield return new("medium", 700, 536, 0, Theme.Light, w => w.PreviewServers("DE"));
+        yield return new("panorama", 1120, 810, 0, Theme.Dark, w => w.PreviewServers("FI"));
+        yield return new("table", 408, 536, 0, Theme.Light, w => w.PreviewServers("DE", true));
+        yield return new("active", 408, 536, 0, Theme.Dark, w => w.PreviewActiveTable());
+        yield return new("active-mid", 700, 536, 0, Theme.Light, w => w.PreviewActiveTable());
+        foreach (var scene in MainWindow.Scenes())
+            if (scene.Name is "compact-feed" or "xray-source" or "split-lists" or "new-wire" or "routes" or "member")
+                yield return new(scene.Name, scene.Wide ? 1000 : 408, scene.Wide ? 710 : 536, scene.Tab,
+                    scene.Dark ? Theme.Dark : Theme.Light, scene.Show);
+    }
+
+    [STAThread]
+    private static int Main(string[] args)
+    {
+        string? output = args switch
+        {
+            [] => null,
+            ["--render", var path] => Directory.CreateDirectory(path).FullName,
+            _ => throw new ArgumentException("Expected [--render path]")
+        };
+        RenderOptions.ProcessRenderMode = RenderMode.SoftwareOnly;
+        var app = new App();
+        app.InitializeComponent();
+        app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
+        int count = 0;
+        foreach (var scene in Scenes())
+            foreach (int percent in new[] { 100, 125, 150, 200 })
+            {
+                try { Verify(scene, percent, output); }
+                catch (Exception ex)
+                {
+                    Console.Error.WriteLine($"FAIL {scene.Name} at {percent}%: {ex}");
+                    return 1;
+                }
+                count++;
+            }
+        Console.WriteLine($"PASS {count} offscreen WPF renders at 100%, 125%, 150% and 200%.");
+        return 0;
+    }
+
+    private static void Verify(Scene scene, int percent, string? output)
+    {
+        var state = Preview.Sample(!scene.Empty);
+        state.Settings = new Preferences
+        {
+            Expanded = scene.Width >= 700, Theme = scene.Theme, LastTab = scene.Tab, Advanced = true
+        };
+        var window = new MainWindow(state, null, scene.Demo) { Width = scene.Width, Height = scene.Height };
+        try
+        {
+            scene.Show?.Invoke(window);
+            var root = (FrameworkElement)window.Content;
+            double scale = percent / 100d;
+            VisualTreeHelper.SetRootDpi(root, new DpiScale(scale, scale));
+            var bounds = new Rect(0, 0, scene.Width, scene.Height);
+            root.Measure(bounds.Size);
+            root.Arrange(bounds);
+            root.UpdateLayout();
+            // Layout rounding can move each edge by half a physical pixel.
+            if (VisualTreeHelper.GetDpi(root).DpiScaleX != scale ||
+                Math.Abs(bounds.Width - root.RenderSize.Width) * scale > .501 ||
+                Math.Abs(bounds.Height - root.RenderSize.Height) * scale > .501)
+                throw new InvalidOperationException($"{scene.Name} at {percent}% has unexpected size or DPI.");
+            var surface = new DrawingVisual();
+            using (var context = surface.RenderOpen())
+                context.DrawRectangle(window.Background, null, bounds);
+            var image = new RenderTargetBitmap((int)Math.Ceiling(bounds.Width * scale),
+                (int)Math.Ceiling(bounds.Height * scale), 96 * scale, 96 * scale, PixelFormats.Pbgra32);
+            image.Render(surface);
+            image.Render(root);
+            if (window.IsVisible || new WindowInteropHelper(window).Handle != IntPtr.Zero)
+                throw new InvalidOperationException("The view must be rendered without a window handle.");
+            if (output != null)
+            {
+                var file = new PngBitmapEncoder();
+                file.Frames.Add(BitmapFrame.Create(image));
+                using var stream = File.Create(Path.Combine(output, $"{scene.Name}-{percent}.png"));
+                file.Save(stream);
+            }
+        }
+        finally { window.Close(); }
+    }
+}

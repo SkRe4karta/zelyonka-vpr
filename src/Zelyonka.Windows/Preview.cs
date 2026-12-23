@@ -73,7 +73,7 @@ internal static class Preview
         string Key() => Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
         return $"[Interface]\nAddress = 10.77.0.2/32\nPrivateKey = {Key()}\n[Peer]\nPublicKey = {Key()}\nEndpoint = 203.0.113.1:51820\nAllowedIPs = 0.0.0.0/0";
     }
-    private static ClientState Sample(bool fill)
+    internal static ClientState Sample(bool fill)
     {
         var s = new ClientState();
         if (!fill)
