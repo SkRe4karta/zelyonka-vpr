@@ -42,7 +42,7 @@ function Invoke-OfflineCases([string[]]$Names, [string[]]$Flags, [int]$TimeoutSe
                 Write-Output "PASS $($entry.Test) $($entry.Elapsed)s"
             } elseif ($entry.Action -in 'fail','skip') {
                 Write-Output "$($entry.Action.ToUpperInvariant()) $($entry.Test)"
-            } elseif ($entry.Output -match '\[soak\] DONE transport=[a-z]+ [a-z0-9A-Z= ./]+') {
+            } elseif ($entry.Output -match '\[soak\] DONE transport=[a-z0-9]+ [a-z0-9A-Z= ./]+') {
                 Write-Output $Matches[0]
             }
         }
