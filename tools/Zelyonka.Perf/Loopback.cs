@@ -119,13 +119,29 @@ internal static class Loopback
         var canceled = free();
         await using (var host = (IAsyncDisposable)Construct(type, kit, null))
         {
-            var ready = Method<Func<Func<bool>, TimeSpan, string, CancellationToken, bool, Task>>(host, "RequireReady");
+            var ready = Method<Func<Func<bool>, TimeSpan, string, CancellationToken, bool, bool, Task>>(host, "RequireReady");
             try
             {
-                await ready(() => false, TimeSpan.FromMilliseconds(35), "timeout", limit.Token, true);
+                await ready(() => false, TimeSpan.FromMilliseconds(35), "timeout", limit.Token, true, false);
                 throw new InvalidDataException("readiness timeout");
             }
             catch (ClientException ex) when (ex.Message == "timeout") { checks.Add("readiness timeout"); }
+            // A transient SOCKS listener is insufficient to mark a meeting ready.
+            int samples = 0;
+            using (var probe = CancellationTokenSource.CreateLinkedTokenSource(limit.Token))
+            {
+                probe.CancelAfter(500);
+                try
+                {
+                    await ready(() => ++samples > 0, TimeSpan.FromSeconds(4), "timeout", probe.Token, true, true);
+                    throw new InvalidDataException("premature meeting readiness");
+                }
+                catch (OperationCanceledException) when (probe.IsCancellationRequested && !limit.IsCancellationRequested)
+                {
+                    Require(samples == 1, "meeting stability sample");
+                    checks.Add("canceled meeting readiness");
+                }
+            }
             var start = Method<Func<Profile, string, int, CancellationToken, AlternateTun?, Task>>(host, "StartXray");
             using var cancel = CancellationTokenSource.CreateLinkedTokenSource(limit.Token);
             var pending = start(profile, Config(canceled, targetPort), canceled.Port, cancel.Token, null);
