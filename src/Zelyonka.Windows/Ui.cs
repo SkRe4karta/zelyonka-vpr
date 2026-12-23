@@ -306,6 +306,8 @@ internal static class Ui
         return Card(group, "Panel", 11, 4, "Line");
     }
     internal static TextBlock Caption(string s) => Txt(s, 16, "Ink", true, true).MarginOf(0, 7, 0, 10);
+    // Key by the built-in path data, never by a user-supplied label or an unknown icon name.
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, Geometry> IconPaths = new();
     internal static Viewbox Icon(string name, double size = 20, string tone = "Muted")
     {
         if (!Glyphs.TryGetValue(name, out var shape))
@@ -313,7 +315,12 @@ internal static class Ui
         var canvas = new Canvas { Width = 24, Height = 24 };
         var p = new System.Windows.Shapes.Path
         {
-            Data = Geometry.Parse(shape),
+            Data = IconPaths.GetOrAdd(shape, static data =>
+            {
+                var path = Geometry.Parse(data);
+                path.Freeze();
+                return path;
+            }),
             Stroke = Ink(tone),
             StrokeThickness = name == "power" ? 1.94 : 1.75,
             StrokeStartLineCap = PenLineCap.Round,
