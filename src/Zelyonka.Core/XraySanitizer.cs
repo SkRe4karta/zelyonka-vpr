@@ -88,7 +88,19 @@ public static partial class XrayImport
             name = Str(input, "remarks");
         if (name.Length == 0)
             name = proto.ToUpperInvariant() + " · " + host;
-        name = string.Concat(name.EnumerateRunes().Where(r => !Rune.IsControl(r) && Rune.GetUnicodeCategory(r) != System.Globalization.UnicodeCategory.Format).Take(100).Select(r => r.ToString())).Trim();
+        // Preserve the previous 100-codepoint limit without producing one
+        // intermediate object per character. Each Rune needs at most two chars.
+        Span<char> title = stackalloc char[200];
+        int written = 0, accepted = 0;
+        foreach (var rune in name.EnumerateRunes())
+        {
+            if (Rune.IsControl(rune) || Rune.GetUnicodeCategory(rune) == System.Globalization.UnicodeCategory.Format)
+                continue;
+            written += rune.EncodeToUtf16(title[written..]);
+            if (++accepted == 100) break;
+        }
+        var clean = title[..written].Trim();
+        if (!clean.SequenceEqual(name)) name = clean.ToString();
         if (string.IsNullOrWhiteSpace(name) || name.Contains("://"))
             name = proto.ToUpperInvariant();
         return new Profile

@@ -1,5 +1,7 @@
+using System.Buffers;
 using System.Net;
 using System.Net.Sockets;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -32,7 +34,7 @@ public static class Subscriptions
     private static async ValueTask<Stream> ConnectPublic(SocketsHttpConnectionContext context, CancellationToken cancel)
     {
         var ep = context.DnsEndPoint;
-        var addresses = await Dns.GetHostAddressesAsync(ep.Host, cancel);
+        var addresses = await Dns.GetHostAddressesAsync(ep.Host, cancel).ConfigureAwait(false);
         if (addresses.Length == 0 || !addresses.All(Networks.IsPublic))
             throw new ClientException("Источник использует локальный или служебный адрес.");
         foreach (var ip in addresses)
@@ -40,7 +42,7 @@ public static class Subscriptions
             var sock = new Socket(ip.AddressFamily, SocketType.Stream, ProtocolType.Tcp);
             try
             {
-                await sock.ConnectAsync(new IPEndPoint(ip, ep.Port), cancel);
+                await sock.ConnectAsync(new IPEndPoint(ip, ep.Port), cancel).ConfigureAwait(false);
                 return new NetworkStream(sock, ownsSocket: true);
             }
             catch (SocketException) { sock.Dispose(); }
@@ -63,17 +65,68 @@ public static class Subscriptions
             MaxResponseHeadersLength = 64
         };
         using var client = new HttpClient(handler);
-        return await DownloadAsync(source, client, timeout.Token);
+        return await DownloadAsync(source, client, timeout.Token).ConfigureAwait(false);
+    }
+
+    private static readonly UTF8Encoding StrictUtf8 = new(false, true);
+
+    private static async Task<string> ReadFeed(HttpContent content, CancellationToken cancel)
+    {
+        const int limit = XrayImport.Limit;
+        if (content.Headers.ContentLength > limit)
+            throw new ClientException("Размер ответа больше 2 МБ.");
+        // Content-Length is only a hint. It may be absent, refer to compressed
+        // data or disagree with the actual stream. Always enforce the byte cap.
+        int initial = (int)Math.Clamp(content.Headers.ContentLength ?? 4096, 256, 65536);
+        byte[] buffer = ArrayPool<byte>.Shared.Rent(initial);
+        static void Release(byte[] bytes)
+        {
+            CryptographicOperations.ZeroMemory(bytes);
+            ArrayPool<byte>.Shared.Return(bytes);
+        }
+        try
+        {
+            await using var stream = await content.ReadAsStreamAsync(cancel).ConfigureAwait(false);
+            int read = 0;
+            while (true)
+            {
+                int capacity = Math.Min(buffer.Length, limit);
+                int available = capacity - read;
+                read += await stream.ReadAtLeastAsync(buffer.AsMemory(read, available), available,
+                    throwOnEndOfStream: false, cancel).ConfigureAwait(false);
+                cancel.ThrowIfCancellationRequested();
+                if (read < capacity) break;
+                if (capacity == limit)
+                {
+                    // Re-use one byte from the same buffer for the overflow
+                    // probe. Preserve it for an exactly-at-the-limit response.
+                    byte saved = buffer[0];
+                    if (await stream.ReadAsync(buffer.AsMemory(0, 1), cancel).ConfigureAwait(false) != 0)
+                        throw new ClientException("Превышен допустимый размер подписки.");
+                    buffer[0] = saved;
+                    break;
+                }
+                var next = ArrayPool<byte>.Shared.Rent(Math.Min(capacity * 2, limit));
+                buffer.AsSpan(0, read).CopyTo(next);
+                Release(buffer);
+                buffer = next;
+            }
+            return StrictUtf8.GetString(buffer, 0, read);
+        }
+        catch (DecoderFallbackException) { throw new ClientException("Содержимое подписки должно быть в кодировке UTF-8."); }
+        finally { Release(buffer); }
     }
 
     internal static async Task<ImportResult> DownloadAsync(Subscription source, HttpClient client, CancellationToken cancel)
     {
-        if (!client.DefaultRequestHeaders.UserAgent.TryParseAdd(Validate.Text(source.UserAgent, "User-Agent")))
-            throw new ClientException("Проверьте User-Agent.");
+        string userAgent = Validate.Text(source.UserAgent, "User-Agent");
         var url = CheckUrl(source.Url);
         for (int i = 0; i < 4; i++)
         {
-            using var response = await client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead, cancel);
+            using var request = new HttpRequestMessage(HttpMethod.Get, url);
+            if (!request.Headers.UserAgent.TryParseAdd(userAgent))
+                throw new ClientException("Проверьте User-Agent.");
+            using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancel).ConfigureAwait(false);
             if ((int)response.StatusCode is >= 300 and <= 399 && response.Headers.Location != null)
             {
                 var next = CheckUrl(new Uri(url, response.Headers.Location).AbsoluteUri);
@@ -92,20 +145,9 @@ public static class Subscriptions
                 throw new ProviderException(RefreshStatus.Network, "Источник временно недоступен. Повторите позже.");
             if (!response.IsSuccessStatusCode)
                 throw new ClientException($"Ошибка подписки HTTP {(int)response.StatusCode}.");
-            if (response.Content.Headers.ContentLength > XrayImport.Limit)
-                throw new ClientException("Размер ответа больше 2 МБ.");
-            await using var stream = await response.Content.ReadAsStreamAsync(cancel);
-            var buffer = new byte[XrayImport.Limit + 1];
-            int read = await stream.ReadAtLeastAsync(buffer, buffer.Length, throwOnEndOfStream: false, cancel);
-            if (read > XrayImport.Limit)
-                throw new ClientException("Превышен допустимый размер подписки.");
-            ImportResult result;
-            try
-            {
-                result = XrayImport.Parse(new UTF8Encoding(false, true).GetString(buffer, 0, read));
-            }
-            catch (DecoderFallbackException) { throw new ClientException("Содержимое подписки должно быть в кодировке UTF-8."); }
-            finally { System.Security.Cryptography.CryptographicOperations.ZeroMemory(buffer.AsSpan(0, read)); }
+            var body = await ReadFeed(response.Content, cancel).ConfigureAwait(false);
+            cancel.ThrowIfCancellationRequested();
+            ImportResult result = XrayImport.Parse(body);
             if (response.Headers.TryGetValues("routing", out var headers))
                 foreach (var header in headers.Take(8))
                     if (!FeedRouting.Read(header.Trim(), result, fromHeader: true))
