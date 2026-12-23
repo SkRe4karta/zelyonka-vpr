@@ -43,6 +43,7 @@ internal static class Preview
         Capture("start", false, Theme.Light, 0, false);
         Capture("narrow", false, Theme.Dark, 0, false, width: 408, height: 536);
         Capture("empty", true, Theme.Dark, 0, false);
+        Capture("empty-compact", false, Theme.Dark, 2, false);
         Capture("rtc", true, Theme.Dark, 2);
         Capture("small", false, Theme.Light, 2);
         Capture("wg", true, Theme.Light, 1);

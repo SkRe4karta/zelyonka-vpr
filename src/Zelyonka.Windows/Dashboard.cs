@@ -186,6 +186,8 @@ internal sealed partial class MainWindow
 
     private FrameworkElement Dashboard(int index)
     {
+        if (Data.Profiles.Count == 0 && Data.Subscriptions.Count == 0 && !session.Busy)
+            return FirstConnection(index);
         Profile? current = CurrentProfile(index);
         var hero = Hero(index, current, session.Status);
         var add = ActionButton(AddNames[index], () => AddProfile(index), "plus", "soft");

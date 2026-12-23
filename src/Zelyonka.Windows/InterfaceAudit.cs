@@ -51,6 +51,15 @@ internal sealed partial class MainWindow
             passed.Add(title);
         }
         app.Go(0);
+        Expect("first run offers four connection types", Walk<Button>(app.body)
+            .Count(v => AutomationProperties.GetName(v).StartsWith("Тип · ", StringComparison.Ordinal)) == 4);
+        Click("Тип · WireGuard");
+        Click("Тип · AmneziaWG");
+        Click("Тип · olcRTC / WebRTC");
+        Find<TextBox>(v => AutomationProperties.GetName(v) == "Данные первого подключения").Text = "https://telemost.yandex.ru/j/12345678901234";
+        Click("Продолжить");
+        Expect("meeting links go to the server setup form", Walk<TextBox>(app.body).Any(x => x.Text.Contains("12345678901234")));
+        app.Go(0);
         Click("Добавить подписку");
         var secretInput = Find<TextBox>(box => box.MaxLength == XrayImport.Limit);
         secretInput.Text =

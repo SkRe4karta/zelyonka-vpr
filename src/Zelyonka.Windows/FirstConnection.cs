@@ -1,0 +1,94 @@
+using System.Windows.Automation;
+
+namespace Zelyonka.Windows;
+
+internal sealed partial class MainWindow
+{
+    private Engine firstWire = Engine.AmneziaWG;
+
+    private FrameworkElement FirstConnection(int index)
+    {
+        var selected = index == 0 ? Engine.Xray : index == 2 ? Engine.OlcRtc : firstWire;
+        var choices = V();
+        void Choice(Engine engine, string title, string hint, string icon)
+        {
+            bool current = selected == engine;
+            var button = Row(title, Wide ? hint : null, () =>
+            {
+                if (current) return;
+                if (engine is Engine.AmneziaWG or Engine.WireGuard) firstWire = engine;
+                Go(engine == Engine.Xray ? 0 : engine == Engine.OlcRtc ? 2 : 1);
+            }, icon, current ? "selected" : "line", current ? "check" : "next");
+            AutomationProperties.SetName(button, "Тип · " + title);
+            button.MinHeight = Wide ? 64 : 40;
+            choices.AddViews(button, Gap(7));
+        }
+        Choice(Engine.Xray, "Xray", "Подписка или отдельный узел", "xray");
+        Choice(Engine.AmneziaWG, "AmneziaWG", "Конфигурация или установка на VPS", "awg");
+        Choice(Engine.WireGuard, "WireGuard", "Конфигурация или установка на VPS", "wg");
+        Choice(Engine.OlcRtc, "olcRTC / WebRTC", "Приглашение или встреча Телемоста", "rtc");
+
+        var raw = Box("", index == 0 ? XrayImport.Limit : index == 1 ? 524288 : RtcShare.Limit, true);
+        raw.Height = Wide ? 100 : 68;
+        AutomationProperties.SetName(raw, "Данные первого подключения");
+        void Continue()
+        {
+            string value = raw.Text.Trim();
+            if (value.Length == 0)
+            {
+                if (index == 2) Keep(() => ImportMeeting());
+                else AddProfile(index);
+                return;
+            }
+            if (index == 0)
+            {
+                if (value.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+                    Keep(() => XrayInput(Subscriptions.CheckUrl(value).AbsoluteUri));
+                else ReviewXray(XrayImport.Parse(value));
+            }
+            else if (index == 1)
+            {
+                var parsed = WireConfig.Parse(value);
+                var item = parsed.CreateProfile(parsed.Amnezia ? "AmneziaWG" : "WireGuard");
+                Push(() => ReviewProfiles([item]));
+            }
+            else if (value.StartsWith("https://", StringComparison.OrdinalIgnoreCase) || value.All(char.IsAsciiDigit))
+            {
+                var room = RtcConfig.NormalizeRoom(ServiceKind.Telemost, value);
+                Keep(() => MeetingForm(null, false, telemost: true, initialRoom: room));
+            }
+            else Keep(() => ImportMeeting(value));
+        }
+        string label = index switch
+        {
+            0 => "Ссылка подписки или конфигурация",
+            1 => "Конфигурация .conf",
+            _ => "Ссылка olcrtc:// или встреча Телемоста"
+        };
+        var paste = ActionButton("Вставить", () => Safe(() => PasteImport(raw)), "clipboard", "soft");
+        var scan = ActionButton("QR-код", () => ScanQr(text => { raw.Text = text; Continue(); }), "qr", "soft");
+        var proceed = ActionButton("Продолжить", () => Safe(Continue), "next");
+        raw.TextChanged += (_, _) => proceed.IsEnabled = !string.IsNullOrWhiteSpace(raw.Text);
+        proceed.IsEnabled = false;
+        var actions = V(Caption(label), ProtectedImport(raw), Gap(9), Pair(paste, scan), Gap(11), proceed, Gap(16), Line(), Gap(9));
+        if (index == 0)
+            actions.AddViews(Row("Добавить подписку", "Настроить обновление и фильтр", () => AddProfile(0), "link"),
+                Row("Открыть файл", null, () => ImportFile(0), "file"));
+        else if (index == 1)
+            actions.AddViews(Row("Установить на VPS", firstWire == Engine.AmneziaWG ? "AmneziaWG 3.1" : "WireGuard",
+                () => NewWire(firstWire), "monitor"), Row("Открыть файл", ".conf или ZIP", () => ImportFile(1), "file"));
+        else
+            actions.AddViews(Row("Создать встречу", "Яндекс Телемост и установка на VPS",
+                () => Keep(() => MeetingForm(null, false, telemost: true)), "rtc"),
+                Row("Импорт olcRTC", "Ссылка, файл или текст", () => Keep(() => ImportMeeting()), "file"));
+        var intro = V(Txt("Первое подключение", Wide ? 26 : 20, "Ink", true, true),
+            Gap(6), Detail("Выберите тип подключения"), Gap(Wide ? 22 : 12), choices);
+        var form = Card(actions, "Raised", 16, Wide ? 22 : 14, "Line");
+        var content = Wide ? (FrameworkElement)Columns(intro.MarginOf(0, 7, 24, 0), form) : V(intro, Gap(7), form);
+        content.MaxWidth = 866;
+        content.VerticalAlignment = VerticalAlignment.Center;
+        var scroll = Scroll(content.MarginOf(Wide ? 32 : 16, Wide ? 24 : 14));
+        scroll.VerticalContentAlignment = VerticalAlignment.Center;
+        return scroll;
+    }
+}
