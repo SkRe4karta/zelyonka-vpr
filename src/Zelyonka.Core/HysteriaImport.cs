@@ -28,17 +28,47 @@ public static partial class XrayImport
 
     private static JsonObject SafeHysteriaMask(JsonObject mask)
     {
-        Only(mask, "udp");
+        Only(mask, "udp", "quicParams");
+        var result = new JsonObject();
+        if (mask["quicParams"] != null)
+        {
+            var quic = Map(mask, "quicParams");
+            Only(quic, "congestion", "bbrProfile", "debug");
+            var safe = new JsonObject();
+            if (quic["debug"] != null)
+            {
+                if (quic["debug"] is not JsonValue flag || !flag.TryGetValue<bool>(out var debug) || debug)
+                    throw new ClientException("Подписка Hysteria 2 не может включить отладку QUIC.");
+                safe["debug"] = false;
+            }
+            if (quic["congestion"] != null)
+            {
+                var mode = Str(quic, "congestion").ToLowerInvariant();
+                if (mode is not ("bbr" or "reno"))
+                    throw new ClientException("Неподдерживаемый режим QUIC в Hysteria 2.");
+                safe["congestion"] = mode;
+            }
+            if (quic["bbrProfile"] != null)
+            {
+                var profile = Str(quic, "bbrProfile").ToLowerInvariant();
+                if (profile is not ("standard" or "conservative" or "aggressive") || Str(safe, "congestion") != "bbr")
+                    throw new ClientException("Проверьте профиль BBR в Hysteria 2.");
+                safe["bbrProfile"] = profile;
+            }
+            result["quicParams"] = safe;
+        }
+        if (mask["udp"] == null && result.Count > 0) return result;
         if (mask["udp"] is not JsonArray { Count: 1 } entries || entries[0] is not JsonObject item)
             throw new ClientException("Проверьте параметры obfs Hysteria 2.");
         Only(item, "type", "settings");
         var settings = Map(item, "settings");
         Only(settings, "password");
-        return HysteriaMask(Str(item, "type"), Str(settings, "password"));
+        result["udp"] = HysteriaMask(Str(item, "type"), Str(settings, "password"))["udp"]!.DeepClone();
+        return result;
     }
 
     private static Profile HysteriaNode(string name, string host, int port, string auth, string sni, JsonNode? alpn,
-        bool tcpOnly = false, string obfs = "", string password = "")
+        bool tcpOnly = false, string obfs = "", string password = "", JsonObject? finalMask = null)
     {
         var tls = new JsonObject { ["serverName"] = sni };
         if (alpn is JsonArray protocols)
@@ -60,7 +90,13 @@ public static partial class XrayImport
             }
         };
         if (obfs.Length > 0 || password.Length > 0)
-            node["streamSettings"]!["finalmask"] = HysteriaMask(obfs, password);
+        {
+            finalMask ??= new();
+            if (finalMask["udp"] != null)
+                throw new ClientException("Маскировка Hysteria 2 задана дважды.");
+            finalMask["udp"] = HysteriaMask(obfs, password)["udp"]!.DeepClone();
+        }
+        if (finalMask != null) node["streamSettings"]!["finalmask"] = finalMask;
         var result = FromJson(node, name);
         result.NodeTcpOnly = tcpOnly;
         return result;
@@ -77,7 +113,7 @@ public static partial class XrayImport
                 continue;
             switch (key.ToLowerInvariant())
             {
-                case "sni" or "alpn" or "obfs" or "obfs-password" or "obfspassword":
+                case "sni" or "alpn" or "obfs" or "obfs-password" or "obfspassword" or "fm":
                     break;
                 case "insecure" or "allowinsecure" or "skip-cert-verify" when value.ToLowerInvariant() is "0" or "false":
                 case "security" when value.Equals("tls", StringComparison.OrdinalIgnoreCase):
@@ -106,10 +142,17 @@ public static partial class XrayImport
         var (host, port) = Validate.ParseEndpoint(endpoint);
         if (options.ContainsKey("obfs-password") && options.ContainsKey("obfsPassword"))
             throw new ClientException("Пароль obfs указан дважды.");
+        JsonObject? mask = null;
+        if (options.TryGetValue("fm", out var fm) && fm.Length != 0)
+        {
+            if (fm.Length > 16384 || JsonNode.Parse(fm, documentOptions: Options) is not JsonObject parsed)
+                throw new ClientException("Некорректное поле fm в Hysteria 2.");
+            mask = SafeHysteriaMask(parsed);
+        }
         return HysteriaNode(name, host, port, Decode(authority[..sep]), options.GetValueOrDefault("sni", ""),
             options.TryGetValue("alpn", out var valueAlpn) ? JsonValue.Create(valueAlpn) : null,
             obfs: options.GetValueOrDefault("obfs", ""),
-            password: options.GetValueOrDefault("obfs-password", options.GetValueOrDefault("obfsPassword", "")));
+            password: options.GetValueOrDefault("obfs-password", options.GetValueOrDefault("obfsPassword", "")), finalMask: mask);
     }
 
     private static Profile ForeignHysteria(JsonObject node, bool mihomo)

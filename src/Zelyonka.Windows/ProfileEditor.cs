@@ -77,7 +77,7 @@ internal sealed partial class MainWindow
         var metadata = V(Field("Название профиля", name), fav, Gap(12), Pair(Field("Страна", region), Field("Город", city)),
             Field("Заметка", notes));
         var policy = Data.Policy(p);
-        var routes = Row("Маршрутизация", (p.CustomRules == null ? "Общие правила" : "Свои правила") + " · " + Modes[(int)policy.Mode],
+        var routes = Row("Маршрутизация", (p.CustomRules == null ? "Общие правила" : "Свои правила") + " · " + (policy.HasLists ? policy.ListSummary : Modes[(int)policy.Mode]),
             () => OpenRules(id), "routes", "line");
         var network = V(Field("Режим подключения", access).MarginOf(0, 0, 0, 5), description, Gap(13),
             Row("DNS и параметры сети", p.DnsHttps != "" ? "DNS over HTTPS" : p.SplitDns != "" ? "Раздельный DNS" : p.Dns.Length == 0 ? "По умолчанию" : p.Dns, () => Push(() => NetworkPage(id)), "globe", "line"), Gap(7), routes,

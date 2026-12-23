@@ -35,9 +35,15 @@ internal sealed partial class MainWindow
         Grid? search = null;
         var navigation = new Border();
         var footerNavigation = new Border();
-        var inherit = Note("Действует общий набор правил. Включите собственные правила, чтобы начать с его копии.", "routes");
         var add = ActionButton("Добавить правило", () => RuleForm(null), "plus", "soft");
-        var preview = ActionButton("Проверить маршрут", () => TestRoute(active?.IsChecked == false ? Data.Rules : policy, profile), "routes", "soft");
+        Button PreviewButton() => ActionButton("Проверить маршрут", () => Safe(() =>
+        {
+            var draft = Data.Copy(active?.IsChecked == false ? Data.Rules : policy);
+            draft.NormalizeLists();
+            TestRoute(draft, profile);
+        }), "routes", "soft");
+        var inherit = V(Note("Действует общий набор правил. Включите собственные правила, чтобы начать с его копии.", "routes"),
+            Gap(10), PreviewButton());
         void Enable()
         {
             bool yes = active?.IsChecked != false;
@@ -59,7 +65,7 @@ internal sealed partial class MainWindow
         {
             policy.Mode = (TrafficMode)mode.SelectedIndex;
             policy.OnFailure = (FailPolicy)guard.SelectedIndex;
-            explanation.Text = policy.Mode switch
+            explanation.Text = policy.HasLists ? ListExplanation(policy) : policy.Mode switch
             {
                 TrafficMode.All => "По умолчанию через VPN. Прямые исключения приостановлены, блокировки действуют.",
                 TrafficMode.Except => "Несовпавший трафик идёт через VPN. Для исключений выберите «Напрямую».",
@@ -72,7 +78,7 @@ internal sealed partial class MainWindow
                 _ => "При обрыве соединение может пойти через обычную сеть."
             };
             rules.Children.Clear();
-            count.Child = Txt(policy.Effective().Count() + " / " + policy.Items.Count, 11.5, "Accent", true);
+            count.Child = Txt(policy.Items.Count(policy.Active) + " / " + policy.Items.Count, 11.5, "Accent", true);
             search?.ShowIf(policy.Items.Count > 8 || filter.Length > 0);
             var matches = Enumerable.Range(0, policy.Items.Count).Where(i =>
             {
@@ -169,10 +175,14 @@ internal sealed partial class MainWindow
         mode.SelectionChanged += (_, _) => Draw();
         guard.SelectionChanged += (_, _) => Draw();
         search = Search("Поиск по правилам", query => { filter = query; page = 0; Draw(); }).MarginOf(0, 0, 0, 7);
-        group.AddViews(Field("Режим", mode).MarginOf(0, 0, 0, 5), explanation, Gap(14), Field("Защита при обрыве", guard).MarginOf(0, 0, 0, 5),
-            fallback, Gap(14), Between(Caption("Приоритет правил"), count), search, navigation, rules, footerNavigation, Gap(7), add);
+        group.AddViews(SplitLists(policy, () => Draw()), Gap(10), explanation, Gap(14), PreviewButton(),
+            Gap(12), Field("Защита при обрыве", guard).MarginOf(0, 0, 0, 5), fallback,
+            Gap(14), Line(), Gap(6), Between(Caption("Расширенные правила"), count),
+            Detail("Проверяются до списков, сверху вниз. Первое совпадение определяет маршрут.").MarginOf(0, 0, 0, 10),
+            Field("Режим расширенных правил", mode, "«Весь трафик через VPN» приостанавливает только прямые правила ниже. Когда оба списка выключены, этот режим также задаёт маршрут по умолчанию."),
+            search, navigation, rules, footerNavigation, Gap(7), add);
         var form = V(active, active == null ? null : Gap(9), warning == null ? null : Note(warning, "info", "Warn", "WarnTint").MarginOf(0, 0, 0, 11),
-            inherit, group, Gap(8), preview, Gap(12),
+            inherit, group, Gap(12),
             Note("Защита соединения доступна в режиме адаптера. В прокси-режимах правила применяются только к запросам внутри прокси.", "lock"));
         Enable();
         Draw();
@@ -210,6 +220,7 @@ internal sealed partial class MainWindow
             foreach (var r in policy.Items)
                 r.Normalize();
             bool inherited = individual && active!.IsChecked == false;
+            if (!inherited) policy.NormalizeLists();
             int direct = policy.Effective().Count(r => r.Action == PathChoice.Direct);
             void Yes()
             {
@@ -223,7 +234,7 @@ internal sealed partial class MainWindow
                 Back();
                 Toast("Маршрутизация сохранена.");
             }
-            if (!inherited && (direct > 0 || policy.Mode == TrafficMode.Only || policy.OnFailure == FailPolicy.Off))
+            if (!inherited && (direct > 0 || policy.Default == PathChoice.Direct || policy.OnFailure == FailPolicy.Off))
             {
                 Confirm("Проверить прямой выход", explanation.Text + "\nПрямых правил — " + direct + ".\n" + fallback.Text +
                     (individual ? "" : "\nПрофилей с общим набором — " + Data.Profiles.Count(p => p.CustomRules == null) + "."), "Применить", Yes);
@@ -232,7 +243,7 @@ internal sealed partial class MainWindow
                 Yes();
         }
         return Editor("Маршрутизация", form, ActionButton("Сохранить правила", () => Safe(SavePolicy), "check"),
-            profile == null ? "Общий набор · первое совпадение сверху вниз" : profile.Title);
+            profile == null ? "Общие правила для профилей без собственного набора" : profile.Title);
     }
     private void EditRule(RouteRule? item, TrafficMode mode, Action<List<RouteRule>, int> save, int current = 0, int number = 0)
     {
@@ -297,7 +308,7 @@ internal sealed partial class MainWindow
         group.AddViews(Pair(ActionButton("Отмена", Dismiss, style: "soft"), ActionButton("Готово", () => Safe(Apply), "check")));
         PopUp(group, 520);
     }
-    private void Processes(TextBox target)
+    private void Processes(TextBox target, Action<string>? append = null)
     {
         var previous = modal.Child;
         var paths = new SortedSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -326,7 +337,12 @@ internal sealed partial class MainWindow
         {
             rows.Children.Clear();
             foreach (var value in values.Where(x => x.Contains(filter, StringComparison.OrdinalIgnoreCase)))
-                rows.AddViews(Row(System.IO.Path.GetFileName(value), value, () => { target.Text = value; Return(); }, "monitor"));
+                rows.AddViews(Row(System.IO.Path.GetFileName(value), value, () =>
+                {
+                    Return();
+                    if (append == null) target.Text = value;
+                    else append(value);
+                }, "monitor"));
         }
         Draw("");
         PopUp(V(Caption("Запущенные программы"), Search("Имя или путь", Draw),

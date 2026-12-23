@@ -84,7 +84,13 @@ internal sealed partial class MainWindow
         Expect("nested editor preserves pending access choice and DNS", app.Data.Pick(0) is { Access: AccessMode.LocalProxy, SplitDns: "org.example = 10.77.0.1" });
         app.Go(3);
         app.OpenSettings(5);
-        Click("Настроить приоритет");
+        Click("Приложения и домены");
+        Expect("independent app and domain lists are off for older policies",
+            Find<ComboBox>(v => AutomationProperties.GetName(v) == "Приложения · режим").SelectedIndex == 0 &&
+            Find<ComboBox>(v => AutomationProperties.GetName(v) == "Домены · режим").SelectedIndex == 0);
+        Click("Список доменов");
+        Find<TextBox>(v => AutomationProperties.GetName(v) == "Доменные имена").Text = "sample.example.org";
+        Click("Отмена");
         Click("Добавить правило");
         Find<TextBox>(v => v.AcceptsReturn).Text = "*.example.org\napi.example.net";
         Click("Готово");
@@ -196,6 +202,16 @@ internal sealed partial class MainWindow
         Expect("filter Xray by subscription without changing the selection", sources.Items.Count == 2 &&
             app.Data.Pick(0)?.Favorite == true && Walk<Button>(app.body).Any(b => AutomationProperties.GetName(b) == checkedProfile.Title));
         Click("Закрепить подписку");
+        using (var menu = app.BuildTrayMenu())
+        {
+            app.PopulateTrayMenu(menu);
+            var labels = menu.Items.OfType<System.Windows.Forms.ToolStripMenuItem>().Select(item => item.Text).ToArray();
+            Expect("tray exposes sources and routes without clipboard imports", labels.Contains("Подписка Xray") &&
+                labels.Contains("Маршрутизация") && !labels.Any(s => s?.Contains("буфер") == true));
+        }
+        Expect("source actions and network probes on dashboard",
+            new[] { "Обновить подписку", "Скопировать ссылку HTTPS", "Пинг", "Проверить" }.All(label =>
+                Walk<Button>(app.body).Any(b => AutomationProperties.GetName(b) == label)));
         Expect("subscription star is separate from profile favorites", app.Data.Subscriptions.Single().Favorite &&
             app.Data.Pick(0)?.Favorite == true && !Walk<TextBox>(app.body).Any(b => AutomationProperties.GetName(b) == "Поиск по профилям"));
         Find<ComboBox>(v => AutomationProperties.GetName(v) == "Источник профилей").SelectedIndex = 0;

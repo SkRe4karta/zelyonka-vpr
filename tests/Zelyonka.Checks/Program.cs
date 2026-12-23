@@ -78,6 +78,7 @@ static partial class Checks
             return failed == 0 ? 0 : 1;
         }
         Imports();
+        CheckSplitLists();
         WfpChecks();
         CheckForeignFormats(args);
         CheckHysteria(args);
@@ -116,6 +117,20 @@ static partial class Checks
             var ss = "ss://" + Base64("aes-256-gcm:example") + "@node.example:3000";
             Expect(XrayImport.Parse(Base64(vmess + "\n" + ss)).Profiles.Count == 2);
             Expect(XrayImport.Parse("""{"servers":[{"server":"example.org","server_port":444,"password":"demo","method":"aes-256-gcm"}]}""").Profiles.Single().Protocol == "shadowsocks");
+        });
+        Check("Xray DNS objects and DoH require review and keep scoped rules isolated", () =>
+        {
+            ImportResult With(string dns) => XrayImport.Parse("{\"outbounds\":[" + Node + "],\"dns\":{\"servers\":[" + dns + "]}}");
+            var offers = With("""{"address":"9.9.9.9","port":53},{"address":"8.8.8.8","domains":["example.org"]}""");
+            Expect(offers.Proposals.Single().Dns.SequenceEqual(["9.9.9.9"]) && offers.Proposals.Single().Unsupported == 1);
+            var doh = With("\"https://dns.example.org/dns-query\"");
+            var target = doh.Profiles.Single();
+            var state = new ClientState();
+            PolicyReview.Apply(state, [target], doh.Proposals.Single(), false, false, false);
+            Expect(target.DnsHttps == "");
+            PolicyReview.Apply(state, [target], doh.Proposals.Single(), true, false, false);
+            Expect(target.DnsHttps == "https://dns.example.org/dns-query");
+            Expect(With("\"https://127.0.0.1/dns-query\"").Proposals.Single().DnsHttps == null);
         });
         Check("Provider JSON is rebuilt, suggestions isolated", () =>
         {

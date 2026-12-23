@@ -20,7 +20,7 @@ public static class DnsPlan
         return servers;
     }
 
-    private static string HttpsEndpoint(string value, bool ipv6)
+    internal static string HttpsEndpoint(string value, bool ipv6)
     {
         Uri url;
         try

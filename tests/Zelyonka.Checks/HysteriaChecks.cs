@@ -30,6 +30,19 @@ static partial class Checks
             Expect(ip.Host == "2001:db8::1" && ip.Port == 8443);
         });
         const string masked = "hy2://demo@example.org:443?obfs=salamander&obfs-password=synthetic%2Btest&sni=edge.example.org#Masked";
+        const string fm = """{"quicParams":{"debug":false,"congestion":"bbr"}}""";
+        string bbr = "hysteria2://example@example.org:443?sni=example.org&fm=" + Uri.EscapeDataString(fm);
+        Check("Subscription Hysteria 2 fm keeps BBR and rejects unsafe masks", () =>
+        {
+            var p = XrayImport.Parse(bbr).Profiles.Single();
+            var quic = JsonNode.Parse(p.Payload)!["streamSettings"]!["finalmask"]!["quicParams"]!;
+            Expect(quic["congestion"]!.ToString() == "bbr" && !quic["debug"]!.GetValue<bool>());
+            Expect(XrayImport.Parse(p.Payload).Profiles.Single().Payload == p.Payload);
+            Reject(() => XrayImport.Parse(bbr.Replace("false", "true")));
+            Reject(() => XrayImport.Parse(bbr.Replace("bbr", "unknown")));
+            Reject(() => XrayImport.Parse(bbr.Replace("quicParams", "tcp")));
+            Reject(() => XrayImport.Parse(bbr + "&fm=%7B%7D"));
+        });
         Check("Hysteria 2 Salamander profile, link and JSON use the same validated UDP mask", () =>
         {
             var linked = XrayImport.Parse(masked).Profiles.Single();
@@ -67,6 +80,9 @@ static partial class Checks
         if (args.Length < 2 || args[0] != "--cores")
             return;
         var kit = new CoreKit(args[1]);
+        Check("Core -test Hysteria 2 fm QUIC BBR", () =>
+            kit.ValidateAsync(Engine.Xray, XrayConfig.Build(XrayImport.Parse(bbr).Profiles.Single(), new(), new()),
+                CancellationToken.None).GetAwaiter().GetResult());
         foreach (var driver in new[] { TunDriver.SingBox, TunDriver.Tun2Proxy })
             Check("Separate TUN with Hysteria 2 and a private SOCKS bridge " + driver, () =>
             {

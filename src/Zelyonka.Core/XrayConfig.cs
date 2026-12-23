@@ -25,6 +25,7 @@ public static class XrayConfig
            p.QueryStrategy is not ("UseIP" or "UseIPv4" or "UseIPv6"))
             throw new ClientException("Проверьте стратегию DNS.");
         bool adapter = p.Access == AccessMode.Adapter;
+        policy.NormalizeLists();
         AlternateTun.Check(p, settings, policy);
         bool rtc = p.Engine == Engine.OlcRtc;
         bool udpLimited = p.NodeTcpOnly || rtc && p.Rtc?.Udp != true;

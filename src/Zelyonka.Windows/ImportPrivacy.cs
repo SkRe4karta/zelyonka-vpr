@@ -5,6 +5,44 @@ namespace Zelyonka.Windows;
 
 internal sealed partial class MainWindow
 {
+    private readonly System.Windows.Threading.DispatcherTimer sharedLinkTimer = new() { Interval = TimeSpan.FromSeconds(60) };
+    private uint sharedLinkSequence;
+    private void CopySubscription(string value) =>
+        CopyPrivateLink(Subscriptions.CheckUrl(value).OriginalString, "Ссылка HTTPS скопирована на 60 секунд. Она даёт доступ к подписке.");
+
+    private void CopyPrivateLink(string url, string notice)
+    {
+        if (Previewing) { Toast("Буфер обмена отключён в деморежиме."); return; }
+        var data = new DataObject();
+        data.SetText(url, TextDataFormat.UnicodeText);
+        data.SetData("ExcludeClipboardContentFromMonitorProcessing", new MemoryStream(new byte[4]));
+        data.SetData("CanIncludeInClipboardHistory", new MemoryStream(new byte[4]));
+        data.SetData("CanUploadToCloudClipboard", new MemoryStream(new byte[4]));
+        Clipboard.SetDataObject(data, true);
+        sharedLinkTimer.Stop();
+        sharedLinkTimer.Tick -= ClearLinkTick;
+        uint sequence = GetClipboardSequenceNumber();
+        sharedLinkSequence = sequence != 0 && Clipboard.GetText() == url ? sequence : 0;
+        if (sharedLinkSequence == 0) { Toast("Буфер обмена изменился. Проверьте копирование.", true); return; }
+        sharedLinkTimer.Tick += ClearLinkTick;
+        sharedLinkTimer.Start();
+        Toast(notice);
+    }
+
+    private void ClearLinkTick(object? sender, EventArgs args) => ClearSharedLink();
+    private void ClearSharedLink()
+    {
+        sharedLinkTimer.Stop();
+        sharedLinkTimer.Tick -= ClearLinkTick;
+        if (sharedLinkSequence == 0) return;
+        if (GetClipboardSequenceNumber() == sharedLinkSequence && OpenClipboard(new WindowInteropHelper(this).Handle))
+        {
+            try { if (GetClipboardSequenceNumber() == sharedLinkSequence) EmptyClipboard(); }
+            finally { CloseClipboard(); }
+        }
+        sharedLinkSequence = 0;
+    }
+
     // Mask on blur, including after a file or the paste button fills the field.
     // The full text is kept only in the editor until the import is confirmed.
     private FrameworkElement ProtectedImport(TextBox raw)

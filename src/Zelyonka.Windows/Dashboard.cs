@@ -202,7 +202,10 @@ internal sealed partial class MainWindow
         },
             () => { if (index < 2) ImportFile(index); else NewRtc(true); }, index < 2 ? "file" : "rtc", "line") : ProfileButton(current, false, () => Push(() => ProfilePicker(index)));
         profile.MinHeight = 72;
-        var actions = V(profile, Gap(10), add).MarginOf(20, 8, 20, 15);
+        var feed = index == 0 && current?.SubscriptionId is Guid sid ? Data.Subscriptions.FirstOrDefault(x => x.Id == sid) : null;
+        var actions = V(feed == null ? null : Between(Txt(ProviderName(feed), 13, "Muted", true),
+            SubscriptionTools(feed), Icon("link", 16, "Accent").MarginOf(4, 0, 9, 0)).MarginOf(0, 0, 0, 6),
+            profile, Gap(10), add).MarginOf(20, 5, 20, 15);
         return Frame(hero, bottom: actions);
     }
     private FrameworkElement Hero(int index, Profile? current, SessionStatus state)
@@ -252,7 +255,7 @@ internal sealed partial class MainWindow
         button.MouseLeave += (_, _) => Scale(1);
         button.PreviewMouseLeftButtonDown += (_, _) => Scale(.96);
         button.PreviewMouseLeftButtonUp += (_, _) => Scale(1.045);
-        var action = here ? busy ? "Отменить" : "Отключить" : state.Busy ? "К активному профилю" : current == null ? "Настроить" : demo ? "Проверить" : "Подключить";
+        var action = here ? busy ? "Отменить" : "Отключить" : state.Busy ? "К активному профилю" : current == null ? "Настроить" : demo ? "Проверить настройки" : "Подключить";
         var label = Txt(action, 20, "Ink", true).Centered();
         var group = V(top, Gap(Wide ? 20 : 15), button, Gap(16), label);
         counters = null;
@@ -282,6 +285,8 @@ internal sealed partial class MainWindow
                         Protection[(int)guard] : "127.0.0.1:" + Pref.LocalPort, 12, "Muted").Centered());
             }
         }
+        if (current != null && (!state.Busy || ready))
+            group.AddViews(Gap(10), ProbeActions(current).Centered());
         group.Centered();
         var g = new Grid { ClipToBounds = true };
         g.AddViews(new WaveField(ready), new Viewbox
@@ -310,6 +315,17 @@ internal sealed partial class MainWindow
         return Frame(ProfileList(index, true), title.MarginOf(17, 12, 17, 0),
             ActionButton(AddNames[index], () => AddProfile(index), "plus", "soft").MarginOf(18, 9, 18, 14));
     }
+    private static string ProviderName(Subscription feed) =>
+        Uri.TryCreate(feed.Name, UriKind.Absolute, out var address) ? address.IdnHost : feed.Name;
+
+    private FrameworkElement SubscriptionTools(Subscription feed)
+    {
+        var refresh = IconButton("refresh", "Обновить подписку", () => Safe(() => Fetch(feed)), "Accent", 17);
+        var copy = IconButton("copy", "Скопировать ссылку HTTPS", () => Safe(() => CopySubscription(feed.Url)), "Muted", 16);
+        var edit = IconButton("edit", "Изменить подписку", () => Push(() => EditSource(feed.Id)), "Muted", 16);
+        return H(refresh, copy, edit);
+    }
+
     private readonly string[] profileSearch = ["", "", ""];
     private readonly bool[] favoritesOnly = new bool[3];
     private Guid? filterSource;
@@ -353,8 +369,7 @@ internal sealed partial class MainWindow
                 var totals = all.GroupBy(p => p.SubscriptionId ?? Guid.Empty).ToDictionary(g => g.Key, g => g.Count());
                 string Label(Subscription s)
                 {
-                    var value = s.Name;
-                    if (Uri.TryCreate(value, UriKind.Absolute, out var address)) value = address.IdnHost;
+                    var value = ProviderName(s);
                     return (s.Favorite ? "★  " : "") + value + "  ·  " + totals.GetValueOrDefault(s.Id);
                 }
                 var labels = feeds.Select(Label).Prepend("Конфигурации  ·  " + totals.GetValueOrDefault(Guid.Empty)).ToArray();
@@ -376,7 +391,7 @@ internal sealed partial class MainWindow
                         Commit(s => s.Subscriptions.Single(x => x.Id == selected.Id).Favorite = !selected.Favorite);
                         RenderBody();
                     }), selected.Favorite ? "Accent" : "Muted", 18);
-                selector.Child = Between(sources, star.MarginOf(6, 0, 0, 0));
+                selector.Child = Between(sources, H(star.MarginOf(4, 0, 0, 0), SubscriptionTools(selected)));
             }
             Sources();
             top.AddViews(selector.MarginOf(0, 10, 0, 0));
@@ -497,7 +512,9 @@ internal sealed partial class MainWindow
     }
     private Button ProfileButton(Profile p, bool chosen, Action click)
     {
-        var end = H(p.Tab == 1 && p.Managed ? Badge("VPS").Tip("Создано в приложении").MarginOf(5) : null,
+        string timing = ProbeLabel(p);
+        var end = H(timing.Length == 0 ? null : Txt(timing, 11.5, "Accent", true).MarginOf(4),
+            p.Tab == 1 && p.Managed ? Badge("VPS").Tip("Создано в приложении").MarginOf(5) : null,
             p.Favorite ? Icon("starOn", 15, "Accent").MarginOf(4) : null, Icon(chosen ? "check" : "next", 17, chosen ? "Accent" : "Hint"));
         var content = Between(V(Txt(Friendly(p), 14.5, "Ink", true), Gap(3), Txt(Summary(p), 12, "Muted")), end,
             Mark(p, Wide ? 30 : 34).MarginOf(0, 0, 12, 0));
