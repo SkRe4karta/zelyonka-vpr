@@ -212,6 +212,7 @@ internal static class Preview
         }
         var store = new ProfileVault(work);
         SshVaultChecks.Run(work);
+        MainWindow.AuditVpsAccess(work);
         var sample = Sample(true);
         var sub = new Subscription { Name = "test", Url = "https://invalid.example/docs/REDACT_ME" };
         sample.Subscriptions.Add(sub);
@@ -259,6 +260,7 @@ internal static class Preview
         File.WriteAllText(Path.Combine(folder, "audit.log"), "PASS CurrentUser DPAPI, backup rotation, integrity, WFP native layouts, named pipe IPC, broker validation-only mode\n" +
             "PASS Native WFP application identifiers for all four Windows engines and loopback interface LUID\n" +
             "PASS Port ownership and rejection of foreign listeners\nPASS Meeting reconnect, refusal and conference end handling\n" +
+            "PASS UI VPS automatic SSH sign-in, replacement cancellation and missing-login setup\n" +
             string.Join("\n", ui.Select(msg => "PASS UI " + msg)));
     }
     private static void WriteIcon(string folder)
