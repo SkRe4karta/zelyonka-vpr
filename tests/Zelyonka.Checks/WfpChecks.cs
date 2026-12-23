@@ -30,6 +30,25 @@ static partial class Checks
                 sample[..^5], "<!DOCTYPE netEvents>" + sample, sample + new string(' ', 33000) })
                 Expect(!Match(other));
         });
+        Check("An open session can stop acknowledging data and recover before the next poll", () =>
+        {
+            var signals = new MeetingSignals();
+            void Feed(string text) => signals.ObserveAsync(new MemoryStream(System.Text.Encoding.UTF8.GetBytes(text)))
+                .GetAwaiter().GetResult();
+            Feed("session opened (device=test) vp8channel: nothing acknow");
+            Feed("ledged for 3s");
+            Expect(signals.Phase == MeetingPhase.Open && signals.Repairing && signals.Interruptions == 1);
+            Feed("vp8channel: the peer answers again after 4s");
+            Expect(!signals.Repairing && signals.Interruptions == 1);
+            Feed("client reconnect attempt=1");
+            Feed("the peer answers again after 2s");
+            Expect(signals.Repairing);
+            Feed("session reopened (device=test)");
+            Expect(!signals.Repairing && signals.Interruptions == 2);
+            Feed("refused: reason=test");
+            Feed("session reopened (device=test)");
+            Expect(signals.Phase == MeetingPhase.Refused);
+        });
         Check("Telemost requires working HTTPS before applying Windows networking", () =>
         {
             var profile = new Profile { Engine = Engine.OlcRtc, Rtc = new RtcOptions() };
@@ -55,6 +74,12 @@ static partial class Checks
         });
         Check("Meeting probes refuse direct targets and respect cancellation", () =>
         {
+            try
+            {
+                ExitCheck.NoContentAsync(LocalBridge.Ephemeral(19117), new CancellationToken(true)).GetAwaiter().GetResult();
+                throw new InvalidOperationException("Ignored 204 cancellation");
+            }
+            catch (OperationCanceledException) { }
             foreach (var endpoint in new[] { new DnsEndPoint("1.1.1.1", 443), new DnsEndPoint("127.0.0.1", 9999) })
             {
                 try { ExitCheck.OpenBridge(endpoint, 19117, null, default).AsTask().GetAwaiter().GetResult().Dispose(); }

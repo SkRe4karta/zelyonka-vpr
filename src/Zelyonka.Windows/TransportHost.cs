@@ -289,6 +289,8 @@ internal sealed class TransportHost : IAsyncDisposable
         int lost = 0, bridgeLost = 0;
         var expected = listeners.ToArray();
         bool reconnecting = false;
+        int observed = signals.Interruptions;
+        var recovery = new Stopwatch();
         while (!Exited)
         {
             await Task.Delay(1100, cancel);
@@ -301,7 +303,23 @@ internal sealed class TransportHost : IAsyncDisposable
                 signals.RequireLive();
                 if (meeting.HasExited)
                     break;
-                bool repair = signals.Phase == MeetingPhase.Recovering;
+                bool repair = signals.Repairing;
+                // A short interruption can begin and end between samples.
+                // Still verify HTTPS before declaring the recovered channel up.
+                int current = signals.Interruptions;
+                if (!reconnecting && current != observed && changed != null)
+                {
+                    await changed(true);
+                    reconnecting = true;
+                }
+                observed = current;
+                if (repair && profile.Rtc is { Guest: false })
+                {
+                    recovery.Start();
+                    if (recovery.Elapsed >= TimeSpan.FromSeconds(60))
+                        throw new ClientException("Сервер olcRTC не подтвердил передачу данных за минуту.");
+                }
+                else recovery.Reset();
                 if (repair != reconnecting && changed != null)
                     await changed(repair);
                 reconnecting = repair;

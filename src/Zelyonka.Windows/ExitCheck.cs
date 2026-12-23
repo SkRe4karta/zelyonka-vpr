@@ -65,13 +65,15 @@ internal static class ExitCheck
         return Parse(await http.GetStringAsync("https://1.1.1.1/cdn-cgi/trace", ct));
     }
 
-    // Lab-only independent control endpoint used by olcbox. A 204 does
-    // not establish the public IP of the exit or validate a Windows route.
-    internal static async Task<bool> NoContentAsync(LocalBridge bridge, CancellationToken ct, LabSignals metrics)
+    // Independent olcbox probe. Only explicit diagnostics may use this
+    // second site. A 204 cannot attest to the public IP of the exit.
+    internal static async Task<bool> NoContentAsync(LocalBridge bridge, CancellationToken ct, LabSignals? metrics = null)
     {
         ArgumentNullException.ThrowIfNull(bridge);
-        using var http = ProbeClient(bridge, true, metrics);
-        using var reply = await http.GetAsync("https://www.google.com/generate_204", HttpCompletionOption.ResponseHeadersRead, ct);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        if (metrics == null) timeout.CancelAfter(TimeSpan.FromSeconds(8));
+        using var http = ProbeClient(bridge, metrics != null, metrics);
+        using var reply = await http.GetAsync("https://www.google.com/generate_204", HttpCompletionOption.ResponseHeadersRead, timeout.Token);
         return reply.StatusCode == HttpStatusCode.NoContent;
     }
 

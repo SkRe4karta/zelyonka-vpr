@@ -217,7 +217,7 @@ internal sealed partial class MainWindow
         var wire = GuestChannel.Resolve(Data, meeting);
         var target = p.Managed || wire != null ? Data.Servers.Single(s => s.Id == p.ServerId).Address : "";
         Confirm("Проверить канал встречи?",
-            "Клиент войдёт во встречу, запросит внешний IP через канал у Cloudflare (1.1.1.1) и выйдет. " +
+            "Клиент проверит внешний IP через Cloudflare (1.1.1.1). Если ответ не придёт, он проверит HTTPS через Google (код 204). Оба запроса пойдут только через встречу. " +
             "Адаптер, DNS и прокси Windows останутся без изменений. Проверка не применяет правила маршрутизации.",
             "Проверить", () => Work("Проверяю передачу HTTPS через встречу…", async ct =>
             {
@@ -236,9 +236,19 @@ internal sealed partial class MainWindow
                     return "HTTPS через встречу работает. Внешний IP совпал с VPS.";
                 }
                 catch (Exception e) when (!ct.IsCancellationRequested &&
-                    e is HttpRequestException or OperationCanceledException or InvalidDataException)
+                    e is HttpRequestException or OperationCanceledException or IOException or InvalidDataException)
                 {
-                    throw new ClientException("Канал встречи открылся, но проверить HTTPS через него не удалось.");
+                    try
+                    {
+                        if (worker.MeetingReady && await ExitCheck.NoContentAsync(bridge, ct) && worker.MeetingReady)
+                            return "Google ответил через встречу. Проверить внешний IP у Cloudflare не удалось.";
+                    }
+                    catch (Exception alternate) when (!ct.IsCancellationRequested &&
+                        alternate is HttpRequestException or OperationCanceledException or IOException or InvalidDataException) { }
+                    ct.ThrowIfCancellationRequested();
+                    throw new ClientException(worker.MeetingReady
+                        ? "SOCKS5 открыт. Ни Cloudflare, ни Google не подтвердили передачу HTTPS через встречу."
+                        : "Канал встречи закрылся во время проверки.");
                 }
             }, message => { Log(message); Toast(message); }));
     }

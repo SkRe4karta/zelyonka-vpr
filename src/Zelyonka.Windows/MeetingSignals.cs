@@ -5,7 +5,8 @@ namespace Zelyonka.Windows;
 internal enum MeetingPhase
 {
     Joining, Open, Recovering, Ended, Refused, PeerTimeout, Certificate, Socket, Transport, Disconnected,
-    RemoteClose, RemoteError, UnexpectedEnd, WriteFailed, ReadFailed, SocketTimeout, Reset, Aborted
+    RemoteClose, RemoteError, UnexpectedEnd, WriteFailed, ReadFailed, SocketTimeout, Reset, Aborted,
+    WaitingForAck, AckResumed
 }
 
 // Consume the pinned olcRTC CLI stream continuously. Only a bounded match
@@ -56,6 +57,8 @@ internal sealed class MeetingSignals
         ("guest control aborted"u8.ToArray(), MeetingPhase.Aborted),
         ("guest rejoining "u8.ToArray(), MeetingPhase.Recovering),
         ("guest resumed"u8.ToArray(), MeetingPhase.Open),
+        ("nothing acknowledged for "u8.ToArray(), MeetingPhase.WaitingForAck),
+        ("the peer answers again after "u8.ToArray(), MeetingPhase.AckResumed),
         ("Client link reported conference end:"u8.ToArray(), MeetingPhase.Ended),
         (" - tearing down smux session"u8.ToArray(), MeetingPhase.Recovering),
         ("client reconnect attempt="u8.ToArray(), MeetingPhase.Recovering),
@@ -64,6 +67,10 @@ internal sealed class MeetingSignals
     ];
     private readonly int[] positions = new int[Patterns.Length];
     private volatile MeetingPhase phase;
+    private volatile bool waitingForAck;
+    private int interruptions;
+    internal bool Repairing => waitingForAck || phase == MeetingPhase.Recovering;
+    internal int Interruptions => Volatile.Read(ref interruptions);
     internal MeetingPhase Phase => phase;
 
     internal async Task ObserveAsync(Stream errors)
@@ -96,6 +103,16 @@ internal sealed class MeetingSignals
                 if (position == marker.Length)
                 {
                     positions[i] = 0;
+                    // Track data delivery independently of session liveness. A
+                    // working control channel doesn't mean user data is moving.
+                    if (signal is MeetingPhase.WaitingForAck or MeetingPhase.AckResumed)
+                    {
+                        waitingForAck = signal == MeetingPhase.WaitingForAck;
+                        if (waitingForAck) Interlocked.Increment(ref interruptions);
+                        continue;
+                    }
+                    if (signal == MeetingPhase.Recovering) Interlocked.Increment(ref interruptions);
+                    if (signal == MeetingPhase.Open) waitingForAck = false;
                     // Closing a failed transport emits a generic disconnect.
                     // Preserve the first cause but prioritize terminal errors.
                     if (phase is MeetingPhase.Joining or MeetingPhase.Open or MeetingPhase.Recovering ||
