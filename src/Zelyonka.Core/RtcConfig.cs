@@ -121,7 +121,7 @@ public static class RtcConfig
             {
                 RtcTransport.Vp8 => "vp8channel",
                 RtcTransport.Sei => "seichannel",
-                RtcTransport.Video => "videochannel",
+                RtcTransport.Video or RtcTransport.VideoTile => "videochannel",
                 RtcTransport.DataChannel => "datachannel",
                 _ => throw new ClientException("Неизвестный канал olcRTC.")
             },
@@ -156,13 +156,16 @@ public static class RtcConfig
                 fragment_size = 900,
                 ack_timeout_ms = 2000
             };
-        // Keep the lab preset identical at both ends, including the QR codec.
-        if (o.Transport == RtcTransport.Video)
+        // The two native video presets must agree at both ends.
+        if (o.Transport is RtcTransport.Video or RtcTransport.VideoTile)
+        {
+            bool tile = o.Transport == RtcTransport.VideoTile;
             body["video"] = new
             {
-                width = 1920, height = 1080, fps = o.Frames,
-                codec = "qrcode", qr_size = 0, qr_recovery = "low", tile_module = 4, tile_rs = 20
+                width = tile ? 1080 : 1920, height = 1080, fps = o.Frames,
+                codec = tile ? "tile" : "qrcode", qr_size = 0, qr_recovery = "low", tile_module = 4, tile_rs = 20
             };
+        }
         if (client != null)
             body["socks"] = new
             {

@@ -34,6 +34,17 @@ static partial class Checks
             Expect(server["video"]!["codec"]!.ToString() == "qrcode" && JsonNode.DeepEquals(server["video"], client["video"]));
             Expect(server["vp8"] == null && client["sei"] == null && server["socks"] == null);
         });
+        Check("Native olcRTC tile trial retains the guest enum and requires no WireGuard", () =>
+        {
+            Expect((int)RtcTransport.TelemostWireGuard == 4);
+            var opt = new RtcOptions { Transport = RtcTransport.VideoTile, Room = "12345678901234", Key = RtcConfig.NewKey() };
+            var server = JsonNode.Parse(RtcConfig.Build(opt))!;
+            var client = JsonNode.Parse(RtcConfig.Build(opt, LocalBridge.Ephemeral(18081)))!;
+            Expect(!opt.Guest && server["wire"] == null && client["wire"] == null);
+            Expect(server["net"]!["transport"]!.ToString() == "videochannel" && JsonNode.DeepEquals(server["video"], client["video"]));
+            var video = client["video"]!;
+            Expect(video["codec"]!.ToString() == "tile" && (int)video["width"]! == 1080 && (int)video["height"]! == 1080);
+        });
         Check("RTC server and local credentials are isolated", () =>
         {
             var o = new RtcOptions { Room = "12345678901234", Key = RtcConfig.NewKey(), Stats = true, ServerIceAddress = "10.0.0.2" };

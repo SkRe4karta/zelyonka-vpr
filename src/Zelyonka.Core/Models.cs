@@ -37,7 +37,7 @@ public enum ServiceKind
 }
 public enum RtcTransport
 {
-    Vp8, DataChannel, Sei, Video, TelemostWireGuard
+    Vp8, DataChannel, Sei, Video, TelemostWireGuard, VideoTile
 }
 public enum LoginKind
 {
