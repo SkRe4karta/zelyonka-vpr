@@ -55,9 +55,9 @@ internal sealed partial class MainWindow
             };
             _ = ProvisionPlan.Prepare(new Server { Address = "192.0.2.1" }, choice);
             if (host == null) ChooseServer(choice);
-            else Keep(() => HostForm(host, choice));
+            else UseHost(host, choice);
         }
-        return Editor(awg ? "Установить AmneziaWG" : "Установить WireGuard", form, ActionButton(host == null ? "Выбрать VPS" : "Далее  ·  SSH", () => Safe(Continue), "next"),
+        return Editor(awg ? "Установить AmneziaWG" : "Установить WireGuard", form, ActionButton(host == null ? "Выбрать VPS" : "Продолжить", () => Safe(Continue), "next"),
             "Установка на Linux x86-64 с systemd. Для каждого профиля создаётся отдельная служба.");
     }
     private void ChooseServer(DeployChoice choice)
@@ -71,16 +71,17 @@ internal sealed partial class MainWindow
         {
             var list = V();
             foreach (var s in Data.Servers)
-                list.AddViews(Row(s.Name, HostSummary(s), () => Keep(() => HostForm(s, choice)), "node", "line"), Gap(8));
+                list.AddViews(Row(s.Name, HostSummary(s), () => UseHost(s, choice), "node", "line"), Gap(8));
             list.AddViews(ActionButton("Другой сервер", () => Keep(() => HostForm(null, choice)), "plus", "soft"), Gap(14),
-                Note("Данные входа можно сохранить на этом компьютере после проверки SSH."));
+                Note("Пароль или ключ потребуется только при первом входе."));
             return Editor("Выбрать VPS", list);
         });
     }
     private string HostSummary(Server item)
     {
         int n = Data.Profiles.Count(p => p.ServerId == item.Id && VisibleProfile(p));
-        return (Pref.MaskHosts ? "SSH" : Validate.Endpoint(item.Address, item.Port)) + "  ·  " + (item.Login == LoginKind.Key ? "Ключ" : "Пароль") + "  ·  Профилей " + n;
+        var status = vault == null ? "Демо" : new SshVault(vault).Has(item) ? "Вход сохранён" : "Первый вход";
+        return (Pref.MaskHosts ? "SSH" : Validate.Endpoint(item.Address, item.Port)) + "  ·  " + status + "  ·  Профилей " + n;
     }
     private void Manage(Profile p, HostAction action)
     {
@@ -95,12 +96,50 @@ internal sealed partial class MainWindow
                 throw new ClientException("Сохраните общую встречу и отдельный ключ владельца. Для другой комнаты установите новую службу.");
         }
         var host = Data.Servers.SingleOrDefault(x => x.Id == p.ServerId) ?? throw new ClientException("Не найден выбранный VPS.");
-        Keep(() => HostForm(host, null, p, action));
+        UseHost(host, null, p, action);
     }
-    private FrameworkElement HostForm(Server? current, DeployChoice? deploy = null, Profile? target = null, HostAction action = HostAction.Status)
+
+    private static string HostActionTitle(HostAction action) => action switch
+    {
+        HostAction.Status => "Проверить службу",
+        HostAction.Start => "Запустить службу",
+        HostAction.Stop => "Остановить службу",
+        HostAction.Restart => "Перезапустить",
+        _ => "Изменить встречу"
+    };
+
+    // All operations on a known VPS share its pinned, Windows-protected login.
+    // Older profiles with no saved login resume their original operation after first use.
+    private void UseHost(Server host, DeployChoice? deploy = null, Profile? target = null,
+        HostAction action = HostAction.Status, Action<Server, SshCredential>? resume = null) => Safe(() =>
+    {
+        var current = Data.Servers.Single(h => h.Id == host.Id);
+        if (resume == null) CheckHostChange(current, deploy);
+        var local = vault == null ? null : new SshVault(vault);
+        if (local?.Has(current) == true)
+        {
+            var credential = local.Saved(current);
+            if (resume != null) resume(current, credential);
+            else RunHostOperation(current, credential, deploy, target, action);
+            return;
+        }
+        Keep(() => HostForm(current, deploy, target, action, resume));
+    });
+
+    private void CheckHostChange(Server host, DeployChoice? deploy)
+    {
+        CheckAwgMode(deploy?.Awg20 == true);
+        if (Data.Profiles.Any(p => p.Id == session.ProfileId && p.ServerId == host.Id))
+            throw new ClientException("Отключитесь от этого VPS перед изменениями.");
+    }
+
+    private FrameworkElement HostForm(Server? current, DeployChoice? deploy = null, Profile? target = null,
+        HostAction action = HostAction.Status, Action<Server, SshCredential>? resume = null)
     {
         bool manage = target != null;
-        var original = current == null ? new Server() : Data.Copy(current);
+        bool firstLogin = current != null && (manage || deploy != null || resume != null);
+        bool edit = current != null && !firstLogin;
+        var original = current == null ? new Server { Login = LoginKind.Password } : Data.Copy(current);
         if (demo && current == null)
             original.Address = "203.0.113.1";
         var label = Box(original.Name);
@@ -114,7 +153,6 @@ internal sealed partial class MainWindow
         bool saved = current != null && local?.Has(original) == true;
         bool replacing = false;
         bool UseSaved() => saved && !replacing;
-        var remember = Switch("Запомнить вход на этом компьютере", current == null && !Previewing);
         var publicAddr = Box(original.EndpointOverride);
         var prompt = Txt("", 13.5, "Ink", true, true);
         var choose = IconButton("folder", "Открыть файл", () =>
@@ -130,18 +168,25 @@ internal sealed partial class MainWindow
         }, "Accent");
         var key = Field("Закрытый ключ SSH", Between(path, choose.MarginOf(5, 0, 0, 0)),
             "Выберите файл закрытого ключа. На VPS должен быть соответствующий открытый ключ.");
-        bool auth = !demo && (deploy != null || manage);
-        var entry = V(prompt, Gap(6), secret, Gap(9));
-        var loginForm = V(Field("Способ входа", method), key, entry, remember, Gap(4),
-            Detail("Пароль или копия ключа с парольной фразой защищены Windows и не входят в резервную копию."), Gap(12));
+        var entry = V(prompt, Gap(6), secret, Gap(12));
+        var cancelReplace = Btn("Отмена", null, "soft", "Отмена");
         var savedTitle = Txt("", 14, "Accent", true);
         var savedPanel = new Border();
+        var loginForm = V(Field("Способ входа", method), key, entry,
+            Detail("После проверки Windows сохранит вход для этой учётной записи. Данные SSH не входят в резервную копию."),
+            Gap(10), cancelReplace, Gap(6));
+        cancelReplace.Click += (_, _) =>
+        {
+            replacing = false;
+            login.Text = original.Username;
+            method.SelectedIndex = (int)original.Login;
+            path.Clear();
+            DrawMethod();
+        };
         savedPanel.Child = Card(V(savedTitle, Gap(5), Detail("Только для этой учётной записи Windows."), Gap(10),
             Pair(ActionButton("Заменить", () =>
             {
                 replacing = true;
-                remember.IsChecked = true;
-                remember.IsEnabled = false;
                 path.Clear();
                 DrawMethod();
             }, "edit", "soft"), ActionButton("Забыть", () =>
@@ -154,10 +199,12 @@ internal sealed partial class MainWindow
                     DrawMethod();
                     Toast("Данные входа удалены с компьютера.");
                 }, true), "remove", "danger"))), "Soft", 12, 12).MarginOf(0, 0, 0, 14);
-        var fields = V(manage ? Card(V(Txt(original.Name, 15, "Ink", true), Gap(5), Detail(target!.Title + "  ·  " + target.TunnelName + ".service"))).MarginOf(0, 0, 0, 14) : null,
-            manage ? null : Field("Название VPS", label, "Можно оставить пустым. Тогда будет использовано «Мой VPS»."),
-            manage ? null : Columns(Field("IP или домен VPS", address).MarginOf(0, 0, 10, 0), Field("SSH-порт", port), 0, 103),
-            Field("Пользователь", login, manage ? null : "Root или пользователь с sudo без запроса дополнительного пароля."),
+        var fields = V(firstLogin ? Card(V(Txt(original.Name, 15, "Ink", true), Gap(5),
+                Detail(manage ? target!.Title + "  ·  " + target.TunnelName + ".service" :
+                    Pref.MaskHosts ? "Первый вход по SSH" : Validate.Endpoint(original.Address, original.Port)))).MarginOf(0, 0, 0, 14) : null,
+            firstLogin ? null : Field("Название VPS", label, "Можно оставить пустым. Тогда будет использовано «Мой VPS»."),
+            firstLogin ? null : Columns(Field("IP или домен VPS", address).MarginOf(0, 0, 10, 0), Field("SSH-порт", port), 0, 103),
+            Field("Пользователь", login, firstLogin ? null : "Root или пользователь с sudo без запроса дополнительного пароля."),
             demo ? Note("Демо · вводить пароль или выбирать ключ не нужно. Подключения по SSH не будет.", "lock") : savedPanel,
             demo ? null : loginForm);
         void DrawMethod()
@@ -166,7 +213,7 @@ internal sealed partial class MainWindow
             savedTitle.Text = original.Login == LoginKind.Password ? "Пароль SSH сохранён" : "Ключ SSH сохранён";
             savedPanel.ShowIf(UseSaved());
             loginForm.ShowIf(!UseSaved());
-            entry.ShowIf(auth || remember.IsChecked == true);
+            cancelReplace.ShowIf(replacing);
             key.ShowIf(method.SelectedIndex == 0);
             prompt.Text = method.SelectedIndex == 0 ? "Парольная фраза, если есть" : "Пароль SSH";
             System.Windows.Automation.AutomationProperties.SetName(secret, prompt.Text);
@@ -174,17 +221,12 @@ internal sealed partial class MainWindow
         }
         DrawMethod();
         method.SelectionChanged += (_, _) => DrawMethod();
-        remember.Click += (_, _) =>
-        {
-            entry.ShowIf(auth || remember.IsChecked == true);
-            if (!auth && remember.IsChecked != true) secret.Clear();
-        };
-        if (!manage)
+        if (!firstLogin)
             fields.AddViews(Advanced(V(Field("Отдельный адрес VPN", publicAddr, "Пустое поле — использовать адрес VPS. Порт туннеля сохранится при смене IP.")), "Публичный адрес для клиентов"));
         if (current?.Fingerprint.Length > 0)
             fields.AddViews(Gap(10), Field("Сохранённый ключ хоста", Box(current.Fingerprint).ReadOnlyField(),
             "Если ключ изменится, клиент остановит подключение до отправки пароля."));
-        if (current != null && deploy == null && !manage)
+        if (current != null && edit)
         {
             var linked = Data.Profiles.Where(p => p.ServerId == current.Id && VisibleProfile(p)).ToArray();
             if (linked.Length > 0)
@@ -202,19 +244,10 @@ internal sealed partial class MainWindow
                     Back();
                 }, true), "remove", "danger"));
         }
-        if (!demo)
-            fields.AddViews(Gap(12), Note(auth ? "До подтверждения установки выполняется проверка без записи файлов. Для входа потребуется доступ к указанному серверу." :
-            "Перед сохранением входа клиент сверит ключ хоста и проверит авторизацию SSH.", "lock"));
-        string caption = manage ? action switch
-        {
-            HostAction.Status => "Проверить службу",
-            HostAction.Start => "Запустить службу",
-            HostAction.Stop => "Остановить службу",
-            HostAction.Restart => "Перезапустить",
-            _ => "Изменить встречу"
-        } :
-            deploy == null ? current == null ? "Добавить VPS" : "Изменить VPS" : "Доступ к VPS";
-        var proceed = ActionButton(demo ? deploy != null ? "Посмотреть план" : "О деморежиме" : auth ? manage ? "Продолжить" : "Проверить VPS" : "Сверить отпечаток", () => Safe(Verify), "lock");
+        string caption = manage ? HostActionTitle(action) :
+            current == null ? "Добавить VPS" : edit ? "Настройки VPS" : "Первый вход по SSH";
+        var proceed = ActionButton(demo ? deploy != null ? "Посмотреть план" : "О деморежиме" :
+            firstLogin ? "Продолжить" : deploy != null ? "Проверить VPS" : "Сохранить VPS", () => Safe(Verify), "lock");
         void Verify()
         {
             CheckAwgMode(deploy?.Awg20 == true);
@@ -243,16 +276,15 @@ internal sealed partial class MainWindow
             }
             if (local == null) { DemoInfo(); return; }
             RemoteHost.ValidateServer(host);
-            bool useSaved = UseSaved();
-            bool saveNew = !useSaved && remember.IsChecked == true;
-            bool inputNeeded = !useSaved && (saveNew || auth);
-            if (inputNeeded && host.Login == LoginKind.Key && host.KeyPath == "")
+            bool saveNew = !UseSaved();
+            if (saveNew && host.Login == LoginKind.Key && host.KeyPath == "")
                 throw new ClientException("Сначала выберите ключ SSH.");
-            if (inputNeeded && host.Login == LoginKind.Password && secret.Password.Length == 0)
+            if (saveNew && host.Login == LoginKind.Password && secret.Password.Length == 0)
                 throw new ClientException("Укажите пароль SSH.");
-            if (Data.Profiles.Any(p => p.Id == session.ProfileId && p.ServerId == host.Id))
-                throw new ClientException("Отключитесь от этого VPS перед изменениями.");
-            string input = inputNeeded ? secret.Password : "";
+            if (resume == null) CheckHostChange(host, deploy);
+            if (saved != local.Has(host))
+                throw new ClientException("Данные SSH изменились. Откройте настройки VPS заново.");
+            string input = saveNew ? secret.Password : "";
             secret.Clear();
             int seconds = Pref.SshTimeout;
             Work("Проверяю ключ хоста SSH…", ct => RemoteHost.ProbeAsync(host, seconds, ct), fingerprint =>
@@ -268,90 +300,45 @@ internal sealed partial class MainWindow
                 {
                     if (!saveNew)
                     {
-                        Continue(useSaved && auth ? local.Saved(host) : input, null);
+                        SaveHost();
+                        Saved();
                         return;
                     }
                     var encrypted = local.Capture(host, input);
                     input = "";
                     host.KeyPath = "";
                     var credential = local.ForSession(encrypted);
-                    Work("Проверяю вход по SSH…", ct => RemoteHost.VerifyLoginAsync(host, credential, seconds, ct),
-                        _ => Continue(credential, encrypted));
+                    Work("Проверяю вход по SSH…", ct => RemoteHost.VerifyLoginAsync(host, credential, seconds, ct), _ =>
+                    {
+                        local.Update(host, encrypted, SaveHost);
+                        secret.Clear();
+                        path.Clear();
+                        if (deploy != null || target != null || resume != null)
+                        {
+                            Back();
+                            if (resume != null) resume(host, credential);
+                            else RunHostOperation(host, credential, deploy, target, action);
+                        }
+                        else Saved();
+                    });
                 }
-                void Continue(SshCredential password, byte[]? encrypted)
+                void SaveHost() => Commit(s =>
                 {
-                    if (!manage || encrypted != null)
-                    {
-                        void SaveHost() => Commit(s =>
-                        {
-                            var existing = s.Servers.FirstOrDefault(x => x.Id == host.Id);
-                            if (existing == null)
-                                s.Servers.Add(host);
-                            else
-                                WireConfig.Rebind(s, existing, host);
-                        });
-                        if (encrypted == null) SaveHost();
-                        else
-                        {
-                            local.Update(host, encrypted, SaveHost);
-                            // Keep() retains this form when the user cancels
-                            // the install review or the preflight fails.
-                            original = Data.Copy(host);
-                            current = original;
-                            saved = true;
-                            replacing = false;
-                            remember.IsChecked = false;
-                            remember.IsEnabled = true;
-                            path.Clear();
-                            DrawMethod();
-                        }
-                    }
-                    if (deploy != null)
-                    {
-                        var plan = ProvisionPlan.Prepare(host, deploy);
-                        Work("Проверяю систему, сеть и свободные порты…",
-                            ct => RemoteHost.PreflightAsync(host, password, seconds, plan, ct),
-                            result => ApproveInstall(host, password, seconds, plan, result));
-                    }
-                    else if (target != null)
-                    {
-                        void RunManage()
-                        {
-                            if (action == HostAction.ReplaceMeeting)
-                                Commit(s => ManagedService.Stage(s.Profiles.Single(p => p.Id == target.Id), target));
-                            var stored = Data.Copy(Data.Profiles.Single(p => p.Id == target.Id));
-                            Work("Обращаюсь к службе на VPS…", ct => RemoteHost.ManageAsync(host, password, seconds, stored, action, ct), report =>
-                            {
-                                bool changed = false;
-                                Commit(s => changed = ManagedService.Reconcile(s.Profiles.Single(p => p.Id == target.Id), report));
-                                if (action == HostAction.ReplaceMeeting || changed)
-                                    Go(2);
-                                else
-                                    Back();
-                                string result = report.Running ? "Служба запущена на VPS." : "Служба остановлена.";
-                                if (stored.PendingMeeting != null)
-                                    result += changed ? " Встреча обновлена." : " Сохранена прежняя встреча.";
-                                Log(result);
-                                Toast(result, !report.Running && action != HostAction.Stop);
-                            });
-                        }
-                        if (action == HostAction.Status)
-                            RunManage();
-                        else
-                            Confirm(caption + "?", action switch
-                            {
-                                HostAction.ReplaceMeeting => "Будет сохранена предыдущая конфигурация и перезапущена служба. Другие клиенты нужно обновить отдельно.",
-                                HostAction.Start => "Служба начнёт работу на VPS. Подключение на этом компьютере запускается отдельно.",
-                                HostAction.Stop => "Текущие соединения службы прервутся. Автозапуск при перезагрузке VPS сохранится.",
-                                _ => "Текущие соединения этой службы прервутся."
-                            }, caption, RunManage, action == HostAction.Stop);
-                    }
+                    var existing = s.Servers.FirstOrDefault(x => x.Id == host.Id);
+                    if (existing == null) s.Servers.Add(host);
+                    else if (existing.Endpoint != host.Endpoint) WireConfig.Rebind(s, existing, host);
                     else
                     {
-                        OpenSettings(7);
-                        Toast(encrypted != null ? "Данные входа SSH сохранены на этом компьютере." :
-                            current == null ? "Отпечаток VPS сохранён." : "Проверено. Связанные адреса обновлены.");
+                        if (existing.Fingerprint != host.Fingerprint)
+                            throw new ClientException("Ключ SSH изменился. Откройте настройки VPS заново.");
+                        // Saving a login alone must never reserialize working tunnel configurations.
+                        s.Servers[s.Servers.IndexOf(existing)] = host;
                     }
+                });
+                void Saved()
+                {
+                    OpenSettings(7);
+                    Toast(saveNew ? "Вход SSH сохранён на этом компьютере." : "Настройки VPS сохранены.");
                 }
                 if (current == null)
                     Confirm("Сверьте отпечаток SSH", "Сравните с ключом в панели хостинга или консоли VPS.\n\n" + identity + "\n\nДоверяйте только при полном совпадении.", "Доверять", Next);
@@ -363,6 +350,52 @@ internal sealed partial class MainWindow
         }
         return Editor(caption, fields, proceed);
     }
+    private void RunHostOperation(Server host, SshCredential password, DeployChoice? deploy, Profile? target, HostAction action)
+    {
+        int seconds = Pref.SshTimeout;
+        string caption = HostActionTitle(action);
+        if (deploy != null)
+        {
+            var plan = ProvisionPlan.Prepare(host, deploy);
+            Work("Проверяю систему, сеть и свободные порты…",
+                ct => RemoteHost.PreflightAsync(host, password, seconds, plan, ct),
+                result => ApproveInstall(host, password, seconds, plan, result));
+        }
+        else if (target != null)
+        {
+            void RunManage()
+            {
+                if (action == HostAction.ReplaceMeeting)
+                    Commit(s => ManagedService.Stage(s.Profiles.Single(p => p.Id == target.Id), target));
+                var stored = Data.Copy(Data.Profiles.Single(p => p.Id == target.Id));
+                Work("Обращаюсь к службе на VPS…", ct => RemoteHost.ManageAsync(host, password, seconds, stored, action, ct), report =>
+                {
+                    bool changed = false;
+                    Commit(s => changed = ManagedService.Reconcile(s.Profiles.Single(p => p.Id == target.Id), report));
+                    if (action == HostAction.ReplaceMeeting || changed)
+                        Go(2);
+                    else
+                        RenderBody();
+                    string result = report.Running ? "Служба запущена на VPS." : "Служба остановлена.";
+                    if (stored.PendingMeeting != null)
+                        result += changed ? " Встреча обновлена." : " Сохранена прежняя встреча.";
+                    Log(result);
+                    Toast(result, !report.Running && action != HostAction.Stop);
+                });
+            }
+            if (action == HostAction.Status)
+                RunManage();
+            else
+                Confirm(caption + "?", action switch
+                {
+                    HostAction.ReplaceMeeting => "Будет сохранена предыдущая конфигурация и перезапущена служба. Другие клиенты нужно обновить отдельно.",
+                    HostAction.Start => "Служба начнёт работу на VPS. Подключение на этом компьютере запускается отдельно.",
+                    HostAction.Stop => "Текущие соединения службы прервутся. Автозапуск при перезагрузке VPS сохранится.",
+                    _ => "Текущие соединения этой службы прервутся."
+                }, caption, RunManage, action == HostAction.Stop);
+        }
+    }
+
     private void ApproveInstall(Server host, SshCredential password, int seconds, ProvisionPlan plan, HostReport report)
     {
         string summary = report.Summary(plan);

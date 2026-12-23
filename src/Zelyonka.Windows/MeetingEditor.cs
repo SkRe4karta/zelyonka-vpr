@@ -269,13 +269,13 @@ internal sealed partial class MainWindow
             {
                 var server = Data.Servers.Single(s => s.Id == peer.ServerId);
                 var choice = new DeployChoice { Engine = Engine.OlcRtc, Name = p.Name, Meeting = o, GuestWire = Data.Copy(peer) };
-                Keep(() => HostForm(server, choice));
+                UseHost(server, choice);
             }
             else if (role.SelectedIndex == 0)
             {
                 var choice = new DeployChoice { Engine = Engine.OlcRtc, Name = p.Name, Meeting = o };
                 if (cabinetHost == null) ChooseServer(choice);
-                else Keep(() => HostForm(cabinetHost, choice));
+                else UseHost(cabinetHost, choice);
             }
             else
             {

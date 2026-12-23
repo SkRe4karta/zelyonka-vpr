@@ -99,7 +99,11 @@ internal sealed partial class MainWindow
                 H(IconButton("settings", "Адрес и вход по SSH", () => Keep(() => HostForm(host))),
                     section == 0 ? null : IconButton("refresh", "Обновить трафик по SSH", () => MemberRequest(host, profiles, null), "Accent")),
                 Card(Icon("node", 22, "Accent"), "Tint", 10, 11).MarginOf(0, 0, 12, 0));
-            var bodyView = V(info, Gap(15),
+            var setup = vault != null && !new SshVault(vault).Has(host)
+                ? Row("Сохранить вход SSH", "Один раз для этого компьютера", () =>
+                    UseHost(host, resume: (_, _) => Toast("Вход SSH сохранён.")), "lock", "line").MarginOf(0, 0, 0, 12)
+                : null;
+            var bodyView = V(info, Gap(15), setup,
                 Segments(["Пользователи", "Протоколы"], section, i => { section = i; RenderBody(); }), Gap(14));
             if (section == 1)
             {
@@ -345,20 +349,8 @@ internal sealed partial class MainWindow
             Apply(samples);
             return;
         }
-        var local = new SshVault(vault!);
-        bool saved = local.Has(host);
-        var pass = Secret();
-        void EditLogin() { Dismiss(); Keep(() => HostForm(host)); }
-        if (!saved && host.Login == LoginKind.Key && string.IsNullOrEmpty(host.KeyPath))
+        void Send(Server verified, SshCredential secret)
         {
-            Confirm("Нужен ключ SSH", "Выберите закрытый ключ или смените способ входа в профиле VPS.",
-                "Настроить вход", EditLogin);
-            return;
-        }
-        void Send()
-        {
-            SshCredential secret = saved ? local.Saved(host) : pass.Password;
-            pass.Clear();
             if (change is { Pending: true })
                 Commit(state =>
                 {
@@ -378,25 +370,22 @@ internal sealed partial class MainWindow
                     else Back();
                 }
             }
-            Work("Сверяем доступ с VPS…", ct => RemoteHost.UsersAsync(host, secret, timeout, profiles, previous, change, ct),
+            Work("Сверяем доступ с VPS…", ct => RemoteHost.UsersAsync(verified, secret, timeout, profiles, previous, change, ct),
                 Apply, failed: _ => Interrupted(), cancelled: Interrupted);
         }
-        if (directIssue && saved && change is { Pending: true, Allowed: true } &&
-            Data.Users.Any(u => u.Parent == change.Parent && !u.Pending && u.Checked != null))
+        UseHost(host, resume: (verified, credential) =>
         {
-            Safe(Send);
-            return;
-        }
-        var info = change == null ? "Загрузка списка пользователей и расхода. Настройки VPS останутся прежними." :
-            change.Name + " · " + AccessName(profiles[0].Engine) + (change.Enabled ? " · разрешить доступ" : " · отключить доступ") +
-            "\nПри первой выдаче на VPS будет установлена служба учёта с автозапуском." +
-            (profiles[0].Rtc == null ? "" : " При первой выдаче и в старых установках пользователи могут переподключиться.");
-        PopUp(V(Txt(host.Name + " · SSH", 18, "Ink", true), Gap(10), Detail(info), Gap(14),
-            saved ? V(Detail("Вход по сохранённым данным SSH.", "Accent"), Gap(8),
-                ActionButton("Изменить вход", EditLogin, "edit", "soft"), Gap(12)) :
-                Field(host.Login == LoginKind.Password ? "Пароль SSH" : "Парольная фраза ключа, если есть", pass,
-                    "Для одной операции. Запомнить вход можно в профиле VPS."),
-            Pair(ActionButton("Отмена", Dismiss, style: "soft"),
-                ActionButton(change == null ? "Обновить" : "Применить", () => Safe(Send), "lock"))));
+            if (change == null || directIssue && change is { Pending: true, Allowed: true } &&
+                Data.Users.Any(u => u.Parent == change.Parent && !u.Pending && u.Checked != null))
+            {
+                Send(verified, credential);
+                return;
+            }
+            var info = change.Name + " · " + AccessName(profiles[0].Engine) +
+                (change.Enabled ? " · разрешить доступ" : " · отключить доступ") +
+                "\nПри первой выдаче на VPS будет установлена служба учёта с автозапуском." +
+                (profiles[0].Rtc == null ? "" : " При первой выдаче и в старых установках пользователи могут переподключиться.");
+            Confirm(verified.Name + " · Доступ", info, "Применить", () => Send(verified, credential));
+        });
     }
 }
