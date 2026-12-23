@@ -85,6 +85,79 @@ class RoomTest(unittest.TestCase):
         self.assertNotIn(key, out.getvalue())
         return json.loads(out.getvalue())
 
+    def test_stats_reads_only_the_engine_listener_and_closes_connection(self):
+        # Exercise the actual reader. Other room tests replace stats entirely.
+        m = load_members()
+        m.unit = self.m.unit
+        m.run = Mock(return_value=SimpleNamespace(stdout=b"4321\n"))
+        row = "0: 0100007F:4978 00000000:0000 0A 0:0 00:0 0 0 0 721\n"
+        counters = {"1234": {"up": 25, "down": 30}}
+        with patch.object(Path, "open", side_effect=lambda: io.StringIO(row)), \
+                patch.object(Path, "iterdir", return_value=[Path("fd")]), \
+                patch.object(m.os, "readlink", return_value="socket:[999]") as readlink, \
+                patch.object(m.http.client, "HTTPConnection") as factory:
+            with self.assertRaises(OSError):
+                m.stats(18808)
+            factory.assert_not_called()
+            readlink.return_value = "socket:[721]"
+            connection = factory.return_value
+            response = connection.getresponse.return_value
+            response.status = 200
+            response.read.return_value = json.dumps({"keys": counters}).encode()
+            self.assertEqual(m.stats(18808), counters)
+            factory.assert_called_once_with("127.0.0.1", 18808, timeout=2)
+            connection.request.assert_called_once_with("GET", "/stats")
+            connection.close.assert_called_once_with()
+            response.status = 503
+            with self.assertRaises(SystemExit):
+                m.stats(18808)
+            self.assertEqual(connection.close.call_count, 2)
+
+    def test_upgrade_only_known_meter_on_a_verified_unit(self):
+        m = self.m
+        m.owner = "0" * 32
+        m.watch_name = "zv-access-" + m.unit + ".service"
+        system = m.root / "system"
+        system.mkdir()
+        target = m.root / "access.py"
+        registry = m.root / "members.json"
+        registry.write_bytes(b"[]")
+        previous = b"previous meter"
+        m.BROKEN_RTC_METER = m.digest(previous)
+        calls = []
+
+        def command(*args, **kwargs):
+            calls.append(args)
+            path = system / m.watch_name
+            value = str(path).encode() if args[1:4] == ("show", "-p", "FragmentPath") and path.exists() else b""
+            return SimpleNamespace(stdout=value, returncode=0)
+
+        m.run = command
+        with patch.object(m, "Path", side_effect=lambda p: system if p == "/etc/systemd/system" else Path(p)):
+            m.install()
+            self.assertEqual(target.read_bytes(), SOURCE.read_bytes())
+            calls.clear()
+            target.write_bytes(b"unknown build")
+            with self.assertRaises(SystemExit) as exc:
+                m.install()
+            self.assertEqual(exc.exception.code, 41)
+            self.assertEqual(target.read_bytes(), b"unknown build")
+            target.write_bytes(previous)
+            unit = system / m.watch_name
+            # The deployed systemd unit is written by Python on Linux.
+            original = unit.read_bytes().replace(b"\r\n", b"\n")
+            unit.write_bytes(original + b"\n")
+            with self.assertRaises(SystemExit):
+                m.install()
+            self.assertEqual(target.read_bytes(), previous)
+            self.assertNotIn(("systemctl", "stop", m.watch_name), calls)
+            unit.write_bytes(original)
+            m.install()
+            m.install()
+            self.assertEqual(calls.count(("systemctl", "stop", m.watch_name)), 1)
+            self.assertEqual(target.read_bytes(), SOURCE.read_bytes())
+            self.assertEqual(registry.read_bytes(), b"[]")
+
     def test_one_process_distinct_keys_meter_and_revocation(self):
         a, b = "b" * 64, "c" * 64
         first = self.request(a, limit=100)

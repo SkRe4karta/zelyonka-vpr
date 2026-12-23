@@ -21,6 +21,9 @@ LEGACY = {
     "7f15dcb9587db7fb33cf55c07a1ec15b3833701deac8d9c13404d68ab658d888",
     "da3a3c5cd1d440c5bbbe2180c79a539a88f5c3a636ecb6ccc1d7469cc9872736",
 }
+# Last single-room helper with a broken /stats reader. Its unit and registry
+# match the current format. Upgrade only this verified build on an RTC write.
+BROKEN_RTC_METER = "0af9586305a9cf17879d467818570bae23dbaa34817e633c41b1170c75e089d1"
 
 
 def require(condition, code=40):
@@ -80,7 +83,10 @@ WantedBy=multi-user.target
 """}
     script = Path(__file__).read_bytes()
     target = root / "access.py"
-    require(not target.is_symlink() and (not target.exists() or target.read_bytes() == script), 41)
+    require(not target.is_symlink(), 41)
+    installed = target.read_bytes() if target.exists() else None
+    upgrade = kind == "rtc" and installed is not None and digest(installed) == BROKEN_RTC_METER
+    require(installed is None or installed == script or upgrade, 41)
     system = Path("/etc/systemd/system")
     for name, body in files.items():
         path = system / name
@@ -88,7 +94,8 @@ WantedBy=multi-user.target
                 target.exists() and path.read_bytes() == body.encode()), 41)
         loaded = run("systemctl", "show", "-p", "FragmentPath", "--value", name, check=False)
         require(loaded.stdout.strip() in (b"", str(path).encode()), 41)
-    write(target, script)
+    if not upgrade:
+        write(target, script)
     for name, body in files.items():
         path = system / name
         if not path.exists():
@@ -100,6 +107,11 @@ WantedBy=multi-user.target
         require(run("systemctl", "show", "-p", "DropInPaths", "--value", name).stdout.strip() == b"", 41)
         require(run("systemctl", "show", "-p", "FragmentPath", "--value", name).stdout.decode().strip()
                 == str(system / name), 41)
+    if upgrade:
+        # Stop the old Python process only after checking its unit and overrides.
+        # ExecStopPost restores owner-only access. sync() reapplies the registry.
+        run("systemctl", "stop", watch_name)
+        write(target, script)
     run("systemctl", "enable", "--now", watch_name)
     require(active(watch_name))
 
@@ -220,14 +232,14 @@ def stats(port):
             continue  # An unrelated connection closed while listing fds.
     else:
         raise OSError()
-    http = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
+    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=2)
     try:
-        http.request("GET", "/stats")
-        response = http.getresponse()
+        connection.request("GET", "/stats")
+        response = connection.getresponse()
         require(response.status == 200)
         return json.loads(response.read(262144))["keys"]
     finally:
-        http.close()
+        connection.close()
 
 
 def meeting_config(users):
@@ -476,7 +488,8 @@ def main():
     if existing.exists():
         require(not existing.is_symlink() and existing.is_file() and existing.stat().st_uid == 0
                 and not existing.stat().st_mode & 0o022, 41)
-        if digest(existing.read_bytes()) in LEGACY:
+        installed_hash = digest(existing.read_bytes())
+        if installed_hash in LEGACY or (kind != "rtc" and installed_hash == BROKEN_RTC_METER):
             os.execv("/usr/bin/python3", ["/usr/bin/python3", "-I", str(existing), *sys.argv[1:]])
     request = json.loads(sys.stdin.buffer.read(8192))
     require(request["op"] in ("list", "create", "update"), 39)
