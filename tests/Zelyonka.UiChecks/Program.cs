@@ -97,6 +97,15 @@ internal static class Program
                 || scene.Name.StartsWith("section-", StringComparison.Ordinal) || scene.Name.StartsWith("compact-", StringComparison.Ordinal))
                 yield return new(scene.Name, scene.Wide ? 700 : 408, 536, scene.Tab,
                     scene.Dark ? Theme.Dark : Theme.Light, scene.Show);
+        foreach (var scene in MainWindow.Scenes())
+        {
+            if (scene.Name is not ("member-wide" or "member-edit" or "add-vps" or "tunnel-wide" or "server" or "cabinet" or "tunnel"))
+                continue;
+            var theme = scene.Dark ? Theme.Dark : Theme.Light;
+            yield return new(scene.Name, scene.Wide ? 1120 : 408, scene.Wide ? 810 : 536, scene.Tab, theme, scene.Show);
+            if (scene.Name is "add-vps" or "member-edit" or "tunnel-wide")
+                yield return new(scene.Name + "-small", 408, 536, scene.Tab, theme, scene.Show);
+        }
     }
 
     [STAThread]
