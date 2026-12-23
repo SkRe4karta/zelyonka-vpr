@@ -36,6 +36,11 @@ public static class XrayConfig
             rule.Normalize();
         var dns = DnsPlan.Upstreams(p, settings);
         var resolution = DnsPlan.Build(p, dns, tcpDns, ipv6);
+        // Keep both Windows routes captured. Do not return an AAAA-only destination
+        // for an IPv4-only peer, and never turn IPv6 into an unprotected bypass.
+        bool v4Web = p.WireTcpFallback && p.QueryStrategy != "UseIPv6" &&
+            WireConfig.Parse(p.Payload).Allowed.All(net => net.BaseAddress.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork);
+        if (v4Web) resolution["queryStrategy"] = "UseIPv4";
         var outbound = Outbound(p, dns, bridge);
         outbound["tag"] = "vpn";
         var direct = Node(new
@@ -147,7 +152,7 @@ public static class XrayConfig
             }));
         if (adapter)
         {
-            bool redirect = DnsPlan.Intercept(p);
+            bool redirect = v4Web || DnsPlan.Intercept(p);
             if (redirect)
                 outs.Add(Node(new
                 {
@@ -187,7 +192,7 @@ public static class XrayConfig
                 outboundTag = redirect ? "dns-resolver" : tcpDns ? "dns-tcp" : "vpn"
             }));
         }
-        if (p.BlockQuic)
+        if (p.RejectClientQuic)
             rules.Add(Node(new
             {
                 type = "field",

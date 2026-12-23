@@ -115,8 +115,10 @@ static partial class Checks
                     {
                         var rules = state.Active.Values.Where(x => x.Family == family).ToArray();
                         Expect(rules.Single(r => r.Weight == 0).Action == 0x1001);
-                        Expect(rules.Count(r => r.Weight == 14 && r.Action == 0x1002 && r.Fields.SequenceEqual([program])) ==
+                        Expect(rules.Count(r => r.Weight == (engine == Engine.OlcRtc ? 14 : 15) && r.Action == 0x1002 && r.Fields.SequenceEqual([program])) ==
                             (engine == Engine.OlcRtc ? 2 : 1));
+                        if (engine is Engine.WireGuard or Engine.AmneziaWG)
+                            Expect(rules.Single(r => r.Weight == 14).Action == 0x1001);
                         Expect(rules.Single(r => r.Weight == 13 && r.Action == 0x1002).Fields.SequenceEqual([local, next]));
                     }
                     guard.Detach();

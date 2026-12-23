@@ -63,7 +63,7 @@ public static class StateValidation
         foreach (var profile in state.Profiles)
         {
             if (profile == null || profile.Id == Guid.Empty || !profiles.Add(profile.Id) ||
-                !Enum.IsDefined(profile.Engine) || !Enum.IsDefined(profile.Access) ||
+                !Enum.IsDefined(profile.Engine) || !Enum.IsDefined(profile.Access) || !Enum.IsDefined(profile.Driver) ||
                 profile.ServerId is { } server && !hosts.Contains(server) ||
                 profile.SubscriptionId is { } sub && (!providers.Contains(sub) || profile.Engine != Engine.Xray) ||
                 profile.Managed && (profile.ServerId == null || profile.Engine == Engine.Xray) ||

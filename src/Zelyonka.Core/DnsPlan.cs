@@ -7,7 +7,7 @@ namespace Zelyonka.Core;
 public static class DnsPlan
 {
     public static bool Intercept(Profile profile) =>
-        !string.IsNullOrWhiteSpace(profile.DnsHttps) || !string.IsNullOrWhiteSpace(profile.SplitDns);
+        profile.LocalResolver || !string.IsNullOrWhiteSpace(profile.DnsHttps) || !string.IsNullOrWhiteSpace(profile.SplitDns);
 
     public static string[] Upstreams(Profile profile, Preferences settings)
     {

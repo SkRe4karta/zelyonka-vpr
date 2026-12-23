@@ -61,7 +61,7 @@ internal sealed partial class WfpGuard : IDisposable
                     if (v6)
                         foreach (int type in new[] { 130, 131, 132, 133, 134, 135, 136, 143 })
                             Add(family, Permit, 15, WfpStep.Discovery, new Condition(Protocol, U8, 58), new Condition(LocalPort, U16, type));
-                    AllowApp(family, kit.Location(CoreKit.EngineFile(profile.Engine)), 14, WfpStep.Core, []);
+                    AllowApp(family, kit.Location(CoreKit.EngineFile(profile.Engine)), profile.Engine == Engine.OlcRtc ? 14 : 15, WfpStep.Core, []);
                     if (profile.Engine == Engine.OlcRtc)
                         AllowApp(family, kit.Location(CoreKit.MeetingFile(profile)), 14, WfpStep.Conference, []);
                     // No raw DNS fallback to the physical network through a direct exception.
@@ -70,8 +70,11 @@ internal sealed partial class WfpGuard : IDisposable
                         var filterId = Add(family, Block, 10, WfpStep.Dns, new Condition(RemotePort, U16, port));
                         if (!v6 && port == 53) DnsBlockV4 = filterId;
                     }
-                    if (profile.BlockQuic)
-                        Add(family, Block, 10, WfpStep.Quic, new Condition(Protocol, U8, 17), new Condition(RemotePort, U16, 443));
+                    // Fail client UDP/443 immediately, above the adapter permit (13)
+                    // but below the core (15). A VPN endpoint on UDP/443 must still work.
+                    if (profile.RejectClientQuic)
+                        Add(family, Block, profile.Engine == Engine.OlcRtc ? 10 : 14, WfpStep.Quic,
+                            new Condition(Protocol, U8, 17), new Condition(RemotePort, U16, 443));
                     if (!v6 || settings.UseIPv6)
                         foreach (var rule in bypass)
                             AllowRule(family, rule);
