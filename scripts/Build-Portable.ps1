@@ -15,7 +15,7 @@ try {
     foreach ($item in 'LICENSE','LICENSE-Wintun','LICENSE-sing-box','LICENSE-tun2proxy','LICENSE-amneziawg-go','LICENSE-olcRTC','LICENSE-Telemost','NOTICE-olcRTC','NOTICE-Go.txt') {
         if (!(Test-Path -LiteralPath "$repo/artifacts/cores/$item" -PathType Leaf)) { throw 'Run Prepare-Cores.ps1 first.' }
     }
-    & "$PSScriptRoot/Check.ps1" -WithCores -Offline:$Offline -Loopback:$Loopback
+    & "$PSScriptRoot/Check.ps1" -Configuration Release -WithCores -Offline:$Offline -Loopback:$Loopback
     $packages = if ($env:NUGET_PACKAGES) { $env:NUGET_PACKAGES } else { Join-Path $HOME '.nuget/packages' }
     $source = 'https://api.nuget.org/v3/index.json'
     $extra = @()
@@ -61,7 +61,7 @@ try {
         }
     }
     Copy-Item -LiteralPath 'docs/licenses/SSH.NET.txt','docs/licenses/YamlDotNet.txt' -Destination $notices
-    Copy-Item -LiteralPath 'docs/START.md','docs/BETA.md' -Destination $folder
+    Copy-Item -LiteralPath 'README.md' -Destination $folder
     foreach ($pattern in 'microsoft.netcore.app.runtime*LICENSE*','microsoft.windowsdesktop.app.runtime*LICENSE*','BouncyCastle*LICENSE*','Microsoft.Extensions.Logging*LICENSE*') {
         if (!(Get-ChildItem -LiteralPath $notices -File -Filter $pattern)) { throw "Missing $pattern" }
     }
@@ -70,11 +70,14 @@ try {
     $hashes = [ordered]@{}
     foreach ($file in (Get-ChildItem -LiteralPath $folder -Recurse -File | Sort-Object FullName)) {
         $relative = [IO.Path]::GetRelativePath($folder, $file.FullName).Replace('\','/')
-        if ($relative -cnotmatch '^(Zelyonka-VPR\.exe|START\.md|BETA\.md|THIRD-PARTY\.md|scripts/xray-awg\.patch|licenses/[\w.-]+|cores/(?:LICENSE[\w.-]*|NOTICE[\w.-]*|xray\.exe|sing-box\.exe|tun2proxy\.dll|zv-awg\.exe|olcrtc\.exe|wintun\.dll|olcrtc-linux-amd64|zv-telemost\.exe|zv-telemost-linux-amd64|amneziawg-go))$') {
+        if ($relative -cnotmatch '^(Zelyonka-VPR\.exe|README\.md|THIRD-PARTY\.md|scripts/xray-awg\.patch|licenses/[\w.-]+|cores/(?:LICENSE[\w.-]*|NOTICE[\w.-]*|xray\.exe|sing-box\.exe|tun2proxy\.dll|zv-awg\.exe|olcrtc\.exe|wintun\.dll|olcrtc-linux-amd64|zv-telemost\.exe|zv-telemost-linux-amd64|amneziawg-go))$') {
             throw "Unexpected file $relative in output"
         }
         $hashes[$relative] = (Get-FileHash -LiteralPath $file.FullName).Hash.ToLowerInvariant()
     }
+    # Keep immutable build inputs separate from measurement reports and the final wrapper.
+    $exe = [Diagnostics.FileVersionInfo]::GetVersionInfo((Join-Path $folder 'Zelyonka-VPR.exe'))
+    if ($exe.FileVersion -ne "$version.0" -or $exe.ProductName -cne 'Zelyonka VPR') { throw 'Incorrect release metadata' }
     $manifest = Join-Path $folder 'SHA256SUMS.txt'
     @($hashes.GetEnumerator() | ForEach-Object { $_.Value + '  ' + $_.Key }) | Set-Content -LiteralPath $manifest -Encoding ascii
     $hashes['SHA256SUMS.txt'] = (Get-FileHash -LiteralPath $manifest).Hash.ToLowerInvariant()

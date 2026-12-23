@@ -1,6 +1,7 @@
 #requires -Version 7.3
 [CmdletBinding()]
-param([switch]$Offline, [switch]$WithCores, [switch]$Loopback)
+param([switch]$Offline, [switch]$WithCores, [switch]$Loopback,
+    [ValidateSet('Debug','Release')][string]$Configuration = 'Debug')
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
@@ -15,7 +16,8 @@ try {
         $extra = @('-p:NuGetAudit=false')
     }
     dotnet restore Zelyonka.slnx -m:1 --locked-mode --source $source @extra
-    dotnet build Zelyonka.slnx --no-restore -p:UseSharedCompilation=false -m:1 -v:minimal
+    dotnet build Zelyonka.slnx -c $Configuration --no-restore -p:UseSharedCompilation=false -m:1 -v:minimal
+    dotnet "$repo/tests/Zelyonka.UiChecks/bin/$Configuration/net10.0-windows/Zelyonka.UiChecks.dll"
     $flags = @()
     if ($WithCores) {
         $helper = Join-Path $repo 'artifacts/zv-verify.exe'
@@ -28,19 +30,19 @@ try {
         }
         $flags = @('--cores', (Join-Path $repo 'artifacts/cores'), $helper, $pair)
     }
-    dotnet run --project tests/Zelyonka.Checks --no-build --no-restore -- @flags
+    dotnet "$repo/tests/Zelyonka.Checks/bin/$Configuration/net10.0-windows/Zelyonka.Checks.dll" @flags
     if ($WithCores) {
         if ($Loopback) {
-            dotnet run --project tests/Zelyonka.Checks --no-build --no-restore -- --hy2-loopback (Join-Path $repo 'artifacts/cores')
+            dotnet "$repo/tests/Zelyonka.Checks/bin/$Configuration/net10.0-windows/Zelyonka.Checks.dll" --hy2-loopback (Join-Path $repo 'artifacts/cores')
             $fixture = Join-Path $repo 'artifacts/zv-ssh.exe'
             if ((Get-FileHash -LiteralPath $fixture).Hash -ne '4894987F6ABA6179FAD40858ABBAE084FE2FB93C93029BADB0F457F3CB207DCB') {
                 throw 'Unexpected SSH test fixture. Build with the pinned Go toolchain.'
             }
-            dotnet run --project tests/Zelyonka.Checks --no-build --no-restore -- --ssh (Join-Path $repo 'artifacts/cores') $fixture
+            dotnet "$repo/tests/Zelyonka.Checks/bin/$Configuration/net10.0-windows/Zelyonka.Checks.dll" --ssh (Join-Path $repo 'artifacts/cores') $fixture
             $peer = Join-Path $repo 'artifacts/zv-loopback.exe'
-            dotnet run --project tests/Zelyonka.Checks --no-build --no-restore -- --transport-matrix (Join-Path $repo 'artifacts/cores') $peer
+            dotnet "$repo/tests/Zelyonka.Checks/bin/$Configuration/net10.0-windows/Zelyonka.Checks.dll" --transport-matrix (Join-Path $repo 'artifacts/cores') $peer
         }
         & (Join-Path $PSScriptRoot 'Check-Deploy.ps1')
-        & (Join-Path $PSScriptRoot 'Check-Desktop.ps1') -Executable "$repo/src/Zelyonka.Windows/bin/Debug/net10.0-windows/Zelyonka-VPR.exe" -Loopback:$Loopback
+        & (Join-Path $PSScriptRoot 'Check-Desktop.ps1') -Executable "$repo/src/Zelyonka.Windows/bin/$Configuration/net10.0-windows/Zelyonka-VPR.exe" -Loopback:$Loopback
     }
 } finally { Pop-Location }
