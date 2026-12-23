@@ -76,8 +76,16 @@ internal sealed partial class MainWindow
             parts.Add("Только TCP");
         if (Region(p) is { Length: > 0 } key)
             parts.Add(Regions[key]);
-        if (!Pref.MaskHosts && p.Host != "")
-            parts.Add(Validate.Endpoint(p.Host, p.Port));
+        if (p.Engine is Engine.WireGuard or Engine.AmneziaWG && p.Port > 0 && p.Host.Length != 0)
+        {
+            bool ours = Data.Servers.Any(s => (p.ServerId == null || p.ServerId == s.Id) &&
+                (string.Equals(s.Address, p.Host, StringComparison.OrdinalIgnoreCase) ||
+                 string.Equals(s.Endpoint, p.Host, StringComparison.OrdinalIgnoreCase)));
+            if (ours) parts.Add(Pref.MaskHosts ? $"UDP {p.Port}" : Validate.Endpoint(p.Host, p.Port));
+            else if (!Pref.MaskHosts) parts.Add(p.Host);
+        }
+        else if (!Pref.MaskHosts && p.Host != "")
+            parts.Add(p.Engine == Engine.Xray ? Validate.Endpoint(p.Host, p.Port) : p.Host);
         if (parts.Count < 2)
             parts.Add(p.Access switch
             {
