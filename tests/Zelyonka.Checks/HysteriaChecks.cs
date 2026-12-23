@@ -29,6 +29,19 @@ static partial class Checks
             var ip = XrayImport.Parse("hy2://demo@[2001:db8::1]:8443?sni=edge.example.org").Profiles.Single();
             Expect(ip.Host == "2001:db8::1" && ip.Port == 8443);
         });
+        const string masked = "hy2://demo@example.org:443?obfs=salamander&obfs-password=synthetic%2Btest&sni=edge.example.org#Masked";
+        Check("Hysteria 2 Salamander profile, link and JSON use the same validated UDP mask", () =>
+        {
+            var linked = XrayImport.Parse(masked).Profiles.Single();
+            var created = XrayImport.CreateHysteria("Masked", "example.org", 443, "demo", "edge.example.org", "synthetic+test");
+            foreach (var p in new[] { linked, created, XrayImport.Parse(linked.Payload).Profiles.Single() })
+            {
+                var mask = System.Text.Json.Nodes.JsonNode.Parse(p.Payload)!["streamSettings"]!["finalmask"]!["udp"]![0]!;
+                Expect(mask["type"]!.ToString() == "salamander" && mask["settings"]!["password"]!.ToString() == "synthetic+test");
+            }
+            Reject(() => XrayImport.Parse(linked.Payload.Replace("salamander", "unknown")));
+            Reject(() => XrayImport.Parse(masked.Replace("obfs-password=synthetic%2Btest", "obfs-password=")));
+        });
         Check("Hysteria 2 rejects transport changes, pin loss and insecure TLS", () =>
         {
             foreach (var text in new[]{url.Replace("insecure=0","insecure=1"),url.Replace("insecure=0","pinSHA256=abc"),
@@ -54,6 +67,9 @@ static partial class Checks
         if (args.Length < 2 || args[0] != "--cores")
             return;
         var kit = new CoreKit(args[1]);
+        Check("Core -test Hysteria 2 Salamander", () =>
+            kit.ValidateAsync(Engine.Xray, XrayConfig.Build(XrayImport.Parse(masked).Profiles.Single(), new(), new()),
+                CancellationToken.None).GetAwaiter().GetResult());
         foreach (var mode in new[] { AccessMode.Adapter, AccessMode.LocalProxy })
             Check("Core -test Hysteria 2 " + mode, () =>
             {

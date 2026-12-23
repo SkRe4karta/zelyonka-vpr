@@ -90,7 +90,9 @@ internal sealed partial class MainWindow
         options.ShowIf(Url());
         raw.TextChanged += (_, _) => options.ShowIf(Url());
         var fields = V(Field("Ссылка подписки или конфигурация", ProtectedImport(raw), "HTTPS, JSON Xray, Base64, VLESS, VMess, Trojan, Shadowsocks, Hysteria 2. Совместимые узлы sing-box и Clash/Mihomo."),
-            Pair(paste, open), options, Gap(14), Note("Серверы обновляются отдельно. DNS и маршруты из подписки появятся в списке предложений и потребуют подтверждения.", "lock"));
+            Pair(paste, open), options, Gap(12),
+            Row("Hysteria 2", "Настроить вручную · TLS и Salamander", () => Keep(HysteriaForm), "plus", "line"),
+            Gap(12), Note("Серверы обновляются отдельно. DNS и маршруты из подписки появятся в списке предложений и потребуют подтверждения.", "lock"));
         void Proceed()
         {
             if (!Url())
@@ -118,6 +120,27 @@ internal sealed partial class MainWindow
         }
         return Editor("Добавить Xray", fields, ActionButton("Продолжить", () => Safe(Proceed), "next"),
             "Подписки 3x-ui и Remnawave, отдельные узлы и файлы.");
+    }
+    private FrameworkElement HysteriaForm()
+    {
+        var name = Box("Hysteria 2");
+        var host = Box();
+        var port = Box("443", 5);
+        var auth = Secret();
+        var sni = Box();
+        var mask = Secret();
+        var fields = V(Field("Название", name),
+            Columns(Field("Сервер", host).MarginOf(0, 0, 10, 0), Field("UDP-порт", port), 0, 95),
+            Field("Пароль Hysteria 2", auth, "Если сервер использует логин, введите логин и пароль через двоеточие."),
+            Field("Имя сервера TLS (SNI)", sni, "При подключении по IP укажите домен из сертификата."),
+            Field("Пароль Salamander", mask, "Оставьте пустым, если сервер не использует Salamander."),
+            Note("Проверка сертификата включена. Для Hysteria 2 нужен доступ к UDP на порту сервера.", "lock"));
+        void Continue()
+        {
+            var profile = XrayImport.CreateHysteria(name.Text, host.Text, Validate.Port(port.Text), auth.Password, sni.Text, mask.Password);
+            Push(() => ReviewProfiles([profile]));
+        }
+        return Editor("Hysteria 2", fields, ActionButton("Продолжить", () => Safe(Continue), "next"), "Xray  /  Конфигурации");
     }
     private StackPanel Advanced(FrameworkElement content, string label = "Дополнительные параметры")
     {
