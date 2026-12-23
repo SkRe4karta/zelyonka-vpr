@@ -11,7 +11,7 @@ internal sealed partial class MainWindow
     // Only the experimental paired WireGuard guest needs developer tools.
     private bool VisibleProfile(Profile p) => DeveloperMode || p.Rtc?.Guest != true;
     private static bool VisibleTab(int index) => index is >= 0 and <= 3;
-    private static bool VisibleSection(int index) => index >= 0;
+    private static bool VisibleSection(int index) => (uint)index < Sections.Length;
     private const int ProtocolCount = 3;
     private static int ShortcutTab(int position) => position;
 

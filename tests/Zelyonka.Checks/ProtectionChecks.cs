@@ -53,6 +53,12 @@ static partial class Checks
             var rules = cfg["routing"]!["rules"]!.AsArray();
             Expect(rules.Any(n => n!["inboundTag"]?[0]?.ToString() == "resolver" && n["outboundTag"]?.ToString() == "vpn"));
             Expect(!p.LocalResolver && p.DnsHttps.Length == 0 && p.DnsTimeout == 5);
+            Expect(cfg["dns"]!["queryStrategy"]!.ToString() == "UseIPv4" && p.QueryStrategy == "UseIP");
+            Expect(cfg["inbounds"]![0]!["settings"]!["autoSystemRoutingTable"]!.AsArray().Any(n => n!.ToString() == "::/0"));
+            Expect(JsonNode.Parse(Build(new Preferences { GlobalDns = "9.9.9.9" }))!["dns"]!["queryStrategy"]!.ToString() == "UseIP");
+            p.QueryStrategy = "UseIPv6";
+            Expect(JsonNode.Parse(Build(new Preferences()))!["dns"]!["queryStrategy"]!.ToString() == "UseIPv6");
+            p.QueryStrategy = "UseIP";
             Expect(Build(new Preferences { GlobalDns = "dns.adguard.com" }).Contains("https://dns.adguard-dns.com/dns-query"));
             Expect(!Build(new Preferences { DefaultDns = "9.9.9.9" }).Contains("https://1.1.1.1/dns-query"));
             p.UseTcpDns = true;

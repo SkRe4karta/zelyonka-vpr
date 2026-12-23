@@ -68,6 +68,13 @@ internal sealed partial class MainWindow
         app.Back();
         app.OpenSettings(0);
         Expect("regular settings include meetings", app.settingsIndex == 0);
+        app.Go(2);
+        app.Keep(() => app.ImportMeeting());
+        Arrange();
+        Expect("ordinary olcRTC invitation import opens without OAuth",
+            Walk<TextBlock>(app.body).Any(v => v.Text == "Импорт olcRTC") &&
+            !Walk<TextBlock>(app.body).Any(v => v.Text.Contains("OAuth")));
+        app.Back();
         app.OpenSettings(9);
         for (int i = 0; i < 5; i++) Click("Версия приложения");
         Click("Продолжить");

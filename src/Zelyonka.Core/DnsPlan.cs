@@ -37,6 +37,11 @@ public static class DnsPlan
                 || profile.UseTcpDns || settings.DefaultDns != "1.1.1.1, 1.0.0.1")
                 return profile;
             var meeting = new ClientState().Copy(profile);
+            // The TUN can carry IPv6 even when the meeting's remote egress
+            // cannot. Chromium then sees a TCP reset before trying the A record.
+            // Limit only the automatic resolver. Never change OS IPv6 routes
+            // or the stored query strategy.
+            if (meeting.QueryStrategy == "UseIP") meeting.QueryStrategy = "UseIPv4";
             meeting.LocalResolver = true;
             meeting.DnsHttps = "https://1.1.1.1/dns-query";
             if (meeting.DnsTimeout == 5) meeting.DnsTimeout = 12;
