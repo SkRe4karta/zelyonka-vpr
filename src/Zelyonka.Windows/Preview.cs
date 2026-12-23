@@ -49,6 +49,11 @@ internal static class Preview
         Capture("wg", true, Theme.Light, 1);
         Capture("xray", true, Theme.Light, 0);
         Capture("settings", true, Theme.Dark, 3);
+        Capture("table-active-min", false, Theme.Dark, 0, navigate: w => w.PreviewActiveTable(), width: 408, height: 536);
+        Capture("table-active-mid", true, Theme.Light, 0, navigate: w => w.PreviewActiveTable(), width: 700, height: 536);
+        Capture("table-min", false, Theme.Dark, 0, navigate: w => w.PreviewServers("FI", table: true), width: 408, height: 536);
+        Capture("panorama-min", false, Theme.Dark, 0, navigate: w => w.PreviewServers("FI"), width: 408, height: 536);
+        Capture("table-mid", true, Theme.Dark, 0, navigate: w => w.PreviewServers("FI", table: true), width: 700, height: 536);
         Capture("options", false, Theme.Light, 3);
         foreach (var scene in MainWindow.Scenes())
             Capture(scene.Name, scene.Wide, scene.Dark ? Theme.Dark : Theme.Light, scene.Tab, true, scene.Show);

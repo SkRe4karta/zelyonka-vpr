@@ -4,6 +4,17 @@ internal sealed partial class MainWindow
 {
     internal static IEnumerable<(string Name, bool Wide, bool Dark, int Tab, Action<MainWindow> Show)> Scenes()
     {
+        yield return ("panorama", true, true, 0, w => w.PreviewServers("FI"));
+        yield return ("panorama-small", false, true, 0, w => w.PreviewServers("DE"));
+        yield return ("panorama-light", true, false, 0, w => w.PreviewServers("NL"));
+        yield return ("table", true, true, 0, w => w.PreviewServers("FI", table: true));
+        yield return ("table-small", false, false, 0, w => w.PreviewServers("FR", table: true));
+        yield return ("tray", false, true, 0, w =>
+        {
+            var tray = w.TrayOverview(w.CaptureTray(), _ => { }, CancellationToken.None, () => true, out var tick);
+            tick();
+            w.PopUp(tray, 364);
+        });
         yield return ("import", false, false, 0, w => w.AddProfile(0));
         yield return ("proxy", false, true, 3, w => w.Push(w.ProxySettings));
         yield return ("quick-tun", true, true, 1, w => w.PickTunnel(w.Data.Pick(1)!));
@@ -97,6 +108,42 @@ internal sealed partial class MainWindow
             yield return ("compact-" + k, false, i % 2 == 0, 3, w => w.OpenSettings(k));
         }
     }
+    // Only --snapshots builds these example subscriptions and sample latencies.
+    // The interactive demo deliberately never pretends that a network check ran.
+    internal void PreviewServers(string selected, bool table = false)
+    {
+        if (!demo || !Previewing) throw new InvalidOperationException();
+        Pref.TableLayout = table;
+        var north = new Subscription { Name = "Север", Url = "https://north.example.org/demo",
+            Favorite = true, UsedBytes = 73443940762, TotalBytes = 214748364800, Expires = DateTimeOffset.UtcNow.AddDays(40) };
+        var other = new Subscription { Name = "Европа", Url = "https://west.example.org/demo" };
+        Data.Subscriptions.AddRange([north, other]);
+        foreach (var (code, city, ms) in new[] { ("FI","Хельсинки",24), ("DE","Франкфурт",38), ("NL","Амстердам",45),
+            ("SE","Стокгольм",52), ("PL","Варшава",79), ("FR","Париж",58), ("AT","Вена",47), ("CH","Цюрих",61) })
+        {
+            var p = XrayImport.Parse(Preview.ExampleUri.Replace("sample.example.org", code.ToLowerInvariant() + ".example.org")).Profiles.Single();
+            p.Region = code;
+            p.Name = city;
+            p.SubscriptionId = code is "AT" or "CH" ? other.Id : north.Id;
+            Data.Profiles.Add(p);
+            if (code == selected) Data.Selected[0] = p.Id;
+            measurements[(p.Id, true)] = (ProbeRevision(p), Environment.TickCount64,
+                new ProbeResult(ms + " мс", "Пример для снимка экрана", true));
+        }
+        Go(0);
+    }
+
+    internal void PreviewActiveTable()
+    {
+        PreviewServers("DE", table: true);
+        var mock = CurrentProfile(0)!;
+        body.Child = Frame(ProfileList(0), ConnectionDisplay(0, mock,
+            new SessionStatus(ConnectionStage.Running, "Адаптер активен", ProfileId: mock.Id, Since: DateTimeOffset.UtcNow)));
+        counters!.Text = "00:12:07";
+        receiveRate!.Text = "12,4 МБ/с";
+        sendRate!.Text = "765,2 КБ/с";
+    }
+
     internal Subscription PreviewSubscription()
     {
         var source = new Subscription { Name = "Пример", Url = "https://feed.example.org/demo" };
