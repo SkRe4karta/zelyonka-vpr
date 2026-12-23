@@ -21,7 +21,6 @@ internal sealed partial class MainWindow
             w.Data.Selected[0] = w.Data.Profiles.Single(p => p.SubscriptionId == source.Id).Id;
             w.Go(0);
         });
-        yield return ("hy2", false, true, 0, w => w.Keep(w.HysteriaForm));
         yield return ("xray-source", true, true, 0, w =>
         {
             var source = w.PreviewSubscription();
