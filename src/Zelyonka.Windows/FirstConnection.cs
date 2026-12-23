@@ -5,23 +5,27 @@ namespace Zelyonka.Windows;
 internal sealed partial class MainWindow
 {
     private Engine firstWire = Engine.AmneziaWG;
+    private (Engine Engine, TextBox Input)? firstImport;
 
     private FrameworkElement FirstConnection(int index)
     {
         var selected = index == 0 ? Engine.Xray : index == 2 ? Engine.OlcRtc : firstWire;
-        var choices = new System.Windows.Controls.Primitives.UniformGrid { Columns = Wide ? 1 : 2 };
+        var choices = new System.Windows.Controls.Primitives.UniformGrid { Columns = Wide ? 4 : 2 };
         void Choice(Engine engine, string title, string hint, string icon)
         {
             bool current = selected == engine;
-            var button = Row(title, Wide ? hint : null, () =>
+            var button = Btn(H(Icon(icon, 17, current ? "Accent" : "Muted"), Gap(7),
+                Txt(engine == Engine.OlcRtc ? "olcRTC" : title, 13, current ? "Accent" : "Ink", current)), () =>
             {
                 if (current) return;
                 if (engine is Engine.AmneziaWG or Engine.WireGuard) firstWire = engine;
                 Go(engine == Engine.Xray ? 0 : engine == Engine.OlcRtc ? 2 : 1);
-            }, icon, current ? "selected" : "line", current ? "check" : "next");
+            }, current ? "selected" : "bare", hint);
+            if (current) button.BorderBrush = Ink("Ring");
+            button.Padding = new Thickness(4);
             AutomationProperties.SetName(button, "Тип · " + title);
-            button.MinHeight = Wide ? 64 : 40;
-            choices.Children.Add(button.MarginOf(0, 0, !Wide && choices.Children.Count % 2 == 0 ? 6 : 0, 7));
+            button.MinHeight = 38;
+            choices.Children.Add(button.MarginOf(2, 2));
         }
         Choice(Engine.Xray, "Xray", "Подписка или отдельный узел", "xray");
         Choice(Engine.AmneziaWG, "AmneziaWG", "Конфигурация или установка на VPS", "awg");
@@ -29,7 +33,8 @@ internal sealed partial class MainWindow
         Choice(Engine.OlcRtc, "olcRTC / WebRTC", "Приглашение или встреча Телемоста", "rtc");
 
         var raw = Box("", index == 0 ? XrayImport.Limit : index == 1 ? 524288 : RtcShare.Limit, true);
-        raw.Height = Wide ? 100 : 68;
+        firstImport = (selected, raw);
+        raw.Height = Wide ? 84 : 62;
         AutomationProperties.SetName(raw, "Данные первого подключения");
         void Continue()
         {
@@ -81,11 +86,13 @@ internal sealed partial class MainWindow
             actions.AddViews(Row("Создать встречу", "Яндекс Телемост и установка на VPS",
                 () => Keep(() => MeetingForm(null, false, telemost: true)), "rtc"),
                 Row("Импорт olcRTC", "Ссылка, файл или текст", () => Keep(() => ImportMeeting()), "file"));
-        var intro = V(Txt("Первое подключение", Wide ? 26 : 20, "Ink", true, true),
-            Gap(6), Detail("Выберите тип подключения"), Gap(Wide ? 22 : 12), choices);
-        var form = Card(actions, "Raised", 16, Wide ? 22 : 14, "Line");
-        var content = Wide ? (FrameworkElement)Columns(intro.MarginOf(0, 7, 24, 0), form) : V(intro, Gap(7), form);
-        content.MaxWidth = 866;
+        var welcome = V(Icon("logo", Wide ? 36 : 24, "Accent").Centered(), Gap(6),
+            Txt("Первое подключение", Wide ? 25 : 20, "Ink", true).Centered());
+        var intro = new Grid().AddViews(new WaveField(ribbon: true) { IsHitTestVisible = false },
+            welcome.MarginOf(9, Wide ? 24 : 12));
+        var form = V(Card(choices, "Panel", 12, 3, "Line"), Gap(9), actions);
+        var content = V(intro, form.MarginOf(Wide ? 22 : 14, Wide ? 20 : 12));
+        content.MaxWidth = 640;
         content.VerticalAlignment = VerticalAlignment.Center;
         var scroll = Scroll(content.MarginOf(Wide ? 32 : 16, Wide ? 24 : 14));
         scroll.VerticalContentAlignment = VerticalAlignment.Center;

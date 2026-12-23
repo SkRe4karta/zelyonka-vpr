@@ -159,7 +159,7 @@ internal sealed partial class MainWindow
             p.PendingInstall ? Note("Статус установки не подтверждён. Проверьте службу на VPS.", "info", "Warn", "WarnTint").MarginOf(0, 0, 0, 10) : null,
             p.Id == session.ProfileId ? Note("Настройки соединения изменятся после переподключения.").MarginOf(0, 0, 0, 10) : null,
             Card(summary), Gap(14), segment, Gap(14), content);
-        return Editor("Профиль", fields, ActionButton("Сохранить", () => Safe(SaveForm), "check"));
+        return Editor("Профиль", fields, ActionButton("Сохранить", () => Safe(SaveForm), "check"), region: Region(p));
     }
     private void Clone(Profile p)
     {

@@ -20,6 +20,7 @@ internal sealed partial class MainWindow
     private void AppendShortcuts(StackPanel menu, Func<string, bool> matches)
     {
         bool quick = false;
+        Link("Главный экран", 9, "панорама таблица волны режим вид", () => OpenSettings(9));
         void Link(string title, int section, string extra, Action open)
         {
             var info = Sections[section];

@@ -263,11 +263,13 @@ internal sealed partial class MainWindow
             if (adapter)
             {
                 var rates = Even(
-                    V(H(Icon("down", 14, "Accent"), Gap(4), Txt("Входящий", 11.5, "Muted")), Gap(3), downRate, Gap(2), received),
-                    V(H(Icon("up", 14, "Muted"), Gap(4), Txt("Исходящий", 11.5, "Muted")), Gap(3), upRate, Gap(2), sent));
+                    V(H(Icon("receive", 14, "Accent"), Gap(4), Txt("Входящий", 11.5, "Muted")), Gap(3), downRate, Gap(2), received),
+                    V(H(Icon("send", 14, "Accent"), Gap(4), Txt("Исходящий", 11.5, "Muted")), Gap(3), upRate, Gap(2), sent));
                 details.AddViews(Gap(10), Line(), Gap(9), rates);
             }
-            body.AddViews(Card(details, "Soft", 10, 11).MarginOf(2));
+            var tile = new Grid().AddViews(new WaveField(Region(profile), running, ribbon: true) { IsHitTestVisible = false },
+                details.MarginOf(12, 11));
+            body.AddViews(Card(tile, "Panel", 10, 0, "Line").MarginOf(2));
             string label = running ? "Последняя задержка" : "Пинг по списку";
             var probe = Btn(Between(H(Icon("speed", 15, "Muted"), Gap(6), Txt(label, 12, "Muted")),
                 H(latency, Gap(6), Icon("refresh", 14, "Accent"))), Probe, "bare");
@@ -301,17 +303,7 @@ internal sealed partial class MainWindow
             if (!adapter) return;
             // Do not fall back to machine-wide counters or a physical uplink.
             // A proxy does not own a dedicated Windows network interface.
-            TraySample? sample = null;
-            try
-            {
-                var network = TransportHost.FindAdapter(profile.TunnelName);
-                if (network?.OperationalStatus == OperationalStatus.Up)
-                {
-                    var bytes = network.GetIPStatistics();
-                    sample = new(network.Id, Environment.TickCount64, bytes.BytesReceived, bytes.BytesSent);
-                }
-            }
-            catch (Exception ex) when (ex is NetworkInformationException or UnauthorizedAccessException or InvalidOperationException) { }
+            var sample = ReadAdapterSample(profile);
             var speed = sample?.Rate(previous);
             previous = sample;
             downRate.Text = speed == null ? "—" : SizeText(speed.Value.Down) + "/с";

@@ -23,8 +23,24 @@ internal sealed partial class MainWindow
             if (!measurements.TryGetValue((p.Id, ping), out var saved) ||
                 saved.Revision != ProbeRevision(p) || Environment.TickCount64 - saved.At >= 300_000) continue;
             var result = saved.Result;
-            var text = (ping ? "Пинг " : "HTTPS ") + result.Label;
-            labels.AddViews(Txt(text, 11, result.Success ? "Accent" : result.Skipped ? "Muted" : "Warn", true)
+            string text = (ping ? "Пинг " : "HTTPS ") + result.Label;
+            if (ping && result.Success && result.Label.EndsWith(" мс", StringComparison.Ordinal))
+            {
+                var bars = H();
+                if (int.TryParse(result.Label[..^3].TrimStart('<'), out int ms))
+                {
+                    int level = ms switch { <= 40 => 4, <= 90 => 3, <= 180 => 2, _ => 1 };
+                    for (int i = 0; i < 4; i++)
+                        bars.AddViews(new Border
+                        {
+                            Width = 2.5, Height = 4 + 3 * i, Margin = new Thickness(0, 0, 1.5, 0),
+                            Background = Ink(i >= level ? "Disabled" : level < 3 ? "Warn" : "Accent"),
+                            VerticalAlignment = VerticalAlignment.Bottom, CornerRadius = new CornerRadius(1)
+                        });
+                }
+                labels.AddViews(H(bars, Gap(5), Txt(result.Label, 12.5, "Ink", true)).Tip(text + " · " + result.Message));
+            }
+            else labels.AddViews(Txt(text, 12, result.Success ? "Accent" : result.Skipped ? "Muted" : "Warn", true)
                 .Tip(text + " · " + result.Message));
         }
         return labels.Children.Count == 0 ? null : labels.MarginOf(5, 0, 5, 0);
@@ -34,17 +50,18 @@ internal sealed partial class MainWindow
     {
         Button Make(string title, string icon, string hint, bool ping)
         {
-            var b = ActionButton(title, () => Safe(() => ProbeBatch(index, ping, compactHome)), icon, "text");
+            var b = ActionButton(title, () => Safe(() => ProbeBatch(index, ping, compactHome)), icon, "line");
             b.ToolTip = hint;
             System.Windows.Automation.AutomationProperties.SetHelpText(b, hint);
-            b.MinHeight = 30;
+            b.MinHeight = 34;
             b.Padding = new Thickness(9, 4, 9, 4);
             return b;
         }
         var latency = index == 2 || session.Busy ? "Задержка HTTPS до Cloudflare через профиль" : "ICMP до серверов без запуска VPN";
-        return H(Txt("По списку", 11.5, "Muted").Centered(), Gap(6),
-            Make("Пинг", "speed", latency + " · все страницы выбранного списка", true), Gap(4),
-            Make("Проверить", "globe", "Проверка HTTPS у Cloudflare через каждый профиль выбранного списка", false)).Centered();
+        var actions = H(Make("Пинг", "speed", latency + (session.Busy ? " · активный профиль" : " · все страницы выбранного списка"), true), Gap(4),
+            Make("Проверить", "globe", session.Busy ? "Проверка HTTPS через активный профиль" : "Проверка HTTPS у Cloudflare через каждый профиль выбранного списка", false));
+        var scope = Txt(session.Busy ? "Активный профиль" : "Весь список", 12.5, "Muted");
+        return Between(scope, actions).MarginOf(compactHome ? 4 : 20, 0, compactHome ? 8 : 20, 0);
     }
 
     private static ProbeResult? ProbeUnavailable(Profile p, SessionStatus state)
