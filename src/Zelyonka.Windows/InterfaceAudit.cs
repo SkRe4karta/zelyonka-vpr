@@ -52,8 +52,26 @@ internal sealed partial class MainWindow
         }
         app.Go(0);
         Arrange();
-        Expect("first run offers four connection types", Walk<Button>(app.body)
+        Expect("first run offers the three regular connection types", Walk<Button>(app.body)
+            .Count(v => AutomationProperties.GetName(v).StartsWith("Тип · ", StringComparison.Ordinal)) == 3 &&
+            !Walk<TextBlock>(app.body).Any(v => v.Text.Contains("olcRTC")));
+        Expect("ordinary footer, keyboard and tray omit the experimental protocol",
+            Walk<Button>(app.footer).Count() == 3 && app.ShortcutTab(2) == 3 &&
+            app.CaptureTray().Actions[0].Children!().Count() == 2);
+        app.Go(2);
+        app.AddProfile(2);
+        app.OpenSettings(0);
+        Expect("direct RTC shortcuts are inert before unlock", app.tab == 0 && app.pages.Count == 0);
+        app.OpenSettings(9);
+        for (int i = 0; i < 5; i++) Click("Версия приложения");
+        Click("Продолжить");
+        app.Go(0);
+        Arrange();
+        Expect("developer first run also offers meetings", Walk<Button>(app.body)
             .Count(v => AutomationProperties.GetName(v).StartsWith("Тип · ", StringComparison.Ordinal)) == 4);
+        Expect("developer navigation exposes RTC in the tray, keyboard and footer",
+            app.ShortcutTab(2) == 2 && Walk<Button>(app.footer).Count() == 4 &&
+            app.CaptureTray().Actions[0].Children!().Count() == 3);
         app.firstImport!.Value.Input.Text = Preview.ExampleUri;
         app.ToggleTheme();
         Arrange();
@@ -165,10 +183,10 @@ internal sealed partial class MainWindow
         app.NewRtc();
         var provider = Find<ComboBox>(v => v.Items.Count == 3);
         Expect("Telemost is first", provider.SelectedIndex == 0 && provider.Items[0]?.ToString() == "Яндекс Телемост");
-        Expect("normal Telemost has a browser shortcut but no experiment or OAuth",
+        Expect("developer Telemost offers meeting creation, guest tools and OAuth",
             Find<Button>(b => AutomationProperties.GetName(b) == "Создать встречу в браузере").IsEnabled &&
-            !Walk<CheckBox>(app.body).Any(b => AutomationProperties.GetName(b).StartsWith("Телемост + WireGuard", StringComparison.Ordinal)) &&
-            !Walk<Button>(app.body).Any(b => AutomationProperties.GetName(b).Contains("Яндекс ID")));
+            Walk<CheckBox>(app.body).Any(b => AutomationProperties.GetName(b).StartsWith("Телемост + WireGuard", StringComparison.Ordinal)) &&
+            Walk<Button>(app.body).Any(b => AutomationProperties.GetName(b).Contains("Яндекс ID")));
         Click("Сеть");
         var channel = Find<ComboBox>(v => AutomationProperties.GetName(v) == "Канал WebRTC");
         Expect("Telemost starts on VP8 and offers SEI", channel.SelectedIndex == 0 && channel.IsEnabled &&
@@ -196,6 +214,10 @@ internal sealed partial class MainWindow
         Click("Отмена");
         app.Back();
         app.OpenSettings(9);
+        Click("Версия приложения");
+        Click("Выйти из режима разработчика");
+        Expect("leaving developer mode hides saved meetings and clears the tray tab",
+            app.Data.Pick(2) != null && app.CurrentProfile(2) == null && app.CaptureTray().Tab != 2);
         Click("Тёмная");
         Expect("theme change", Dark);
         app.ToggleWindow();
@@ -228,9 +250,13 @@ internal sealed partial class MainWindow
         app.NewRtc(true);
         Arrange();
         Expect("direct entry does not bypass the developer gate",
-            Walk<TextBox>(app.body).Any(v => v.MaxLength == 1024) &&
-            !Walk<TextBlock>(app.body).Any(v => v.Text.Contains("OAuth")));
+            app.tab == 3 && app.pages.Count == 0 && !Walk<TextBlock>(app.body).Any(v => v.Text.Contains("OAuth")));
         app.Back();
+        search = Find<TextBox>(b => AutomationProperties.GetName(b) == "Поиск настроек");
+        search.Text = "телемост";
+        Expect("ordinary settings search has no meeting shortcuts", !Walk<Button>(app.body)
+            .Any(v => AutomationProperties.GetName(v).Contains("Телемост") || AutomationProperties.GetName(v).Contains("olcRTC")));
+        search.Text = "";
         Expect("cancelled creation leaves data intact", app.Data.Profiles.Count == 3 && !app.session.Busy);
         app.Go(0);
         var pending = app.PreviewSubscription();
@@ -303,6 +329,22 @@ internal sealed partial class MainWindow
                 "\"C:\\Program Files\\zelenoglasska\\zelenoglasska.exe\" --startup --stand");
         launchProfile.Archived = true;
         Expect("no auto substitution for an archived profile", StartupProfile(launch) == null);
+        launchProfile.Archived = false;
+        var savedMeeting = app.Data.Pick(2)!;
+        launch.Add(savedMeeting);
+        launch.Settings.LastTab = launch.Settings.LastProtocolTab = 2;
+        var reopened = new MainWindow(launch, null);
+        try
+        {
+            reopened.Save();
+            Expect("startup cannot connect a hidden meeting or substitute a different server after a save",
+                reopened.tab == 0 && reopened.CaptureTray().Tab == 0 && StartupProfile(launch) == null &&
+                launch.Selected[2] == savedMeeting.Id && launch.Settings.LastProtocolTab == 2);
+            launch.Profiles.Remove(launchProfile);
+            reopened.RenderBody();
+            Expect("a vault with just meetings offers a regular first connection", reopened.firstImport != null);
+        }
+        finally { reopened.CleanUp(); }
         Expect("source actions and network probes on dashboard",
             new[] { "Обновить подписку", "Скопировать ссылку HTTPS", "Пинг", "Проверить" }.All(label =>
                 Walk<Button>(app.body).Any(b => AutomationProperties.GetName(b) == label)));
@@ -333,6 +375,18 @@ internal sealed partial class MainWindow
             Meeting = new RtcOptions { Room = "12345678901234", Key = RtcConfig.NewKey() }
         }).Profile;
         app.Data.Add(managed);
+        app.EditProfile(managed);
+        app.Power(2, managed);
+        Expect("a hidden managed profile cannot open the editor or start a session",
+            app.pages.Count == 0 && !app.session.Busy && app.modal.Visibility != Visibility.Visible);
+        app.ShowCabinet(host.Id);
+        Arrange();
+        Expect("regular VPS cabinet offers two deployment types and omits the saved meeting",
+            Walk<Button>(app.body).Count(b => AutomationProperties.GetName(b) == "Установить ещё одну службу") == 2 &&
+            !Walk<TextBlock>(app.body).Any(v => v.Text.Contains("olcRTC") || v.Text.Contains("Телемост")));
+        app.OpenSettings(9);
+        for (int i = 0; i < 5; i++) Click("Версия приложения");
+        Click("Продолжить");
         app.Go(2);
         app.EditProfile(managed);
         Click("Действия");
@@ -353,6 +407,8 @@ internal sealed partial class MainWindow
         app.Back();
         app.Power(2, managed);
         Expect("a direct request cannot launch a pending deployment", !app.session.Busy && app.modal.Visibility != Visibility.Visible);
+        app.DeveloperPanel();
+        Click("Выйти из режима разработчика");
         {
             var peer = ProvisionPlan.Prepare(host, new DeployChoice
                 { Engine = Engine.WireGuard, Name = "Synthetic peer", Port = 51922 }).Profile;
@@ -374,10 +430,11 @@ internal sealed partial class MainWindow
             meeting.CustomRules = new RoutingPolicy { OnFailure = FailPolicy.Strict };
             saved.Add(meeting);
             app.Data.Selected.Remove(2);
-            var regular = app.CurrentProfile(2);
+            var regular = app.Data.Pick(2);
             app.Data.Add(meeting);
-            Expect("hidden experiment leaves ordinary olcRTC selectable without changing saved selection",
-                regular != null && app.CurrentProfile(2)?.Id == regular.Id && app.Data.Pick(2)?.Id == meeting.Id);
+            Expect("ordinary and guest meetings stay in the vault but not in regular lists",
+                regular != null && app.CurrentProfile(2) == null && !app.ProfilesOnTab(2).Any() &&
+                app.Data.Pick(2)?.Id == meeting.Id);
             app.OpenSettings(9);
             for (int i = 0; i < 4; i++) Click("Версия приложения");
             Expect("four taps leave developer tools hidden", !app.DeveloperMode && app.modal.Visibility != Visibility.Visible);
@@ -392,7 +449,9 @@ internal sealed partial class MainWindow
             app.Back();
             Click("Версия приложения");
             Click("Выйти из режима разработчика");
-            Expect("leaving developer tools restores ordinary olcRTC", !app.DeveloperMode && app.CurrentProfile(2)?.Id == regular?.Id);
+            Expect("leaving developer tools hides both kinds without deleting either",
+                !app.DeveloperMode && app.CurrentProfile(2) == null && app.Data.Pick(2)?.Id == meeting.Id &&
+                app.Data.Profiles.Any(p => p.Id == regular!.Id));
             var snapshot = LabCheck.SelectedGuest(saved, host.Address, true);
             var plain = ProvisionPlan.Prepare(host, new DeployChoice
             {
@@ -559,6 +618,9 @@ internal sealed partial class MainWindow
         app.Data.Profiles[0].Notes = "SENSITIVE_EXAMPLE";
         app.Pref.ProxyPassword = "SENSITIVE_EXAMPLE";
         string report = ComponentInfo.Describe(app.Data, lastStatus, true, coreStates);
+        var publicReport = ComponentInfo.Describe(app.Data, lastStatus, false, coreStates);
+        Expect("diagnostics follow developer visibility", report.Contains("olcRTC") &&
+            !publicReport.Contains("olcrtc", StringComparison.OrdinalIgnoreCase) && !publicReport.Contains("Телемост"));
         Expect("local report verifies all cores and excludes user data",
             coreStates.Count == CoreKit.Names.Count() && CoreKit.Names.All(file => coreStates.TryGetValue(file, out var item) && item == ComponentState.Verified) &&
             !report.Contains("SENSITIVE_EXAMPLE") && !report.Contains("example.org") && !report.Contains("203.0.113"));
