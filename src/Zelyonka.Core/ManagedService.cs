@@ -125,6 +125,19 @@ public static class ManagedService
         if (action == HostAction.ReplaceMeeting && (profile.Engine != Engine.OlcRtc || profile.PendingMeeting == null || profile.PendingInstall))
             throw new ClientException("Сначала сохраните параметры новой встречи.");
         string expected = profile.PendingMeeting?.Digest ?? "none";
-        return RemoteHost.Script("manage.sh", profile.TunnelName, profile.Id.ToString("N"), verb, expected, profile.ServiceDigest);
+        // Keep stop available for an unrecognised image. Only the diagnostic
+        // status command may recognise retired guest binaries.
+        string[] image = action == HostAction.Stop ? [] : profile.Engine switch
+        {
+            Engine.OlcRtc when profile.Rtc is { Guest: true } => action == HostAction.Status
+                ? ["guest", CoreKit.Digest(CoreKit.GuestServer).ToLowerInvariant(),
+                    CoreKit.GuestServerV1.ToLowerInvariant(), CoreKit.GuestServerV2.ToLowerInvariant()]
+                : ["guest", CoreKit.Digest(CoreKit.GuestServer).ToLowerInvariant()],
+            Engine.OlcRtc when profile.Rtc != null => ["rtc", CoreKit.Digest(CoreKit.RtcServer).ToLowerInvariant()],
+            Engine.AmneziaWG or Engine.WireGuard => ["wire"],
+            _ => throw new ClientException("Неизвестный тип службы VPS.")
+        };
+        return RemoteHost.Script("manage.sh",
+            [profile.TunnelName, profile.Id.ToString("N"), verb, expected, profile.ServiceDigest, .. image]);
     }
 }

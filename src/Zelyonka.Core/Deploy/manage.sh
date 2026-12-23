@@ -52,6 +52,31 @@ digest() {
 current=$(digest)
 [ -n "$current" ] && { [ "$current" = "$5" ] || [ "$current" = "$4" ]; } || exit 30
 if [ -f "$folder/transition" ] && [ "$action" != restart ]; then exit 31; fi
+# The unit checksum does not cover its bind-mounted executable. Validate
+# against the client's pins before touching a meeting, including rollback.
+verify_image() {
+    if [ "$1" = wire ]; then
+        test -f "$folder/network" && test ! -L "$folder/network" || exit 25
+        if grep -Fqx "LoadCredential=config:$folder/config" "$folder/unit"; then exit 25; fi
+        return
+    fi
+    grep -Fqx "BindReadOnlyPaths=$folder/engine:/run/$unit/engine" "$folder/unit" || exit 25
+    test ! -L "$folder/engine" && test -f "$folder/engine" || exit 25
+    installed=$(sha256sum "$folder/engine" | cut -d' ' -f1)
+    test -n "$installed" || exit 22
+    case "$1" in
+        rtc) test "$installed" = "$2" || test "$installed" = "@RTC018@" || exit 22 ;;
+        guest)
+            if [ "$installed" != "$2" ]; then
+                test "$action" = status && { test "$installed" = "$3" || test "$installed" = "$4"; } || exit 22
+            fi
+            ;;
+        *) exit 25 ;;
+    esac
+}
+case "$action" in
+    status|start|restart|meeting) verify_image "${6}" "${7-}" "${8-}" "${9-}" ;;
+esac
 case "$action" in
     status) ;;
     members)
@@ -64,12 +89,9 @@ ZV_MEMBERS
         printf '%s  %s\n' "$7" "$tmp" | sha256sum -c - >/dev/null || exit 22
         # A watch unit includes the engine pin in its command, even for
         # WireGuard. Preserve it across the 0.18 -> 0.19 client update.
-        engine=$8
         if [ "$6" = rtc ]; then
-            test ! -L "$folder/engine" && test -f "$folder/engine" || exit 25
-            installed=$(sha256sum "$folder/engine" | cut -d' ' -f1)
-            if [ "$installed" = '@RTC018@' ]; then engine=$installed; fi
-            test "$installed" = "$engine" || exit 22
+            verify_image rtc "$8"
+            engine=$installed
         else
             engine='@RTC018@'
         fi
@@ -360,6 +382,7 @@ PY
             unlink "$folder/transition"
         else
             install -m 600 "$folder/config.previous" "$folder/config"
+            verify_image "$6" "$7"
             systemctl restart "$unit.service" >/dev/null 2>&1 || exit 26
             sleep 2
             systemctl is-active --quiet "$unit.service" || exit 26
