@@ -1,4 +1,5 @@
 using System.IO;
+using System.Globalization;
 using System.Windows;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -108,6 +109,7 @@ internal static class Program
             _ => throw new ArgumentException("Expected [--render path]")
         };
         RenderOptions.ProcessRenderMode = RenderMode.SoftwareOnly;
+        CultureInfo.CurrentCulture = CultureInfo.CurrentUICulture = CultureInfo.GetCultureInfo("ru-RU");
         var app = new App();
         app.InitializeComponent();
         app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
@@ -167,6 +169,7 @@ internal static class Program
                 (int)Math.Ceiling(bounds.Height * scale), 96 * scale, 96 * scale, PixelFormats.Pbgra32);
             image.Render(surface);
             image.Render(root);
+            RenderChecks.VerifyPixels(image);
             if (window.IsVisible || new WindowInteropHelper(window).Handle != IntPtr.Zero)
                 throw new InvalidOperationException("The view must be rendered without a window handle.");
             if (output != null)
