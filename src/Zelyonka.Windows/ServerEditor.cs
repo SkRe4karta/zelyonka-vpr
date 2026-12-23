@@ -29,13 +29,15 @@ internal sealed partial class MainWindow
         var psk = Switch("Использовать отдельный PSK", Pref.DefaultPsk);
         var extra = Box("", 16384, true);
         extra.Height = 147;
-        var form = V(format == null ? null : Field("Формат AmneziaWG", format, "Обе версии используют ядро amneziawg-go 3.1."),
+        var connection = FormGroup("Туннель", AccessIcon(engine),
+            format == null ? null : Field("Формат AmneziaWG", format, "Обе версии используют ядро amneziawg-go 3.1."),
             Field("Название профиля", name), Pair(Field("UDP-порт", port), Field("MTU", mtu)),
-            Field("Приватная подсеть IPv4", subnet, "Новая сеть /24. Перед установкой проверим пересечения на VPS."),
-            Field("DNS для клиента", dns), Advanced(V(Field("PersistentKeepalive, с", keep, "0 — отключить."), psk, Gap(8),
+            Field("Приватная подсеть IPv4", subnet, "Новая сеть /24. Перед установкой проверим пересечения на VPS."));
+        var network = FormGroup("Сеть", "globe", Field("DNS для клиента", dns), Advanced(V(Field("PersistentKeepalive, с", keep, "0 — отключить."), psk, Gap(8),
                 awg ? Field("Дополнительные поля AmneziaWG", extra,
                     format == null ? "Оставьте пустым для автоматической настройки 3.1 или укажите поля из .conf." :
-                        "Оставьте пустым для автоматической настройки. Для 2.0 допустимы Jc, Jmin, Jmax, S1–S4, H1–H4 и необязательные I1–I5.") : null)),
+                        "Оставьте пустым для автоматической настройки. Для 2.0 допустимы Jc, Jmin, Jmax, S1–S4, H1–H4 и необязательные I1–I5.") : null)));
+        var form = V(new AdaptiveGrid().AddViews(connection, network),
             Gap(12), Note("VPS получит серверную конфигурацию и открытый ключ устройства. Закрытый ключ устройства хранится на этом компьютере под защитой Windows.", "lock", "Accent", "Tint"));
         void Continue()
         {
@@ -199,13 +201,13 @@ internal sealed partial class MainWindow
                     DrawMethod();
                     Toast("Данные входа удалены с компьютера.");
                 }, true), "remove", "danger"))), "Soft", 12, 12).MarginOf(0, 0, 0, 14);
-        var fields = V(firstLogin ? Card(V(Txt(original.Name, 15, "Ink", true), Gap(5),
+        var serverFields = V(firstLogin ? Card(V(Txt(original.Name, 15, "Ink", true), Gap(5),
                 Detail(manage ? target!.Title + "  ·  " + target.TunnelName + ".service" :
                     Pref.MaskHosts ? "Первый вход по SSH" : Validate.Endpoint(original.Address, original.Port)))).MarginOf(0, 0, 0, 14) : null,
             firstLogin ? null : Field("Название VPS", label, "Можно оставить пустым. Тогда будет использовано «Мой VPS»."),
             firstLogin ? null : Columns(Field("IP или домен VPS", address).MarginOf(0, 0, 10, 0), Field("SSH-порт", port), 0, 103),
-            Field("Пользователь", login, firstLogin ? null : "Root или пользователь с sudo без запроса дополнительного пароля."),
-            demo ? Note("Демо · вводить пароль или выбирать ключ не нужно. Подключения по SSH не будет.", "lock") : savedPanel,
+            Field("Пользователь", login, firstLogin ? null : "Root или пользователь с sudo без запроса дополнительного пароля."));
+        var credentials = V(demo ? Note("Демо · вводить пароль или выбирать ключ не нужно. Подключения по SSH не будет.", "lock") : savedPanel,
             demo ? null : loginForm);
         void DrawMethod()
         {
@@ -222,18 +224,21 @@ internal sealed partial class MainWindow
         DrawMethod();
         method.SelectionChanged += (_, _) => DrawMethod();
         if (!firstLogin)
-            fields.AddViews(Advanced(V(Field("Отдельный адрес VPN", publicAddr, "Пустое поле — использовать адрес VPS. Порт туннеля сохранится при смене IP.")), "Публичный адрес для клиентов"));
+            serverFields.AddViews(Advanced(V(Field("Отдельный адрес VPN", publicAddr, "Пустое поле — использовать адрес VPS. Порт туннеля сохранится при смене IP.")), "Публичный адрес для клиентов"));
         if (current?.Fingerprint.Length > 0)
-            fields.AddViews(Gap(10), Field("Сохранённый ключ хоста", Box(current.Fingerprint).ReadOnlyField(),
+            serverFields.AddViews(Gap(10), Field("Сохранённый ключ хоста", Box(current.Fingerprint).ReadOnlyField(),
             "Если ключ изменится, клиент остановит подключение до отправки пароля."));
+        var fields = V(new AdaptiveGrid().AddViews(
+            FormGroup("Сервер", "node", serverFields), FormGroup("Вход по SSH", "lock", credentials)));
         if (current != null && edit)
         {
             var linked = Data.Profiles.Where(p => p.ServerId == current.Id && VisibleProfile(p)).ToArray();
             if (linked.Length > 0)
             {
-                fields.AddViews(Caption("Связанные профили"));
+                var links = new AdaptiveGrid(310, 4, 10);
                 foreach (var p in linked)
-                    fields.AddViews(Row(Friendly(p), p.Managed ? p.TunnelName + ".service" : Summary(p), () => EditProfile(p), TabIcons[p.Tab], "line"), Gap(6));
+                    links.AddViews(Row(Friendly(p), p.Managed ? p.TunnelName + ".service" : Summary(p), () => EditProfile(p), TabIcons[p.Tab], "line"));
+                fields.AddViews(Gap(12), Caption("Связанные профили"), links);
             }
             else if (!Data.Profiles.Any(p => p.ServerId == current.Id))
                 fields.AddViews(Gap(10), ActionButton("Удалить запись о VPS", () => Confirm("Удалить запись?", "На сервере ничего не изменится.", "Удалить", () =>

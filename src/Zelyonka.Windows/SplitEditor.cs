@@ -96,9 +96,10 @@ internal sealed partial class MainWindow
             Update();
             var heading = H(Icon(apps ? "monitor" : "globe", 16, "Accent"), Gap(7), Txt(title, 14, "Ink", true), Gap(7), total);
             return Card(V(heading, Gap(8), Between(select, open.MarginOf(8, 0, 0, 0)), Gap(7), hint, selection),
-                "Raised", 12, 12, "Line").MarginOf(0, 0, 0, 10);
+                "Raised", 12, 12, "Line");
         }
-        var sections = V(Section(true), Section(false), order);
+        var lists = new AdaptiveGrid(368, gap: 12).AddViews(Section(true), Section(false));
+        var sections = V(lists, Gap(10), order);
         ready = true;
         return sections;
     }

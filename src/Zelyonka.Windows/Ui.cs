@@ -138,6 +138,11 @@ internal static class Ui
         BorderBrush = outline == null ? null : Ink(outline),
         BorderThickness = new Thickness(outline == null ? 0 : 1)
     };
+    internal static Border FormGroup(string title, string icon, params UIElement?[] children)
+    {
+        var heading = H(Icon(icon, 19, "Accent"), Gap(9), Txt(title, 16, "Ink", true));
+        return Card(V(heading, Gap(16)).AddViews(children), "Raised", 14, 16, "Line");
+    }
     internal static TextBlock Txt(string text, double size = 14, string tone = "Ink", bool bold = false, bool wrap = false) => new()
     {
         Text = text,

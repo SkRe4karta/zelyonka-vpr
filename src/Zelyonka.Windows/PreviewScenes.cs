@@ -41,6 +41,14 @@ internal sealed partial class MainWindow
         });
         yield return ("cabinet", true, true, 3, w => w.OpenDemoCabinet());
         yield return ("member", false, true, 3, w => { w.OpenDemoCabinet(); w.OpenMember(w.Data.Servers[0].Id); });
+        yield return ("member-wide", true, true, 3, w => { w.OpenDemoCabinet(); w.OpenMember(w.Data.Servers[0].Id); });
+        yield return ("member-edit", true, false, 3, w =>
+        {
+            w.OpenDemoCabinet();
+            w.OpenMember(w.Data.Servers[0].Id, w.Data.Users.First(u => u.Name == "Алексей"));
+        });
+        yield return ("add-vps", true, false, 3, w => w.Keep(() => w.HostForm(null)));
+        yield return ("tunnel-wide", true, true, 1, w => w.NewWire(Engine.AmneziaWG));
         yield return ("diagnostics", true, true, 3, w => w.OpenDiagnostics(ComponentInfo.Inspect(w.kit, default)));
         yield return ("sources", true, true, 0, w => { w.PreviewSubscription(); w.Go(0); }
         );

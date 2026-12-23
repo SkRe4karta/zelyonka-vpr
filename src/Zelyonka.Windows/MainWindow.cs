@@ -448,14 +448,22 @@ internal sealed partial class MainWindow : Window
             IconButton("back", "Назад · Esc", Back, "Ink", 19).MarginOf(0, 0, 10, 0)),
             subtitle == null ? null : Detail(subtitle).MarginOf(2, 7, 2, 0)).MarginOf(19, 14, 19, 14);
         var heading = new Grid { ClipToBounds = true }.AddViews(new WaveField(region, ribbon: true) { IsHitTestVisible = false }, top);
-        var page = Frame(Scroll(new Border { Child = fields, Padding = new Thickness(22, 16, 22, 17) }), V(heading, Line()),
-            buttons == null ? null : V(Line(), new Border { Child = buttons, Padding = new Thickness(21, 12, 21, 12), Background = Ink("Raised") }));
-        var sheet = new Border
+        FrameworkElement? actions = null;
+        if (buttons != null)
         {
-            Child = page, Background = Ink("Surface"), MaxWidth = 756, BorderBrush = Ink("Line"),
-            BorderThickness = new Thickness(1, 0, 1, 0)
-        };
-        return new Border { Background = Ink("Panel"), Child = sheet };
+            var group = new Border { Child = buttons, HorizontalAlignment = HorizontalAlignment.Right };
+            var bar = new Grid { Background = Ink("Raised") }.AddViews(group.MarginOf(22, 12));
+            bar.SizeChanged += (_, e) =>
+            {
+                double width = Math.Max(0, e.NewSize.Width - 44);
+                group.Width = width < 600 ? width : buttons is Button ? 260 : 480;
+            };
+            actions = V(Line(), bar);
+        }
+        var content = new Border { Child = fields, Padding = new Thickness(22, 16, 22, 17) };
+        var page = Frame(Scroll(content), V(heading, Line()), actions);
+        page.Background = Ink("Surface");
+        return page;
     }
     private static Grid Pair(UIElement a, UIElement b) => Columns(new Border { Child = a, Margin = new Thickness(0, 0, 5, 0) }, new Border { Child = b, Margin = new Thickness(5, 0, 0, 0) });
     private void Save()

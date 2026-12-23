@@ -102,10 +102,8 @@ internal sealed partial class MainWindow
         };
         var top = V(head, session.Busy && settingsIndex is 5 or 6
             ? Detail("Настройки соединения вступят в силу после переподключения.", "Accent").MarginOf(0, 9, 0, 0) : null);
-        var section = Frame(Scroll(inside.MarginOf(22, 14, 22, 22)),
+        return Frame(Scroll(inside.MarginOf(22, 14, 22, 22)),
             V(top.MarginOf(22, 17, 22, 16), Line()));
-        section.MaxWidth = 940;
-        return section;
     }
 
     private FrameworkElement ProtocolSettings(int index)
@@ -397,12 +395,12 @@ internal sealed partial class MainWindow
                 IconButton("settings", "Параметры SSH и адрес", () => Keep(() => HostForm(host)))), Line());
         if (Data.Servers.Count == 0)
             group.AddViews(Note("Нужен Linux x86-64 с systemd. После проверки пароль или ключ SSH сохранится под защитой Windows.", "lock"), Gap(12));
-        group.AddViews(Caption("Установка на сервер"), Row("WireGuard", "Системный интерфейс Linux", () => NewWire(Engine.WireGuard), "wg"), Line(),
-            Row("AmneziaWG 3.1", "Ядро amneziawg-go", () => NewWire(Engine.AmneziaWG), "awg"), Line(),
-            Row("olcRTC", "Яндекс Телемост, Jitsi Meet или WB Stream", () => NewRtc(), "rtc"), Line(),
-            NumericSetting("Таймаут SSH, с", Pref.SshTimeout, 5, 90, n => Pref.SshTimeout = n),
+        group.AddViews(NumericSetting("Таймаут SSH, с", Pref.SshTimeout, 5, 90, n => Pref.SshTimeout = n),
             Gap(8), Note("При смене IP откройте нужный VPS и введите новый адрес. Клиент проверит сохранённый ключ хоста до обновления связанных профилей."));
-        return group;
+        var install = FormGroup("Установка на сервер", "node", Row("WireGuard", "Системный интерфейс Linux", () => NewWire(Engine.WireGuard), "wg"), Line(),
+            Row("AmneziaWG 3.1", "Ядро amneziawg-go", () => NewWire(Engine.AmneziaWG), "awg"), Line(),
+            Row("olcRTC", "Яндекс Телемост, Jitsi Meet или WB Stream", () => NewRtc(), "rtc"));
+        return new AdaptiveGrid(324).AddViews(group, install);
     }
     private FrameworkElement SafetySettings()
     {
