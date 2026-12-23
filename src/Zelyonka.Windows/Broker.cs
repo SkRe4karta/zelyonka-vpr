@@ -137,6 +137,7 @@ internal static class Broker
         var kit = new CoreKit(Path.Combine(AppContext.BaseDirectory, "cores"));
         using var core = kit.OpenVerified(CoreKit.EngineFile(p.Engine));
         using var dll = adapter ? kit.OpenVerified(CoreKit.Wintun) : null;
+        using var tun = p.SeparateTun ? kit.OpenVerified(p.Driver == TunDriver.SingBox ? CoreKit.SingBox : CoreKit.Tun2Proxy) : null;
         using var rtc = p.Engine == Engine.OlcRtc ? kit.OpenVerified(CoreKit.MeetingFile(p)) : null;
         if (p.Rtc?.Guest == true)
             GuestChannel.RequirePair(p, request.GuestWire);
@@ -148,6 +149,12 @@ internal static class Broker
             await report(ConnectionStage.Starting, "Подготовка адресов сервера", null);
             json = await SessionBootstrap.PrepareAsync(json, p.Engine, System.Net.Dns.GetHostAddressesAsync, cancel,
                 fromSubscription: p.SubscriptionId.HasValue);
+        }
+        AlternateTun? capture = null;
+        if (p.SeparateTun && !request.Audit)
+        {
+            capture = new AlternateTun(p, settings, policy, json, TransportHost.NewBridge(settings.LocalPort).Port);
+            json = capture.ProxyConfig;
         }
         await kit.ValidateAsync(p.Engine, json, cancel);
         if (request.Audit)
@@ -212,7 +219,7 @@ internal static class Broker
                     }
                     cancel.ThrowIfCancellationRequested();
                     await report(ConnectionStage.Starting, adapter ? "Настройка адаптера" : "Запуск прокси", null);
-                    await host.StartXray(p, json, settings.LocalPort, cancel);
+                    await host.StartXray(p, json, settings.LocalPort, cancel, capture);
                     guard?.Attach(p.TunnelName);
                     if (adapter && p.Rtc?.Guest == true)
                         host.AuthorizeRejoin(guard != null && GuestChannel.UseRecoveryDns(p, settings) ? tries : 0);
@@ -221,7 +228,11 @@ internal static class Broker
                     uptime.Start();
                     string caption = p.Access switch
                     {
-                        AccessMode.Adapter => "Адаптер активен",
+                        AccessMode.Adapter => p.Driver switch
+                        {
+                            TunDriver.SingBox => "sing-box TUN активен", TunDriver.Tun2Proxy => "tun2proxy активен",
+                            _ => "Адаптер активен"
+                        },
                         AccessMode.SystemProxy => "Прокси Windows включён",
                         _ => "SOCKS5 + HTTP · " + settings.LocalPort
                     };

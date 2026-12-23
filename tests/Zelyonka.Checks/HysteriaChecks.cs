@@ -67,6 +67,39 @@ static partial class Checks
         if (args.Length < 2 || args[0] != "--cores")
             return;
         var kit = new CoreKit(args[1]);
+        foreach (var driver in new[] { TunDriver.SingBox, TunDriver.Tun2Proxy })
+            Check("Separate TUN with Hysteria 2 and a private SOCKS bridge " + driver, () =>
+            {
+                var p = XrayImport.Parse(masked).Profiles.Single();
+                p.Driver = driver;
+                var policy = new RoutingPolicy { Mode = TrafficMode.All };
+                Reject(() => AlternateTun.Check(p, new() { AllowLan = true }, policy));
+                Reject(() => AlternateTun.Check(p, new(), new() { Mode = TrafficMode.Only }));
+                var config = XrayConfig.Build(p, new(), policy);
+                var prepared = SessionBootstrap.PrepareAsync(config, Engine.Xray, (_, _) =>
+                    Task.FromResult(new[] { System.Net.IPAddress.Parse("203.0.113.1") }), CancellationToken.None).GetAwaiter().GetResult();
+                var tun = new AlternateTun(p, new(), policy, prepared, 25101);
+                var inbound = JsonNode.Parse(tun.ProxyConfig)!["inbounds"]![0]!;
+                Expect(inbound["listen"]!.ToString() == "127.0.0.1" &&
+                    inbound["settings"]!["auth"]!.ToString() == "password" && inbound["port"]!.ToString() == "25101");
+                kit.ValidateAsync(Engine.Xray, tun.ProxyConfig, CancellationToken.None).GetAwaiter().GetResult();
+                string capture = tun.SingBoxConfig ?? tun.NativeArgs!;
+                Expect(capture.Contains("203.0.113.1/32") && capture.Contains(tun.Socks.Password) &&
+                    !capture.Contains("synthetic") && !capture.Contains("demo") && !capture.Contains("example.org"));
+                if (driver == TunDriver.SingBox)
+                {
+                    using var verified = kit.OpenVerified(CoreKit.SingBox);
+                    using var process = System.Diagnostics.Process.Start(kit.StartInfo(CoreKit.SingBox, "check", "-c", "stdin"))!;
+                    process.StandardInput.Write(capture);
+                    process.StandardInput.Close();
+                    Expect(process.WaitForExit(10000) && process.ExitCode == 0);
+                }
+                else
+                {
+                    using var verified = kit.OpenVerified(CoreKit.Tun2Proxy);
+                    Expect(capture.Contains("--dns direct") && capture.Contains("--setup"));
+                }
+            });
         Check("Core -test Hysteria 2 Salamander", () =>
             kit.ValidateAsync(Engine.Xray, XrayConfig.Build(XrayImport.Parse(masked).Profiles.Single(), new(), new()),
                 CancellationToken.None).GetAwaiter().GetResult());

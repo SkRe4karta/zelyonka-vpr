@@ -18,6 +18,7 @@ internal sealed class TransportHost : IAsyncDisposable
     private readonly List<Process> children = [];
     private readonly List<FileStream> locks = [];
     private Process? meeting;
+    private NativeTun? nativeTun;
     private readonly MeetingSignals signals = new();
     private Task? observations;
     private int meetingPort;
@@ -25,7 +26,7 @@ internal sealed class TransportHost : IAsyncDisposable
     private readonly CoreKit kit;
     private readonly LabSignals? metrics;
     private readonly List<Task> collectors = [];
-    internal bool Exited => children.Any(p => p.HasExited);
+    internal bool Exited => children.Any(p => p.HasExited) || nativeTun?.Exited == true;
     internal bool MeetingReady => meeting != null && !meeting.HasExited && ListenerOwner.IsReady(meetingPort, meeting.Id);
     internal TransportHost(CoreKit cores, LabSignals? diagnostic = null)
     {
@@ -171,9 +172,11 @@ internal sealed class TransportHost : IAsyncDisposable
         }
     }
 
-    internal async Task StartXray(Profile profile, string json, int port, CancellationToken cancel)
+    internal async Task StartXray(Profile profile, string json, int port, CancellationToken cancel, AlternateTun? capture = null)
     {
         bool adapter = profile.Access == AccessMode.Adapter;
+        if (profile.SeparateTun != (capture != null))
+            throw new ClientException("Для этого режима TUN нужен запуск из главного окна.");
         if (adapter)
         {
             locks.Add(kit.OpenVerified(CoreKit.Wintun));
@@ -182,9 +185,27 @@ internal sealed class TransportHost : IAsyncDisposable
         }
         else
             RequirePort(port);
+        if (capture != null) RequirePort(capture.Socks.Port);
         var child = Start(CoreKit.EngineFile(profile.Engine), "run", "-format", "json", "-config", "stdin:");
         await child.StandardInput.WriteAsync(json.AsMemory(), cancel);
         child.StandardInput.Close();
+        if (capture != null)
+        {
+            proxyPort = capture.Socks.Port;
+            await RequireReady(() => ListenerOwner.IsReady(proxyPort, child.Id), TimeSpan.FromSeconds(15),
+                "Не удалось запустить внутренний SOCKS5 для TUN.", cancel);
+            if (capture.SingBoxConfig is { } config)
+            {
+                var sing = Start(CoreKit.SingBox, "run", "-c", "stdin");
+                await sing.StandardInput.WriteAsync(config.AsMemory(), cancel);
+                sing.StandardInput.Close();
+            }
+            else
+            {
+                locks.Add(kit.OpenVerified(CoreKit.Tun2Proxy));
+                nativeTun = new NativeTun(kit, capture);
+            }
+        }
         await RequireReady(() => adapter ? FindAdapter(profile.TunnelName)?.OperationalStatus == OperationalStatus.Up : ListenerOwner.IsReady(port, child.Id),
             TimeSpan.FromSeconds(30), adapter ? "Не удалось запустить TUN. Проверьте права и Wintun." : "Не удалось создать локальный прокси.", cancel);
         if (!adapter)
@@ -277,6 +298,7 @@ internal sealed class TransportHost : IAsyncDisposable
     {
         try
         {
+            if (nativeTun != null) await nativeTun.DisposeAsync().ConfigureAwait(false);
             foreach (var child in children.AsEnumerable().Reverse())
             {
                 try

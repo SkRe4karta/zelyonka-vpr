@@ -19,12 +19,13 @@ public static class XrayConfig
     {
         if (p.Archived)
             throw new ClientException("Сервер архивирован. Восстановите профиль.");
-        if (!Enum.IsDefined(p.Access) || !Enum.IsDefined(policy.Mode) || !Enum.IsDefined(policy.OnFailure))
+        if (!Enum.IsDefined(p.Access) || !Enum.IsDefined(p.Driver) || !Enum.IsDefined(policy.Mode) || !Enum.IsDefined(policy.OnFailure))
             throw new ClientException("Проверьте режим подключения и защиты.");
         if (p.DomainStrategy is not ("AsIs" or "IPIfNonMatch" or "IPOnDemand") ||
            p.QueryStrategy is not ("UseIP" or "UseIPv4" or "UseIPv6"))
             throw new ClientException("Проверьте стратегию DNS.");
         bool adapter = p.Access == AccessMode.Adapter;
+        AlternateTun.Check(p, settings, policy);
         bool rtc = p.Engine == Engine.OlcRtc;
         bool udpLimited = p.NodeTcpOnly || rtc && p.Rtc?.Udp != true;
         bool tcpDns = udpLimited || p.UseTcpDns;
