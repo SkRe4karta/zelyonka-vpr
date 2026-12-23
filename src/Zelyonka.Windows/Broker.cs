@@ -263,13 +263,28 @@ internal static class Broker
                 try
                 {
                     await using var host = new TransportHost(kit);
+                    System.Net.IPAddress? meetingExit = null;
                     async Task CheckMeeting(bool recovered = false)
                     {
                         if (!telemost) return;
                         bool allowRetry = p.Rtc?.Guest == true ? guard != null : recovered;
-                        await ExitCheck.RequireMeetingAsync(bridge!, cancel, allowRetry);
+                        var observed = await ExitCheck.RequireMeetingAsync(bridge!, cancel, allowRetry);
+                        if (ExitCheck.NeedsTunnelProbe(p, policy))
+                        {
+                            meetingExit = observed;
+                            if (recovered) await CheckAdapter(observed);
+                        }
                         if (!host.MeetingReady)
                             throw new ClientException("Канал olcRTC закрылся во время проверки HTTPS.", allowRetry);
+                    }
+                    async Task CheckAdapter(System.Net.IPAddress expected)
+                    {
+                        var adapterIps = TransportHost.FindAdapter(p.TunnelName)?.GetIPProperties();
+                        var local = adapterIps?.UnicastAddresses.Select(ip => ip.Address)
+                            .FirstOrDefault(ip => ip.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork);
+                        if (local == null || adapterIps!.GetIPv4Properties().Index != TransportHost.RouteIPv4("1.1.1.1"))
+                            throw new ClientException("Маршрут проверки HTTPS не проходит через адаптер Телемоста.");
+                        await ExitCheck.RequireTunnelAsync(local, expected, cancel);
                     }
                     if (p.Engine == Engine.OlcRtc)
                     {
@@ -291,6 +306,11 @@ internal static class Broker
                     await report(ConnectionStage.Starting, adapter ? "Настройка адаптера" : "Запуск прокси", null);
                     await host.StartXray(p, json, settings.LocalPort, cancel, capture);
                     guard?.Attach(p.TunnelName);
+                    if (meetingExit != null)
+                    {
+                        await report(ConnectionStage.Starting, "Проверка HTTPS через адаптер", null);
+                        await CheckAdapter(meetingExit);
+                    }
                     if (adapter && p.Rtc?.Guest == true)
                         host.AuthorizeRejoin(guard != null && GuestChannel.UseRecoveryDns(p, settings) ? tries : 0);
                     // Release WinINet before the process relinquishes the port.

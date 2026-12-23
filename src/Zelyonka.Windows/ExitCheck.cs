@@ -3,18 +3,56 @@ using System.Net.Sockets;
 
 namespace Zelyonka.Windows;
 
-// Only an explicit lab baseline/adapter test may use a null bridge.
+// Application probes without a bridge must be bound to the active TUN.
 // Never fall back to the system proxy or record a trace response in logs.
 internal static class ExitCheck
 {
     internal static bool NeedsProbe(Profile p) =>
         p is { Engine: Engine.OlcRtc, Rtc.Service: ServiceKind.Telemost };
 
-    internal static async Task RequireMeetingAsync(LocalBridge bridge, CancellationToken ct, bool allowRetry = false)
+    internal static bool NeedsTunnelProbe(Profile p, RoutingPolicy rules) =>
+        p.TelemostVp8 && p.Access == AccessMode.Adapter && rules.OnFailure != FailPolicy.Off &&
+        rules.Mode == TrafficMode.All && !rules.HasLists && !rules.Items.Any(rule => rule.Enabled);
+
+    internal static async Task RequireTunnelAsync(IPAddress local, IPAddress expected, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        using var sockets = new SocketsHttpHandler
+        {
+            UseCookies = false, AllowAutoRedirect = false, UseProxy = false,
+            ConnectCallback = async (ctx, token) =>
+            {
+                if (ctx.DnsEndPoint is not { Host: "1.1.1.1", Port: 443 })
+                    throw new InvalidDataException();
+                var socket = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+                try
+                {
+                    socket.Bind(new IPEndPoint(local, 0));
+                    await socket.ConnectAsync(IPAddress.Parse("1.1.1.1"), 443, token);
+                    return new NetworkStream(socket, ownsSocket: true);
+                }
+                catch { socket.Dispose(); throw; }
+            }
+        };
+        using var http = new HttpClient(sockets) { Timeout = TimeSpan.FromSeconds(15), MaxResponseContentBufferSize = 8192 };
+        try
+        {
+            var observed = Parse(await http.GetStringAsync("https://1.1.1.1/cdn-cgi/trace", ct));
+            if (!observed.Equals(expected))
+                throw new ClientException("Внешний IP адаптера отличается от проверенного адреса Телемоста.");
+        }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or IOException or InvalidDataException)
+        {
+            ct.ThrowIfCancellationRequested();
+            throw new ClientException("Телемост ответил, но HTTPS через адаптер не работает. Проверьте нагрузку и подключитесь снова.");
+        }
+    }
+
+    internal static async Task<IPAddress> RequireMeetingAsync(LocalBridge bridge, CancellationToken ct, bool allowRetry = false)
     {
         ArgumentNullException.ThrowIfNull(bridge);
         ct.ThrowIfCancellationRequested();
-        try { _ = await ReadAsync(bridge, ct); }
+        try { return await ReadAsync(bridge, ct); }
         catch (Exception e) when (e is HttpRequestException or OperationCanceledException or IOException or InvalidDataException)
         {
             ct.ThrowIfCancellationRequested();
