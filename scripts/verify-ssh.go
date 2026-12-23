@@ -31,8 +31,8 @@ type fixture struct {
 	Fingerprint, Password, Key string
 }
 type record struct {
-	owner, digest, kind, port string
-	running                   bool
+	owner, digest, kind, port, image string
+	running                          bool
 }
 type sandbox struct {
 	mu    sync.Mutex
@@ -156,7 +156,8 @@ func (s *sandbox) reply(in io.Reader, message string) (string, uint32) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	item, exists := s.units[id]
-	if len(args) == 3 || len(args) == 6 {
+	provision := args[1] == "wg" || args[1] == "awg" || args[1] == "rtc"
+	if provision && (len(args) == 3 || len(args) == 6) {
 		if exists {
 			return "", 14
 		}
@@ -175,10 +176,13 @@ func (s *sandbox) reply(in io.Reader, message string) (string, uint32) {
 		}
 		return "platform=debian 12\nforward=0\nroute=10.16.0.0/24\npackages=\npanel=yes\nzv=checked\n", 0
 	}
-	if len(args) != 5 {
+	if len(args) < 5 {
 		return "", 25
 	}
-	if args[1] == "wg" || args[1] == "awg" || args[1] == "rtc" {
+	if provision {
+		if len(args) != 5 {
+			return "", 25
+		}
 		if exists {
 			return "", 14
 		}
@@ -206,7 +210,13 @@ func (s *sandbox) reply(in io.Reader, message string) (string, uint32) {
 				} else {
 					item.digest = hash(content)
 				}
-			case "network", "unit", "apply.py", "engine":
+			case "engine":
+				h := sha256.New()
+				if _, err := io.Copy(h, r); err != nil {
+					return "", 22
+				}
+				item.image = hex.EncodeToString(h.Sum(nil))
+			case "network", "unit", "apply.py":
 			default:
 				return "", 22
 			}
@@ -224,6 +234,27 @@ func (s *sandbox) reply(in io.Reader, message string) (string, uint32) {
 	}
 	if item.digest != args[4] && item.digest != args[3] {
 		return "", 30
+	}
+	// Match the production management contract, including its trusted image.
+	// A six-argument wire status is distinct from a guest pre-flight.
+	switch {
+	case args[2] == "stop":
+		if len(args) != 5 {
+			return "", 25
+		}
+	case item.kind == "rtc":
+		if len(args) < 7 || (args[5] != "rtc" && args[5] != "guest") || args[6] != item.image {
+			return "", 22
+		}
+		want := 7
+		if args[5] == "guest" && args[2] == "status" {
+			want = 9
+		}
+		if len(args) != want {
+			return "", 25
+		}
+	case len(args) != 6 || args[5] != "wire":
+		return "", 25
 	}
 	switch args[2] {
 	case "status":

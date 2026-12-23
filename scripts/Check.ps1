@@ -35,7 +35,7 @@ try {
         if ($Loopback) {
             dotnet "$repo/tests/Zelyonka.Checks/bin/$Configuration/net10.0-windows/Zelyonka.Checks.dll" --hy2-loopback (Join-Path $repo 'artifacts/cores')
             $fixture = Join-Path $repo 'artifacts/zv-ssh.exe'
-            if ((Get-FileHash -LiteralPath $fixture).Hash -ne '4894987F6ABA6179FAD40858ABBAE084FE2FB93C93029BADB0F457F3CB207DCB') {
+            if ((Get-FileHash -LiteralPath $fixture).Hash -ne 'C4E97B2C49F304163E1F77CC501B42A3DD655A6608955C642B8D0A78D5F8A37E') {
                 throw 'Unexpected SSH test fixture. Build with the pinned Go toolchain.'
             }
             dotnet "$repo/tests/Zelyonka.Checks/bin/$Configuration/net10.0-windows/Zelyonka.Checks.dll" --ssh (Join-Path $repo 'artifacts/cores') $fixture
