@@ -28,6 +28,17 @@ current=$(digest)
 if [ -f "$folder/transition" ] && [ "$action" != restart ]; then exit 31; fi
 case "$action" in
     status) ;;
+    members)
+        /usr/bin/python3 -I -c 'import fcntl, http.client, ipaddress, json, tempfile' >/dev/null 2>&1 || exit 38
+        tmp=$(mktemp "$folder/helper.XXXXXXXX")
+        trap 'if [ -f "$tmp" ]; then unlink "$tmp"; fi' EXIT
+        cat > "$tmp" <<'ZV_MEMBERS'
+@MEMBERS@
+ZV_MEMBERS
+        printf '%s  %s\n' "$7" "$tmp" | sha256sum -c - >/dev/null || exit 22
+        /usr/bin/python3 -I "$tmp" "$unit" "$owner" "$6" "$8"
+        exit 0
+        ;;
     guest-path)
         # A public exit IP alone cannot distinguish a desktop relay. Compare
         # the managed peer's endpoint with the live Linux process's UDP socket.

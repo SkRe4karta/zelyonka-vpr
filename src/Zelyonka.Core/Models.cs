@@ -48,6 +48,7 @@ public sealed class ClientState
 {
     public int Version { get; set; } = 1;
     public List<Profile> Profiles { get; set; } = [];
+    public List<AccessUser> Users { get; set; } = [];
     public List<Subscription> Subscriptions { get; set; } = [];
     public List<Server> Servers { get; set; } = [];
     public RoutingPolicy Rules { get; set; } = new();

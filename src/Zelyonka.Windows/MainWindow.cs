@@ -354,11 +354,15 @@ internal sealed partial class MainWindow : Window
             title.Children.Add(demoButton.MarginOf(7));
         }
         title.Margin = new Thickness(Wide ? 21 : 15, 0, 0, 0);
+        var cabinet = Btn(Wide ? H(Icon("node", 15, "Accent"), Gap(7), Txt("Кабинет VPS", 12, "Accent", true)) :
+            Icon("node", 16, "Accent"), OpenCabinet, "ghost", "Кабинет VPS");
+        cabinet.MinHeight = 31;
+        cabinet.Padding = new Thickness(7, 4, 7, 4);
         var expand = Btn(H(Icon("panel", 14, "Accent"), Gap(6), Txt(Wide ? "Компактно" : "Развернуть", 11.8, "Accent", true)),
             ToggleWindow, "selected", "Размер окна · Ctrl+M");
         expand.MinHeight = 31;
         expand.Padding = new Thickness(8, 5, 8, 5);
-        var controls = H(expand, Gap(7), IconButton("min", "Свернуть", () => WindowState = WindowState.Minimized, size: 15),
+        var controls = H(cabinet, Gap(4), expand, Gap(7), IconButton("min", "Свернуть", () => WindowState = WindowState.Minimized, size: 15),
             IconButton(WindowState == WindowState.Maximized ? "restore" : "max", "Изменить размер", Maximize, size: 14),
             IconButton("cross", !demo && Pref.TrayOnClose ? "Скрыть в трей" : "Закрыть", Close, size: 15)).MarginOf(0, 0, 9, 0);
         var brand = new Viewbox
@@ -440,6 +444,8 @@ internal sealed partial class MainWindow : Window
     {
         var updated = Data.Copy(Data);
         edit(updated);
+        if (updated.Users.Any(u => !updated.Profiles.Any(p => p.Id == u.Parent && p.Managed)))
+            throw new ClientException("Нельзя удалить профиль с ключами пользователей VPS.");
         vault?.Save(updated);
         Data = updated;
     }

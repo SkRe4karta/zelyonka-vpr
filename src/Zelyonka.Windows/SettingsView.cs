@@ -14,7 +14,7 @@ internal sealed partial class MainWindow
         ("AmneziaWG 3.1","awg","awg амнезия jc jmin jmax headerprotectionkey mtu keepalive интерфейс"),
         ("Правила","routes","маршрутизация защита выборочная исключения приложение exe домен сеть ip cidr приоритет блокировать split tunnel kill switch"),
         ("DNS и сеть","globe","адаптер wintun tun прокси ipv6 порт socks5 http доступ локальная сеть lan"),
-        ("VPS и SSH","node","впс сервер пароль логин ключ хост смена адреса порт отпечаток установка linux"),
+        ("VPS и SSH","node","впс кабинет пользователи доступ лимит трафик срок сервер пароль логин ключ хост смена адреса порт отпечаток установка linux"),
         ("Безопасность","lock","архив защита обрыв dpapi резервная копия восстановление скрыть адреса"),
         ("Приложение","monitor","тема светлая темная трей окно уведомления горячие клавиши запуск переподключение"),
         ("Ядра и журнал","code","версии проверка sha256 безопасность журнал логи события компоненты диагностика")
@@ -379,7 +379,8 @@ internal sealed partial class MainWindow
     {
         var group = V(ActionButton("Добавить VPS", () => Keep(() => HostForm(null)), "plus"), Gap(10));
         foreach (var host in Data.Servers)
-            group.AddViews(Row(host.Name, HostSummary(host) + (host.LastPlatform != "" ? "\n" + host.LastPlatform : ""), () => Keep(() => HostForm(host)), "node"), Line());
+            group.AddViews(Between(Row(host.Name, "Кабинет VPS · " + HostSummary(host), () => ShowCabinet(host.Id), "node"),
+                IconButton("settings", "Параметры SSH и адрес", () => Keep(() => HostForm(host)))), Line());
         if (Data.Servers.Count == 0)
             group.AddViews(Note("Можно использовать чистый или уже работающий сервер. Нужен Linux x86-64 с systemd. Пароль SSH не сохраняется.", "lock"), Gap(12));
         group.AddViews(Caption("Установка на сервер"), Row("WireGuard", "Системный интерфейс Linux", () => NewWire(Engine.WireGuard), "wg"), Line(),

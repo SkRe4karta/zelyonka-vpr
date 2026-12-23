@@ -391,6 +391,24 @@ internal sealed partial class MainWindow
             withIssue.Contains("0x80320002") && !withIssue.Contains("SENSITIVE_EXAMPLE"));
         app.OpenDiagnostics(coreStates);
         Click("Готово");
+        app.OpenDemoCabinet();
+        Click("Добавить");
+        Find<TextBox>(v => AutomationProperties.GetName(v) == "Имя пользователя").Text = "Alice";
+        Find<ComboBox>(v => AutomationProperties.GetName(v) == "Протокол").SelectedIndex = 1;
+        Find<TextBox>(v => AutomationProperties.GetName(v) == "Лимит, ГиБ").Text = "1,5";
+        Click("Создать пользователя");
+        var issued = app.Data.Users.Single(u => u.Name == "Alice");
+        var parent = app.Data.Profiles.Single(p => p.Id == issued.Parent);
+        Expect("cabinet issues a distinct limited AmneziaWG key", parent.Engine == Engine.AmneziaWG &&
+            issued.Limit == GiB + GiB / 2 && issued.Slot == 4 && issued.Applied &&
+            !issued.Configuration(parent).Contains(WireConfig.Parse(parent.Payload).Interface["PrivateKey"]));
+        Click("Alice");
+        Click("Выдать конфигурацию");
+        Click("Закрыть");
+        Find<CheckBox>(v => AutomationProperties.GetName(v) == "Разрешить доступ").IsChecked = false;
+        Click("Сохранить доступ");
+        Expect("cabinet disables a single account without SSH in demo",
+            !app.Data.Users.Single(u => u.Id == issued.Id).Enabled && app.operation == null);
         app.CleanUp();
         // Exercise WPF's actual window lifecycle in an isolated demo. No tray,
         // clipboard, network, proxy recovery or access to a user's vault.

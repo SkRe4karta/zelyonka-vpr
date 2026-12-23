@@ -70,7 +70,6 @@ if [ "$kind" != rtc ]; then
     fi
     if [ "$kind" = awg ]; then
         test -c /dev/net/tun || exit 20
-        need python3 python3-minimal
     else
         need wg wireguard-tools
     fi
@@ -78,6 +77,9 @@ elif [ "$port" -ne 0 ]; then
     command -v ss >/dev/null || exit 17
     used=$(ss -H -ltn "sport = :$port") || exit 17
     test -z "$used" || conflict -ltn
+fi
+if ! /usr/bin/python3 -I -c 'import fcntl, http.client, ipaddress, json, tempfile' >/dev/null 2>&1; then
+    missing="$missing python3"
 fi
 printf 'packages=%s\n' "$missing"
 if command -v ufw >/dev/null && ufw status 2>/dev/null | grep -q '^Status: active'; then echo 'firewall=ufw'; fi

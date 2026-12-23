@@ -5,7 +5,7 @@ namespace Zelyonka.Windows;
 internal sealed partial class MainWindow
 {
     private void NewWire(Engine engine) => Keep(() => WireDeployForm(engine));
-    private FrameworkElement WireDeployForm(Engine engine)
+    private FrameworkElement WireDeployForm(Engine engine, Server? host = null)
     {
         bool awg = engine == Engine.AmneziaWG;
         var name = Box(awg ? "AmneziaWG 3.1" : "WireGuard");
@@ -40,9 +40,10 @@ internal sealed partial class MainWindow
                 AwgExtras = extra.Text
             };
             _ = ProvisionPlan.Prepare(new Server { Address = "192.0.2.1" }, choice);
-            ChooseServer(choice);
+            if (host == null) ChooseServer(choice);
+            else Keep(() => HostForm(host, choice));
         }
-        return Editor(awg ? "Установить AmneziaWG" : "Установить WireGuard", form, ActionButton("Выбрать VPS", () => Safe(Continue), "next"),
+        return Editor(awg ? "Установить AmneziaWG" : "Установить WireGuard", form, ActionButton(host == null ? "Выбрать VPS" : "Далее  ·  SSH", () => Safe(Continue), "next"),
             "Установка на Linux x86-64 с systemd. Для каждого профиля создаётся отдельная служба.");
     }
     private void ChooseServer(DeployChoice choice)
@@ -73,6 +74,8 @@ internal sealed partial class MainWindow
             throw new ClientException("Служба не привязана к этому профилю.");
         if (action == HostAction.ReplaceMeeting && (p.PendingInstall || p.PendingMeeting != null))
             throw new ClientException("Проверьте статус службы перед сменой встречи.");
+        if (action == HostAction.ReplaceMeeting && Data.Users.Any(u => u.Parent == p.Id && u.Room == p.Rtc?.Room))
+            throw new ClientException("Эта комната уже отведена пользователям VPS.");
         var host = Data.Servers.SingleOrDefault(x => x.Id == p.ServerId) ?? throw new ClientException("Не найден выбранный VPS.");
         Keep(() => HostForm(host, null, p, action));
     }

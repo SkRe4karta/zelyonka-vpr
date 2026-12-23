@@ -54,7 +54,7 @@ test ! -L /etc/zelyonka-vpr && test ! -e "$dest" && test ! -L "$dest" || exit 14
 test ! -e "$service" && test ! -L "$service" && test ! -e "/sys/class/net/$unit" || exit 14
 [ "$(systemctl show -p LoadState --value "$unit.service" 2>/dev/null || true)" = not-found ] || exit 14
 if [ "$#" -gt 0 ]; then
-    for pkg do case "$pkg" in iptables|wireguard-tools|python3-minimal) ;; *) exit 16 ;; esac; done
+    for pkg do case "$pkg" in iptables|wireguard-tools|python3-minimal|python3) ;; *) exit 16 ;; esac; done
     export DEBIAN_FRONTEND=noninteractive
     apt-get -q update >/dev/null 2>&1 || exit 23
     apt-get -q -y --no-install-recommends --no-remove --no-upgrade install "$@" >/dev/null 2>&1 || exit 23

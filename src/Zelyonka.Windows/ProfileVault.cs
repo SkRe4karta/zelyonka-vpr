@@ -7,6 +7,18 @@ internal sealed class ProfileVault(string folder)
 {
     internal static readonly string Root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "zelyonka-vpr");
     internal bool IsLab { get; private init; }
+    internal static ProfileVault SingleStand()
+    {
+        var root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "zelyonka-vpr-lab");
+        string[] candidates = Directory.Exists(root) ? Directory.GetDirectories(root).Where(dir =>
+            File.Exists(Path.Combine(dir, "state.vprdata")) &&
+            (File.GetAttributes(dir) & FileAttributes.ReparsePoint) == 0 &&
+            System.Net.IPAddress.TryParse(Path.GetFileName(dir), out var ip) && ip.ToString() == Path.GetFileName(dir))
+            .Take(2).ToArray() : [];
+        if (candidates.Length != 1)
+            throw new ClientException("Нужен один настроенный стенд. Выберите его через --lab с адресом VPS.");
+        return Lab(Path.GetFileName(candidates[0]));
+    }
     internal static ProfileVault Lab(string address)
     {
         if (!System.Net.IPAddress.TryParse(address, out var ip) || ip.ToString() != address ||

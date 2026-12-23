@@ -48,15 +48,16 @@ public partial class App : Application
                 }
                 return;
             }
-            if (e.Args is ["--demo"])
+            if (e.Args is ["--demo"] or ["--demo-vps"])
             {
                 var demo = Preview.Demo();
                 MainWindow = demo;
                 DispatcherUnhandledException += HandleError;
                 demo.Show();
+                if (e.Args[0] == "--demo-vps") demo.OpenDemoCabinet();
                 return;
             }
-            bool lab = e.Args is ["--lab", _];
+            bool lab = e.Args is ["--lab", _] or ["--stand"];
             if (e.Args.FirstOrDefault() == "--lab" && !lab)
                 throw new ClientException("Укажите IPv4-адрес стенда.");
             mutex = new Mutex(true, @"Local\zelyonka-vpr-" + Suffix, out ownsMutex);
@@ -73,7 +74,8 @@ public partial class App : Application
                 Shutdown(0);
                 return;
             }
-            var store = lab ? ProfileVault.Lab(e.Args[1]) : new ProfileVault(ProfileVault.Root);
+            var store = e.Args is ["--stand"] ? ProfileVault.SingleStand() :
+                lab ? ProfileVault.Lab(e.Args[1]) : new ProfileVault(ProfileVault.Root);
             ClientState state;
             try
             {

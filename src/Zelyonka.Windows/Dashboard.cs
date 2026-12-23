@@ -303,6 +303,7 @@ internal sealed partial class MainWindow
     private readonly string[] profileSearch = ["", "", ""];
     private readonly bool[] favoritesOnly = new bool[3];
     private Guid? filterSource;
+    private int wireFilter;
     private FrameworkElement ProfileList(int index, bool compact = false)
     {
         var all = Data.Profiles.Where(p => p.Tab == index && !p.Archived).OrderByDescending(x => Pref.ShowFavoritesFirst && x.Favorite).ToList();
@@ -376,6 +377,18 @@ internal sealed partial class MainWindow
                 top.AddViews(sources.MarginOf(0, 7, 0, 0));
             }
         }
+        if (index == 1)
+        {
+            if (all.Select(p => p.Engine).Distinct().Count() == 2)
+            {
+                var mode = new Border();
+                void Rebuild() => mode.Child = Segments(["Все", "WireGuard", "AmneziaWG 3.1"], wireFilter,
+                    i => { wireFilter = i; page = 0; Rebuild(); Filter(profileSearch[1]); });
+                Rebuild();
+                top.AddViews(mode.MarginOf(0, 8, 0, 0));
+            }
+            else wireFilter = 0;
+        }
         top.AddViews(pager);
         void Filter(string query, bool scrollToSelected = false)
         {
@@ -409,6 +422,7 @@ internal sealed partial class MainWindow
                 return;
             }
             var matches = all.Where(p => (index != 0 || filterSource == null || (p.SubscriptionId ?? Guid.Empty) == filterSource) &&
+                (index != 1 || wireFilter == 0 || p.Engine == (wireFilter == 1 ? Engine.WireGuard : Engine.AmneziaWG)) &&
                 (!favoritesOnly[index] || p.Favorite) &&
                 (query.Length == 0 || Friendly(p).Contains(query, StringComparison.OrdinalIgnoreCase) ||
                 Summary(p).Contains(query, StringComparison.OrdinalIgnoreCase))).ToList();

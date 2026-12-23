@@ -1,0 +1,358 @@
+using System.Globalization;
+using System.Windows.Automation;
+
+namespace Zelyonka.Windows;
+
+internal sealed partial class MainWindow
+{
+    private const long GiB = 1L << 30;
+
+    private static string AccessName(Engine engine) => engine switch
+    {
+        Engine.WireGuard => "WireGuard",
+        Engine.AmneziaWG => "AmneziaWG 3.1",
+        _ => "olcRTC · Телемост"
+    };
+
+    private static string AccessIcon(Engine engine) =>
+        engine == Engine.WireGuard ? "wg" : engine == Engine.AmneziaWG ? "awg" : "rtc";
+
+    private static string Volume(decimal bytes) => bytes switch
+    {
+        >= GiB => $"{bytes / GiB:0.##} ГиБ",
+        >= 1048576 => $"{bytes / 1048576:0.##} МиБ",
+        >= 1024 => $"{bytes / 1024:0.##} КиБ",
+        _ => $"{bytes} Б"
+    };
+
+    private static string UsageText(AccessUser u) =>
+        Volume(u.Used) + (u.Limit == 0 ? " · без лимита" : " из " + Volume(u.Limit));
+
+    private static string Until(AccessUser u) => u.Expires == 0 ? "" :
+        DateTimeOffset.FromUnixTimeSeconds(u.Expires - 1).LocalDateTime.ToString("dd.MM.yyyy");
+
+    private Profile[] Services(Guid serverId) => Data.Profiles.Where(p =>
+        p.ServerId == serverId && AccessUser.Supports(p)).OrderBy(p => p.Engine).ToArray();
+
+    private void OpenCabinet()
+    {
+        if (Previewing) { OpenDemoCabinet(); return; }
+        OpenSettings(7);
+        if (Data.Servers.Count == 1) ShowCabinet(Data.Servers[0].Id);
+    }
+
+    internal void OpenDemoCabinet()
+    {
+        if (!Previewing) return;
+        var host = Data.Servers.First();
+        if (Data.Users.Count == 0)
+        {
+            foreach (var old in Data.Profiles.Where(p => p.ServerId == host.Id)) old.Managed = false;
+            foreach (var engine in new[] { Engine.WireGuard, Engine.AmneziaWG, Engine.OlcRtc })
+            {
+                bool awg = engine == Engine.AmneziaWG;
+                var profile = ProvisionPlan.Prepare(host, new DeployChoice
+                {
+                    Engine = engine, Name = AccessName(engine), Port = awg ? 51821 : 51820,
+                    Subnet = awg ? "10.78.0.0/24" : "10.77.0.0/24",
+                    Meeting = new RtcOptions { Room = "demo-owner", Key = RtcConfig.NewKey() }
+                }).Profile;
+                ManagedService.Reconcile(profile, new(true, profile.ServiceDigest));
+                Data.Profiles.Add(profile);
+                var u = AccessUser.Issue(profile, engine switch
+                {
+                    Engine.WireGuard => "Алексей", Engine.AmneziaWG => "Мария", _ => "Гостевой доступ"
+                }, "demo-members");
+                u.Used = engine == Engine.WireGuard ? 12 * GiB : awg ? 37 * GiB : GiB / 4;
+                u.Limit = engine == Engine.WireGuard ? 50 * GiB : awg ? 40 * GiB : 5 * GiB;
+                u.Enabled = profile.Rtc == null;
+                u.Expires = new DateTimeOffset(DateTime.Today.AddDays(awg ? 7 : 31)).ToUnixTimeSeconds();
+                DemoApply(u, profile);
+                Data.Users.Add(u);
+            }
+        }
+        OpenSettings(7);
+        ShowCabinet(host.Id);
+    }
+
+    private void DemoApply(AccessUser u, Profile p)
+    {
+        if (u.Pending && p.Rtc == null)
+            u.Slot = Enumerable.Range(3, 252).First(i => !Data.Users.Any(x => x.Parent == p.Id && x.Slot == i));
+        u.Pending = false;
+        u.Applied = u.Allowed;
+        u.Checked = DateTimeOffset.Now;
+    }
+
+    private void ShowCabinet(Guid serverId)
+    {
+        int section = Services(serverId).Length == 0 ? 1 : 0;
+        string search = "";
+        Push(() =>
+        {
+            var host = Data.Servers.Single(s => s.Id == serverId);
+            var profiles = Services(serverId);
+            var members = Data.Users.Where(u => profiles.Any(p => p.Id == u.Parent)).ToArray();
+            var info = Between(V(Txt(host.Name, 18, "Ink", true), Gap(4),
+                Detail(Previewing ? "Демонстрационные данные" : HostSummary(host))),
+                H(IconButton("settings", "Адрес и вход по SSH", () => Keep(() => HostForm(host))),
+                    section == 0 ? null : IconButton("refresh", "Обновить трафик по SSH", () => MemberRequest(host, profiles, null), "Accent")),
+                Card(Icon("node", 22, "Accent"), "Tint", 10, 11).MarginOf(0, 0, 12, 0));
+            var bodyView = V(info, Gap(15),
+                Segments(["Пользователи", "Протоколы"], section, i => { section = i; RenderBody(); }), Gap(14));
+            if (section == 1)
+            {
+                foreach (var engine in new[] { Engine.WireGuard, Engine.AmneziaWG, Engine.OlcRtc })
+                {
+                    void Deploy()
+                    {
+                        if (engine == Engine.OlcRtc) Keep(() => MeetingForm(null, false, cabinetHost: host));
+                        else Keep(() => WireDeployForm(engine, host));
+                    }
+                    var rows = V(Between(H(Icon(AccessIcon(engine), 19, "Accent"), Gap(10), Txt(AccessName(engine), 15, "Ink", true)),
+                        IconButton("plus", "Установить ещё одну службу", Deploy, "Accent")));
+                    var group = Data.Profiles.Where(p => p.ServerId == serverId && p.Managed && p.Engine == engine &&
+                        !p.Archived && (p.Rtc == null || p.Rtc is { Guest: false, Service: ServiceKind.Telemost })).ToArray();
+                    foreach (var p in group)
+                    {
+                        string detail = p.PendingInstall || p.PendingMeeting != null ? "Требуется сверка по SSH" :
+                            (p.Rtc == null ? $"UDP {p.Port} · {p.Network}" : "Отдельная встреча Яндекс Телемоста");
+                        rows.AddViews(Gap(5), Line(), Row(p.Title, detail, () => EditProfile(p), style: "bare"));
+                    }
+                    if (group.Length == 0) rows.AddViews(Gap(7), ActionButton("Установить по SSH", Deploy, "plus", "line"));
+                    bodyView.AddViews(Card(rows, "Soft", 12, 12), Gap(10));
+                }
+                bodyView.AddViews(Note("Каждая служба устанавливается отдельно. Проверка VPS и подтверждение изменений выполняются перед установкой.", "lock"));
+                return Editor("Кабинет VPS", bodyView);
+            }
+            if (profiles.Length == 0)
+            {
+                bodyView.AddViews(Note("Сначала установите протокол или завершите проверку службы по SSH."),
+                    Gap(12), ActionButton("К протоколам", () => { section = 1; RenderBody(); }, "next"));
+                return Editor("Кабинет VPS", bodyView);
+            }
+            var stamp = members.Min(u => u.Checked);
+            var summary = V(Txt(members.Length + " всего   ·   " +
+                    members.Count(u => u.Allowed && u.Applied) + " с доступом", 14, "Ink", true),
+                Gap(4), Detail(stamp == null ? "Обновите данные по SSH" : $"Данные от {stamp.Value.LocalDateTime:dd.MM HH:mm}"));
+            bodyView.AddViews(Between(summary, Badge(Volume(members.Sum(u => (decimal)u.Used)) + " трафика")), Gap(13));
+            var list = V();
+            void Draw()
+            {
+                list.Children.Clear();
+                foreach (var u in members.Where(u => u.Name.Contains(search.Trim(), StringComparison.OrdinalIgnoreCase))
+                    .OrderByDescending(u => u.Pending).ThenBy(u => u.Name))
+                {
+                    var p = profiles.Single(v => v.Id == u.Parent);
+                    var tone = u.Allowed && u.Applied ? "Accent" : u.Expired || u.Over ? "Danger" : "Muted";
+                    var row = V(Between(Txt(u.Name, 15, "Ink", true), Badge(u.Status, tone, tone == "Accent" ? "Tint" : "Soft"),
+                            Icon(AccessIcon(p.Engine), 17, "Accent").MarginOf(0, 0, 9, 0)), Gap(6),
+                        Between(Detail(AccessName(p.Engine)), Txt(u.Expires == 0 ? "Бессрочно" : "По " + Until(u), 12, "Muted")),
+                        Gap(6), Between(Detail(UsageText(u)), Icon("next", 13, "Muted")));
+                    if (u.Limit > 0)
+                        row.AddViews(Gap(6), new ProgressBar
+                        {
+                            Height = 4, Background = Ink("Line"), Maximum = 1,
+                            Value = Math.Min(1, (double)u.Used / u.Limit), BorderThickness = new Thickness(0),
+                            Foreground = Ink(u.Used >= 0.9 * u.Limit ? "Warn" : "Solid")
+                        });
+                    var button = Btn(row, () => OpenMember(serverId, u), "line");
+                    button.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+                    button.Padding = new Thickness(14, 10, 14, 11);
+                    AutomationProperties.SetName(button, u.Name);
+                    list.AddViews(button, Gap(9));
+                }
+                if (list.Children.Count == 0) list.AddViews(Note(members.Length == 0 ?
+                    "Здесь появятся выданные ключи. Для загрузки пользователей с VPS нажмите «Обновить»." : "Никого не найдено."));
+            }
+            if (members.Length > 5)
+            {
+                var query = Box(search, 64);
+                query.TextChanged += (_, _) => { search = query.Text; Draw(); };
+                bodyView.AddViews(Field("Поиск по имени", query));
+            }
+            Draw();
+            bodyView.AddViews(list);
+            return Editor("Кабинет VPS", bodyView, Pair(
+                ActionButton("Обновить", () => MemberRequest(host, profiles, null), "refresh", "soft"),
+                ActionButton("Добавить", () => OpenMember(serverId), "plus")));
+        });
+    }
+
+    internal void OpenMember(Guid serverId, AccessUser? current = null) => Keep(() =>
+    {
+        var host = Data.Servers.Single(s => s.Id == serverId);
+        var profiles = Services(serverId);
+        var name = Box(current?.Name ?? "", 64);
+        var choose = Select(current == null ? 0 : Array.FindIndex(profiles, p => p.Id == current.Parent),
+            profiles.Select(p => AccessName(p.Engine) + (profiles.Count(q => q.Engine == p.Engine) > 1 ? " · " + p.Title : "")).ToArray());
+        choose.IsEnabled = current == null;
+        var limit = Box(current == null || current.Limit == 0 ? "" : ((decimal)current.Limit / GiB).ToString("0.############"), 20);
+        var until = Box(current == null ? "" : Until(current), 10);
+        var enabled = Switch("Разрешить доступ", current?.Enabled ?? true);
+        var room = Box("", 1024);
+        var roomView = Field("Встреча для пользователей", ProtectedImport(room),
+            "Создайте отдельную встречу Телемоста и вставьте ссылку или ID. Комната владельца останется без изменений.");
+        var help = Detail("");
+        Profile Selected() => profiles[choose.SelectedIndex];
+        string? MembersRoom() => Data.Users.FirstOrDefault(u => u.Parent == Selected().Id && !u.Pending)?.Room;
+        void ShowOptions()
+        {
+            if (choose.SelectedIndex < 0) return;
+            bool rtc = Selected().Rtc != null;
+            roomView.Visibility = rtc && MembersRoom() == null && current == null ? Visibility.Visible : Visibility.Collapsed;
+            help.Text = rtc ?
+                "olcRTC учитывает байты завершённых потоков. Лимит может быть превышен до их завершения. Изменение набора ключей переподключит участников пользовательской встречи." :
+                "Каждому ключу назначается отдельный адрес. Расход включает приём и передачу. Проверка лимита выполняется на VPS каждые 5 секунд.";
+        }
+        choose.SelectionChanged += (_, _) => ShowOptions();
+        ShowOptions();
+        var fields = V();
+        if (current != null)
+        {
+            fields.AddViews(Card(V(Between(Txt(UsageText(current), 15, "Ink", true), Badge(current.Status)),
+                Gap(6), Detail(current.Checked == null ? "Повторите отправку или обновите список по SSH." :
+                    $"Последняя сверка {current.Checked.Value.LocalDateTime:dd.MM.yyyy HH:mm}"))), Gap(12));
+            if (current.Secret.Length == 0)
+                fields.AddViews(Note("Ключ выдан на другом компьютере. На этом устройстве можно управлять доступом."), Gap(10));
+            else if (!current.Pending && current.Allowed && current.Applied)
+                fields.AddViews(ActionButton("Выдать конфигурацию", () => ShowAccessKey(Selected(), current), "file", "soft"), Gap(12));
+        }
+        fields.AddViews(Field("Имя пользователя", name), Field("Протокол", choose, current == null ? null :
+                "Для другого протокола выдайте новый ключ."), roomView,
+            Pair(Field("Лимит, ГиБ", limit, "Пусто — без лимита."),
+                Field("Действует по", until, "ДД.ММ.ГГГГ или пусто.")),
+            enabled, Gap(11), help);
+        void Submit()
+        {
+            decimal cap = 0;
+            if (limit.Text.Trim() != "" && (!decimal.TryParse(limit.Text.Trim().Replace(',', '.'),
+                NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out cap) || cap <= 0 ||
+                cap > 8_000_000_000 || cap * GiB < 1))
+                throw new ClientException("Введите положительное число ГиБ или оставьте поле пустым.");
+            long expires = 0;
+            if (until.Text.Trim() != "")
+            {
+                if (!DateTime.TryParseExact(until.Text.Trim(), "dd.MM.yyyy", CultureInfo.InvariantCulture,
+                    DateTimeStyles.None, out var end) || end.Year is < 1971 or > 9998)
+                    throw new ClientException("Введите дату в формате ДД.ММ.ГГГГ.");
+                expires = new DateTimeOffset(end.AddDays(1)).ToUnixTimeSeconds();
+            }
+            var p = Selected();
+            var u = current == null ? AccessUser.Issue(p, name.Text, MembersRoom() ?? room.Text) : Data.Copy(current);
+            u.Name = Validate.Text(name.Text, "Имя", 64);
+            u.Limit = (long)decimal.Round(cap * GiB);
+            u.Enabled = enabled.IsChecked == true;
+            u.Expires = expires;
+            if (u.Enabled && (u.Over || u.Expired))
+                throw new ClientException("Для включения продлите срок или увеличьте исчерпанный лимит.");
+            MemberRequest(host, [p], u);
+        }
+        var submit = ActionButton(current == null ? "Создать пользователя" : current.Pending ? "Повторить отправку" :
+            "Сохранить доступ", () => Safe(Submit), current == null ? "plus" : "lock");
+        return Editor(current == null ? "Новый пользователь" : "Управление доступом", fields, submit,
+            Previewing ? "Демо · изменения сохраняются до закрытия окна" : host.Name + " · срок до конца выбранного дня по местному времени");
+    });
+
+    private void ShowAccessKey(Profile p, AccessUser u)
+    {
+        void Reveal()
+        {
+            bool rtc = p.Rtc != null;
+            var config = u.Configuration(p);
+            var view = Box(config, Math.Max(config.Length, 16384), true);
+            view.IsReadOnly = true;
+            view.Height = 216;
+            var info = V(Txt(u.Name, 18, "Ink", true), Gap(6), Detail(AccessName(p.Engine)), Gap(12));
+            if (rtc)
+            {
+                var link = Box("https://telemost.yandex.ru/j/" + u.Room);
+                link.IsReadOnly = true;
+                var key = Box(u.Secret);
+                key.IsReadOnly = true;
+                info.AddViews(Field("Ссылка участника", link), Field("Ключ olcRTC", key));
+            }
+            info.AddViews(Field(rtc ? "Конфигурация клиента olcRTC" : "Конфигурация туннеля", view),
+                Previewing ? Note("Демонстрационный ключ. Экспорт и подключение отключены.") : null, Gap(8));
+            var close = ActionButton("Закрыть", Dismiss, style: "soft");
+            info.AddViews(Previewing ? close : Pair(close, ActionButton("Сохранить", () => Safe(() =>
+                WriteConfig("zv-" + u.Id.ToString("N")[..10] + (rtc ? ".yaml" : ".conf"),
+                    rtc ? "olcRTC|*.yaml" : "WireGuard|*.conf", config)), "file")));
+            PopUp(info, 540);
+        }
+        if (Previewing) { Safe(Reveal); return; }
+        Confirm("Показать секретный ключ?", "Конфигурация содержит данные для входа. Передавайте файл только этому пользователю по защищённому каналу.", "Показать", Reveal);
+    }
+
+    private void MemberRequest(Server host, Profile[] profiles, AccessUser? change)
+    {
+        if (profiles.Length == 0) { Toast("Установите протокол или проверьте состояние службы."); return; }
+        void Apply(List<AccessUser> updates)
+        {
+            Commit(state =>
+            {
+                foreach (var old in state.Users.Where(u => profiles.Any(p => p.Id == u.Parent)))
+                    if (!updates.Any(u => u.Id == old.Id && u.Parent == old.Parent))
+                    {
+                        old.Applied = false;
+                        old.Checked = null;
+                    }
+                foreach (var u in updates)
+                {
+                    if (state.Users.Any(x => x.Id == u.Id && x.Parent != u.Parent))
+                        throw new ClientException("Получен ключ другой службы. Обновление отменено.");
+                    state.Users.RemoveAll(x => x.Id == u.Id);
+                    state.Users.Add(u);
+                }
+            });
+            if (change == null) RenderBody();
+            else Back();
+            Toast(change == null ? "Данные обновлены." : Previewing ? "Изменения внесены в демо." :
+                "VPS подтвердил настройки. Откройте пользователя для выдачи файла.");
+        }
+        if (Previewing)
+        {
+            var samples = Data.Users.Where(u => profiles.Any(p => p.Id == u.Parent) && u.Id != change?.Id)
+                .Select(u => Data.Copy(u)).ToList();
+            if (change != null) samples.Add(change);
+            foreach (var u in samples) DemoApply(u, profiles.Single(p => p.Id == u.Parent));
+            Apply(samples);
+            return;
+        }
+        var pass = Secret();
+        void Send()
+        {
+            string secret = pass.Password;
+            pass.Clear();
+            if (change is { Pending: true })
+                Commit(state =>
+                {
+                    state.Users.RemoveAll(u => u.Id == change.Id);
+                    state.Users.Add(state.Copy(change));
+                });
+            Dismiss();
+            var previous = Data.Users;
+            int timeout = Pref.SshTimeout;
+            void Interrupted()
+            {
+                if (change != null)
+                {
+                    if (!change.Pending)
+                        Commit(s => s.Users.Single(u => u.Id == change.Id).Applied = false);
+                    Back();
+                }
+            }
+            Work("Сверяем доступ с VPS…", ct => RemoteHost.UsersAsync(host, secret, timeout, profiles, previous, change, ct),
+                Apply, failed: _ => Interrupted(), cancelled: Interrupted);
+        }
+        var info = change == null ? "Загрузка списка пользователей и расхода. Настройки VPS останутся прежними." :
+            change.Name + " · " + AccessName(profiles[0].Engine) + (change.Enabled ? " · разрешить доступ" : " · отключить доступ") +
+            "\nПри первой выдаче на VPS будет установлена служба учёта с автозапуском." +
+            (profiles[0].Rtc == null ? "" : " Состав ключей применяется в отдельной службе Телемоста.");
+        PopUp(V(Txt(host.Name + " · SSH", 18, "Ink", true), Gap(10), Detail(info), Gap(14),
+            Field(host.Login == LoginKind.Password ? "Пароль SSH" : "Парольная фраза ключа, если есть", pass,
+                "Только для этой операции. Проверяется сохранённый ключ хоста."),
+            Pair(ActionButton("Отмена", Dismiss, style: "soft"),
+                ActionButton(change == null ? "Обновить" : "Применить", () => Safe(Send), "lock"))));
+    }
+}

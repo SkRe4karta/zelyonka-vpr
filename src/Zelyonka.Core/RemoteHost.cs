@@ -12,7 +12,7 @@ public enum HostAction
 }
 public enum GuestTrialAction { Start, Check, Restore }
 
-public static class RemoteHost
+public static partial class RemoteHost
 {
     // Used only by the explicit lab panel. The running image and configuration
     // must match both pins before a transient override can be activated.
@@ -157,8 +157,12 @@ public static class RemoteHost
         if (values.Any(v => !Regex.IsMatch(v, @"\A[a-z0-9-]{1,64}\z")))
             throw new ClientException("Некорректный параметр установщика.");
         var script = ProvisionPlan.Resource(resource);
-            if (resource == "manage.sh")
-                script = script.Replace("@GUESTCHECK@", ProvisionPlan.Resource("guest-socket.awk").Trim());
+        if (resource == "manage.sh")
+        {
+            script = script.Replace("@GUESTCHECK@", ProvisionPlan.Resource("guest-socket.awk").Trim());
+            if (values.ElementAtOrDefault(2) == "members")
+                script = script.Replace("@MEMBERS@", ProvisionPlan.Resource("members.py").TrimEnd());
+        }
         return "if [ \"$(id -u)\" = 0 ]; then set -- /bin/sh; else set -- sudo -n /bin/sh; fi; exec \"$@\" -c '" +
             script.Replace("'", "'\"'\"'") + "' zv " + string.Join(" ", values);
     }
@@ -204,6 +208,11 @@ public static class RemoteHost
                 32 => "Служба не подтвердила остановку. Проверьте статус.",
                 36 => "Не удалось подтвердить правило nftables. Проверьте таблицу, цепочку и правила на VPS.",
                 37 => "Не подтверждён связанный WireGuard. Проверьте службу, конфигурацию и UDP-порт на VPS.",
+                38 => "Для кабинета на VPS нужен Python 3 и доступ к systemd.",
+                39 => "Изменились данные ключа или адрес занят. Обновите список пользователей.",
+                40 => "Не удалось подтвердить применение доступа. Обновите данные по SSH и проверьте службу.",
+                41 => "На сервере обнаружена другая версия службы учёта. Файлы не заменены.",
+                42 => "Встреча пользователей должна отличаться от встречи владельца и совпадать у всех пользователей этой службы.",
                 _ => "Удалённая операция не завершилась. Проверьте статус на VPS."
             });
         if (cmd.Result.Length > 524288)

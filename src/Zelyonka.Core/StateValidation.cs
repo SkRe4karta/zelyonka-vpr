@@ -102,6 +102,16 @@ public static class StateValidation
                     break;
             }
         }
+        if (state.Users == null || state.Users.Any(u => u == null) ||
+            state.Users.Select(u => u.Id).Distinct().Count() != state.Users.Count)
+            throw Invalid();
+        foreach (var user in state.Users)
+        {
+            var parent = state.Profiles.SingleOrDefault(p => p.Id == user.Parent);
+            if (parent == null || !parent.Managed || parent.Rtc?.Guest == true)
+                throw new ClientException("Сначала сохраните профиль VPS, к которому привязаны ключи пользователей.");
+            user.Check(parent);
+        }
         // An archived or removed profile can leave a stale UI selection.
         foreach (var (tab, id) in state.Selected.ToArray())
             if (!state.Profiles.Any(p => p.Id == id && p.Tab == tab && !p.Archived))

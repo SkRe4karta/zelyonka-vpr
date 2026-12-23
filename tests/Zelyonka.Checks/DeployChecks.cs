@@ -13,6 +13,33 @@ static partial class Checks
             Login = LoginKind.Password
         };
         const string output = "platform=debian 12\nforward=0\nroute=10.10.1.4/24\npackages=wireguard-tools iptables\nzv=checked";
+        Check("VPS accounts isolate owner keys, survive refresh and block expired exports", () =>
+        {
+            foreach (var engine in new[] { Engine.WireGuard, Engine.AmneziaWG, Engine.OlcRtc })
+            {
+                var profile = ProvisionPlan.Prepare(host, new DeployChoice
+                {
+                    Name = "Example", Engine = engine, Meeting = new RtcOptions { Room = "owner-room", Key = RtcConfig.NewKey() }
+                }).Profile;
+                ManagedService.Reconcile(profile, new(true, profile.ServiceDigest));
+                var u = AccessUser.Issue(profile, "Test", "another-room");
+                var body = Encoding.UTF8.GetString(u.Request(profile));
+                Expect(profile.Rtc == null ? !body.Contains(u.Secret) : !body.Contains(profile.Rtc.Key));
+                string response = System.Text.Json.JsonSerializer.Serialize(new[] { new
+                {
+                    id = u.Id.ToString("N"), name = u.Name, identity = u.Identity, room = u.Room,
+                    slot = profile.Rtc == null ? 3 : 0, used = 3, limit = 100, expires = 0, enabled = true, applied = true
+                } });
+                var saved = RemoteHost.ReadUsers(profile, [u], response).Single();
+                var config = saved.Configuration(profile);
+                Expect(config.Contains(u.Secret) && !config.Contains(profile.Rtc?.Key ??
+                    WireConfig.Parse(profile.Payload).Interface["PrivateKey"]));
+                Expect(RemoteHost.ReadUsers(profile, [], response).Single().Secret.Length == 0);
+                Reject(() => RemoteHost.ReadUsers(profile, [u], response.Replace(u.Identity, new string('a', 64))));
+                saved.Expires = 1;
+                Reject(() => saved.Configuration(profile));
+            }
+        });
         Check("VPS validation, preflight subnet and safe package list", () =>
         {
             var input = new DeployChoice { Engine = Engine.WireGuard, Name = "Synthetic service" };

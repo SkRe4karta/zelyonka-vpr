@@ -7,13 +7,13 @@ internal sealed partial class MainWindow
     private static readonly string[] ProviderLabels = ["Яндекс Телемост", "Jitsi Meet", "WB Stream"];
     private void NewRtc(bool auto = false) => Keep(() => MeetingForm(null, auto));
     private void EditRtc(Profile p) => Keep(() => MeetingForm(p, false));
-    private FrameworkElement MeetingForm(Profile? source, bool auto, bool previewGuest = false)
+    private FrameworkElement MeetingForm(Profile? source, bool auto, bool previewGuest = false, Server? cabinetHost = null)
     {
         var old = source == null ? null : Data.Copy(source);
         var options = old?.Rtc ?? new RtcOptions
         {
             Key = RtcConfig.NewKey(),
-            Service = auto ? ServiceKind.Telemost : Pref.DefaultService,
+            Service = auto || cabinetHost != null ? ServiceKind.Telemost : Pref.DefaultService,
             Udp = Pref.DefaultRtcUdp,
             Resolver = Pref.RtcDns
         };
@@ -131,7 +131,7 @@ internal sealed partial class MainWindow
         {
             bool tm = service.SelectedIndex == 0;
             bool useGuest = ViaGuest();
-            guestField.ShowIf(tm && (old == null || options.Guest));
+            guestField.ShowIf(cabinetHost == null && tm && (old == null || options.Guest));
             linked.ShowIf(useGuest);
             roleField.ShowIf(old == null && !useGuest);
             if (old == null && useGuest && name.Text == ProviderLabels[0]) name.Text = "Телемост + WireGuard";
@@ -153,6 +153,7 @@ internal sealed partial class MainWindow
             keyHint.Text = install ? "Сгенерирован отдельный ключ. Установщик настроит обе стороны." :
                 "Ключ должен совпадать с сервером. Введите 64 символа в шестнадцатеричном формате.";
             next.Content = install ? "Далее  ·  Выбрать VPS" : old?.Managed == true ? "Обновить встречу на VPS" : "Сохранить профиль";
+            if (install && cabinetHost != null) next.Content = "Далее  ·  SSH";
             if (useGuest && old == null) next.Content = "Далее  ·  VPS профиля WireGuard";
             if (tm && auto)
                 next.Content = "Сначала создайте встречу";
@@ -209,6 +210,10 @@ internal sealed partial class MainWindow
             var p = RtcConfig.Create(name.Text, o);
             if (old != null)
             {
+                if (Data.Users.Any(u => u.Parent == old.Id && u.Room == o.Room))
+                    throw new ClientException("Эта встреча уже используется для ключей пользователей. Выберите другую.");
+                if (Data.Users.Any(u => u.Parent == old.Id) && o.Service != ServiceKind.Telemost)
+                    throw new ClientException("Пользователи этой службы подключаются через Телемост. Установите другой сервис отдельно.");
                 old.Rtc = o;
                 old.Alias = p.Name;
                 if (old.Managed)
@@ -224,7 +229,11 @@ internal sealed partial class MainWindow
                 Keep(() => HostForm(server, choice));
             }
             else if (role.SelectedIndex == 0)
-                ChooseServer(new DeployChoice { Engine = Engine.OlcRtc, Name = p.Name, Meeting = o });
+            {
+                var choice = new DeployChoice { Engine = Engine.OlcRtc, Name = p.Name, Meeting = o };
+                if (cabinetHost == null) ChooseServer(choice);
+                else Keep(() => HostForm(cabinetHost, choice));
+            }
             else
             {
                 Pref.InitializeNew(p);

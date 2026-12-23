@@ -74,7 +74,7 @@ public sealed class ProvisionPlan
         Profile.ServiceDigest = ManagedService.Digest(serverConfig);
     }
 
-    private static (string Private, string Public) MakePair()
+    internal static (string Private, string Public) MakePair()
     {
         var key = new X25519PrivateKeyParameters(new SecureRandom());
         byte[] raw = key.GetEncoded();
@@ -197,7 +197,7 @@ public sealed class ProvisionPlan
         if (rows.Count(l => l.StartsWith("packages=")) != 1)
             throw new ClientException("Отсутствует список пакетов VPS.");
         var missing = Validate.List(Get("packages")).Distinct().ToArray();
-        if (missing.Any(s => s is not ("iptables" or "wireguard-tools" or "python3-minimal")))
+        if (missing.Any(s => s is not ("iptables" or "wireguard-tools" or "python3-minimal" or "python3")))
             throw new ClientException("Сервер запросил неизвестный пакет.");
         var notices = new List<string>();
         if (Get("panel") == "yes")

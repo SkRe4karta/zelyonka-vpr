@@ -20,6 +20,9 @@ $guest = (Get-Content -Raw -LiteralPath $socket).Trim()
 if ($guest.Contains("'")) { throw 'Inline socket program has a quote character.' }
 foreach ($script in Get-ChildItem -LiteralPath $folder -Filter '*.sh' -File) {
     $content = (Get-Content -Raw -LiteralPath $script.FullName).Replace('@NETCHECK@', $program.Trim()).Replace('@GUESTCHECK@', $guest)
+    if ($script.Name -eq 'manage.sh') {
+        $content = $content.Replace('@MEMBERS@', (Get-Content -Raw -LiteralPath (Join-Path $folder 'members.py')).TrimEnd())
+    }
     $content | & $shell -n
     if ($LASTEXITCODE -ne 0) { throw "Invalid shell syntax in $($script.Name)" }
     Write-Output "PASS  syntax $($script.Name)"
