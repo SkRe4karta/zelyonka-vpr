@@ -289,7 +289,9 @@ public sealed class Profile
     public bool WireWebCompatibility { get; set; } = true;
     [JsonIgnore] public bool WireTcpFallback => Access == AccessMode.Adapter &&
         Engine is Engine.WireGuard or Engine.AmneziaWG && WireWebCompatibility;
-    [JsonIgnore] public bool RejectClientQuic => BlockQuic || WireTcpFallback;
+    [JsonIgnore] public bool TelemostVp8 => Engine == Engine.OlcRtc &&
+        Rtc is { Service: ServiceKind.Telemost, Transport: RtcTransport.Vp8 };
+    [JsonIgnore] public bool RejectClientQuic => BlockQuic || WireTcpFallback || TelemostVp8;
     [JsonIgnore] public bool SeparateTun => Access == AccessMode.Adapter && Driver != TunDriver.Xray;
     public bool Mux
     {

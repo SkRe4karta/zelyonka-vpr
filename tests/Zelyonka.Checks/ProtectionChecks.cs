@@ -23,6 +23,7 @@ static partial class Checks
                 });
                 p.Access = AccessMode.Adapter;
                 p.Dns = "9.9.9.9";
+                Expect(p.RejectClientQuic == (service == ServiceKind.Telemost));
                 var config = JsonNode.Parse(XrayConfig.Build(p, new Preferences(), new RoutingPolicy(),
                     LocalBridge.Ephemeral(19096), @"C:\Test\olcrtc.exe"))!;
                 var rules = config["routing"]!["rules"]!.AsArray();

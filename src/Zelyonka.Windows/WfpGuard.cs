@@ -70,10 +70,14 @@ internal sealed partial class WfpGuard : IDisposable
                         var filterId = Add(family, Block, 10, WfpStep.Dns, new Condition(RemotePort, U16, port));
                         if (!v6 && port == 53) DnsBlockV4 = filterId;
                     }
-                    // Fail client UDP/443 immediately, above the adapter permit (13)
-                    // but below the core (15). A VPN endpoint on UDP/443 must still work.
+                    // For automatic web compatibility let sockets on the attached
+                    // TUN reach Xray's silent UDP/443 sink. A hard error on the
+                    // browser socket can fail an existing QUIC request instead
+                    // of letting the HTTP/TCP race finish. The guard still denies
+                    // physical egress above direct exceptions (6), even during
+                    // reconnect. Keep an explicit block above the adapter permit.
                     if (profile.RejectClientQuic)
-                        Add(family, Block, profile.Engine == Engine.OlcRtc ? 10 : 14, WfpStep.Quic,
+                        Add(family, Block, profile.BlockQuic && profile.Engine != Engine.OlcRtc ? 14 : 12, WfpStep.Quic,
                             new Condition(Protocol, U8, 17), new Condition(RemotePort, U16, 443));
                     if (!v6 || settings.UseIPv6)
                         foreach (var rule in bypass)

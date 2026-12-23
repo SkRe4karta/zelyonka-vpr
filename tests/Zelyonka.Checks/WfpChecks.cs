@@ -145,7 +145,7 @@ static partial class Checks
                         Expect(rules.Count(r => r.Weight == (engine == Engine.OlcRtc ? 14 : 15) && r.Action == 0x1002 && r.Fields.SequenceEqual([program])) ==
                             (engine == Engine.OlcRtc ? 2 : 1));
                         if (engine is Engine.WireGuard or Engine.AmneziaWG)
-                            Expect(rules.Single(r => r.Weight == 14).Action == 0x1001);
+                            Expect(rules.Single(r => r.Weight == 12).Action == 0x1001);
                         Expect(rules.Single(r => r.Weight == 13 && r.Action == 0x1002).Fields.SequenceEqual([local, next]));
                     }
                     guard.Detach();
@@ -186,6 +186,33 @@ static partial class Checks
                 Expect(state.Deletes == 2 && baseline.SequenceEqual(state.Active.Keys));
             });
         }
+        Check("QUIC compatibility uses the TUN sink and guards direct exceptions on both IP families", () =>
+        {
+            foreach (var engine in new[] { Engine.WireGuard, Engine.AmneziaWG, Engine.OlcRtc })
+            {
+                var p = new Profile { Engine = engine, Rtc = engine == Engine.OlcRtc ? new RtcOptions() : null };
+                var model = new WfpGuard.Model();
+                using var guard = WfpGuard.Create(model, p, new(), new());
+                guard.Attach("test");
+                foreach (var family in new[] { 4, 6 })
+                {
+                    var rules = model.Active.Values.Where(x => x.Family == family).ToArray();
+                    var quic = rules.Single(r => r.Weight == 12 && r.Action == 0x1001);
+                    Expect(quic.Fields.SequenceEqual([new Guid("3971ef2b-623e-4f9a-8cb1-6e79b806b9a7"),
+                        new Guid("c35a604d-d22b-4e1a-91b4-68f674ee674b")]));
+                    Expect(rules.Any(r => r.Weight > quic.Weight && r.Fields.SequenceEqual([local, next])));
+                    Expect(rules.Any(r => r.Weight > quic.Weight && r.Fields.SequenceEqual([program])));
+                }
+                guard.Detach();
+                Expect(model.Active.Values.Count(r => r.Weight == 12) == 2);
+            }
+            var explicitBlock = new WfpGuard.Model();
+            using (WfpGuard.Create(explicitBlock, new Profile { BlockQuic = true }, new(), new()))
+                Expect(explicitBlock.Active.Values.Count(r => r.Weight == 14 && r.Action == 0x1001) == 2);
+            var optOut = new WfpGuard.Model();
+            using (WfpGuard.Create(optOut, new Profile { Engine = Engine.WireGuard, WireWebCompatibility = false }, new(), new()))
+                Expect(optOut.Active.Values.All(r => r.Weight != 12));
+        });
         Check("Selective WFP exceptions respect IPv6 and vanish in strict mode", () =>
         {
             var rules = new RoutingPolicy
