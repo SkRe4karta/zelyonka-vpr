@@ -23,6 +23,8 @@ public static class StateValidation
         if (value.ProxyAuthentication)
             XrayConfig.CheckProxyLogin(value.ProxyUser, value.ProxyPassword);
         Validate.Dns(value.DefaultDns);
+        if (value.GlobalDns == null) throw Invalid();
+        DnsPlan.NormalizeGlobal(value.GlobalDns, value.UseIPv6);
         CheckRules(state.Rules);
         var hosts = new HashSet<Guid>();
         var providers = new HashSet<Guid>();

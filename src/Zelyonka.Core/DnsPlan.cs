@@ -6,6 +6,38 @@ namespace Zelyonka.Core;
 
 public static class DnsPlan
 {
+    public static string NormalizeGlobal(string? input, bool ipv6)
+    {
+        if (string.IsNullOrWhiteSpace(input)) return "";
+        var value = Validate.Text(input, "DNS", 500);
+        if (value.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+            return HttpsEndpoint(value, ipv6);
+        if (value.Contains(',') || IPAddress.TryParse(value, out _))
+        {
+            var ips = Validate.Dns(value);
+            if (!ipv6 && ips.All(x => x.Contains(':'))) throw new ClientException("Добавьте DNS-сервер IPv4.");
+            return string.Join(", ", ips);
+        }
+        var host = Validate.Host(value);
+        if (host == "dns.adguard.com") host = "dns.adguard-dns.com";
+        return HttpsEndpoint($"https://{host}/dns-query", ipv6);
+    }
+
+    // Override only the launch snapshot. Turning it off restores the original profile and feed.
+    internal static Profile ForLaunch(Profile profile, Preferences settings)
+    {
+        var dns = NormalizeGlobal(settings.GlobalDns, settings.UseIPv6);
+        if (dns.Length == 0) return profile;
+        var p = new ClientState().Copy(profile);
+        p.LocalResolver = true;
+        p.SplitDns = "";
+        p.DnsHttps = dns.StartsWith("https://", StringComparison.Ordinal) ? dns : "";
+        // TUN needs a numeric destination even for DoH. Port 53 is intercepted by the resolver.
+        p.Dns = p.DnsHttps.Length == 0 ? dns : new Uri(dns).Host == "dns.adguard-dns.com"
+            ? "94.140.14.14, 94.140.15.15" : settings.DefaultDns;
+        return p;
+    }
+
     public static bool Intercept(Profile profile) =>
         profile.LocalResolver || !string.IsNullOrWhiteSpace(profile.DnsHttps) || !string.IsNullOrWhiteSpace(profile.SplitDns);
 
@@ -87,6 +119,9 @@ public static class DnsPlan
         };
     }
 
-    public static void Check(Profile profile, Preferences settings) =>
+    public static void Check(Profile profile, Preferences settings)
+    {
+        profile = ForLaunch(profile, settings);
         Build(profile, Upstreams(profile, settings), profile.UseTcpDns || profile.Engine == Engine.OlcRtc && profile.Rtc?.Udp != true, settings.UseIPv6);
+    }
 }

@@ -298,6 +298,10 @@ internal sealed partial class MainWindow
         var mode = Select((int)Pref.DefaultAccess, AccessNames);
         mode.SelectionChanged += (_, _) => { Pref.DefaultAccess = (AccessMode)mode.SelectedIndex; Save(); };
         var group = V(Field("Режим новых подключений", mode, "Профили с собственными настройками сохранят выбранный режим."),
+            Setting("DNS для всех подключений", Pref.GlobalDns.Length == 0 ? "Из профиля или подписки" : Pref.GlobalDns,
+                () => Prompt("Общий DNS", Pref.GlobalDns,
+                    "Имя сервера DoH, например dns.adguard.com, полный адрес HTTPS или IP. Действует в туннеле и прокси после переподключения. Оставьте пустым для возврата к настройкам профиля.",
+                    v => Pref.GlobalDns = DnsPlan.NormalizeGlobal(v, Pref.UseIPv6))), Line(),
             Setting("DNS по умолчанию", Pref.DefaultDns, () => Prompt("Серверы DNS", Pref.DefaultDns, "От одного до восьми IP через запятую.",
                 v => Pref.DefaultDns = string.Join(", ", Validate.Dns(v)))), Line(),
             Option("Поддержка IPv6", Pref.UseIPv6, on => Pref.UseIPv6 = on), Line(),

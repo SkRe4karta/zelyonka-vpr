@@ -19,6 +19,8 @@ public static class XrayConfig
     {
         if (p.Archived)
             throw new ClientException("Сервер архивирован. Восстановите профиль.");
+        p = DnsPlan.ForLaunch(p, settings);
+        bool globalDns = !string.IsNullOrWhiteSpace(settings.GlobalDns);
         if (!Enum.IsDefined(p.Access) || !Enum.IsDefined(p.Driver) || !Enum.IsDefined(policy.Mode) || !Enum.IsDefined(policy.OnFailure))
             throw new ClientException("Проверьте режим подключения и защиты.");
         if (p.DomainStrategy is not ("AsIs" or "IPIfNonMatch" or "IPOnDemand") ||
@@ -53,6 +55,18 @@ public static class XrayConfig
             {
             }
         });
+        if (globalDns || !adapter && DnsPlan.Intercept(p))
+        {
+            // SOCKS/HTTP clients can pass a domain without ever making a port-53 request.
+            var strategy = resolution["queryStrategy"]!.ToString() switch
+            {
+                "UseIPv4" => "ForceIPv4",
+                "UseIPv6" => "ForceIPv6",
+                _ => "ForceIP"
+            };
+            outbound["targetStrategy"] = strategy;
+            direct["streamSettings"] = Node(new { sockopt = new { domainStrategy = strategy } });
+        }
         var block = Node(new
         {
             protocol = "blackhole",
@@ -152,7 +166,7 @@ public static class XrayConfig
                 ip = new[] { "::/0" },
                 outboundTag = "block"
             }));
-        if (adapter)
+        if (adapter || DnsPlan.Intercept(p))
         {
             bool redirect = v4Web || DnsPlan.Intercept(p);
             if (redirect)

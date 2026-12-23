@@ -433,8 +433,12 @@ internal sealed partial class MainWindow
             Commit(state =>
             {
                 var stored = state.Subscriptions.Single(x => x.Id == id);
-                stored.PolicyEnabled = remove || !enabled;
-                if (!remove) return;
+                if (!remove)
+                {
+                    SubscriptionPolicy.SetEnabled(state, stored, !enabled);
+                    return;
+                }
+                stored.PolicyEnabled = true;
                 stored.Policy = null;
                 stored.PolicyAccepted = null;
                 stored.ReviewedDigest = null;

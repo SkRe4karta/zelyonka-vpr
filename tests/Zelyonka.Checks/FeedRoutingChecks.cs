@@ -129,6 +129,40 @@ static partial class Checks
             StateValidation.Check(state);
         });
 
+        Check("Approval and re-enabling respect alternate TUNs sharing a rule set with Xray TUN", () =>
+        {
+            foreach (var driver in new[] { TunDriver.SingBox, TunDriver.Tun2Proxy })
+            {
+                var state = new ClientState();
+                var feed = Feed("adapters");
+                var input = XrayImport.Parse(Vless + "\n" + Trojan + "\n" + Link(rules));
+                Subscriptions.Merge(state, feed, input, automatic: true);
+                var second = state.Profiles[1];
+                second.Access = AccessMode.Adapter;
+                second.Driver = driver;
+                var proposal = input.Proposals.Single();
+                Reject(() => Subscriptions.Review(state, feed, proposal, true, true, true));
+                Expect(feed.PendingPolicy != null && feed.Policy == null && feed.ReviewedDigest == null);
+                Subscriptions.Review(state, feed, proposal, true, true, false);
+                Expect(feed.Policy != null && state.Policy(second).Items.All(r => r.Action != PathChoice.Direct));
+                var previous = feed.Policy;
+                var update = XrayImport.Parse(Vless + "\n" + Trojan + "\n" + Link(rules.Replace("games.", "extra.")));
+                Subscriptions.Merge(state, feed, update, automatic: true);
+                var changed = update.Proposals.Single();
+                Reject(() => Subscriptions.Review(state, feed, changed, true, true, true));
+                Expect(feed.PendingPolicy != null && feed.Policy == previous && feed.PolicyEnabled);
+                second.Driver = TunDriver.Xray;
+                Subscriptions.Review(state, feed, changed, true, true, true);
+                SubscriptionPolicy.SetEnabled(state, feed, false);
+                second.Driver = driver;
+                Reject(() => SubscriptionPolicy.SetEnabled(state, feed, true));
+                Expect(!feed.PolicyEnabled && state.Policy(second) == state.Rules);
+                second.Driver = TunDriver.Xray;
+                SubscriptionPolicy.SetEnabled(state, feed, true);
+                Expect(state.Policy(second).Items.Any(x => x.Action == PathChoice.Direct));
+            }
+        });
+
         Check("Unknown protection rules cannot widen direct access or set private DNS", () =>
         {
             string unsafeLink = Link("""

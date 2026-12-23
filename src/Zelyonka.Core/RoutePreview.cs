@@ -33,11 +33,11 @@ public static class RoutePreview
         if (stage == PreviewStage.Restarting)
             return GuardRules.DuringRecovery(policy, flow, settings.AllowLan);
         bool lost = stage == PreviewStage.ServerUnavailable;
-        if (adapter && flow.Port == 53)
+        bool intercept = !string.IsNullOrWhiteSpace(settings.GlobalDns) || profile != null && DnsPlan.Intercept(profile);
+        if ((adapter || intercept) && flow.Port == 53)
         {
             if (lost)
                 return new(PathChoice.Block, "Туннельный DNS недоступен.");
-            bool intercept = profile != null && DnsPlan.Intercept(profile);
             return new(PathChoice.Tunnel, intercept
                 ? "DNS на порту 53 обрабатывается резолвером профиля. Поддерживаются A и AAAA."
                 : "DNS на порту 53 направляется в туннель до обработки пользовательских правил.");

@@ -118,6 +118,7 @@ public sealed class Preferences
     public string ProxyUser { get; set; } = "zelyonka";
     public string ProxyPassword { get; set; } = "";
     public string DefaultDns { get; set; } = "1.1.1.1, 1.0.0.1";
+    public string GlobalDns { get; set; } = "";
     public string UpstreamInterface { get; set; } = "auto";
     public string YandexClientId { get; set; } = "";
     public AccessMode DefaultAccess

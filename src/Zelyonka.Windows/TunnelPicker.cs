@@ -73,7 +73,7 @@ internal sealed partial class MainWindow
             Option(tunnel, AccessMode.Adapter, TunDriver.SingBox, "sing-box", "routes");
             Option(tunnel, AccessMode.Adapter, TunDriver.Tun2Proxy, "tun2proxy", "wg");
             network.ShowIf(draft.Access == AccessMode.Adapter);
-            bool automatic = !string.IsNullOrWhiteSpace(draft.DnsHttps) || !string.IsNullOrWhiteSpace(draft.SplitDns) ||
+            bool automatic = !string.IsNullOrWhiteSpace(Pref.GlobalDns) || !string.IsNullOrWhiteSpace(draft.DnsHttps) || !string.IsNullOrWhiteSpace(draft.SplitDns) ||
                 draft.Access == AccessMode.Adapter && source.Tab == 1 && fallback.IsChecked == true &&
                 draft.QueryStrategy != "UseIPv6" && WireConfig.Parse(draft.Payload).Allowed.All(net =>
                     net.BaseAddress.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork);

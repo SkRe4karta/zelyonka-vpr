@@ -120,9 +120,18 @@ static partial class Checks
             Reject(() => XrayConfig.CheckProxyLogin("user", "sample 12345"));
         });
         Additional(args);
+        BetaDnsChecks();
         if (args.Length < 2 || args[0] != "--cores")
             return;
         var kit = new CoreKit(args[1]);
+        foreach (var mode in Enum.GetValues<AccessMode>())
+            Check("Core -test global DNS " + mode, () =>
+            {
+                var test = XrayImport.Parse(Vless).Profiles.Single();
+                test.Access = mode;
+                var json = XrayConfig.Build(test, new Preferences { GlobalDns = "dns.adguard.com" }, new());
+                kit.ValidateAsync(Engine.Xray, json, CancellationToken.None).GetAwaiter().GetResult();
+            });
         Check("Core -test authenticated SOCKS/HTTP", () => kit.ValidateAsync(Engine.Xray, authenticated, CancellationToken.None).GetAwaiter().GetResult());
         Check("Pinned binary digests", () => { foreach (var file in CoreKit.Names) using (kit.OpenVerified(file)) { } });
         var cases = new[]{first,XrayImport.Parse(Trojan).Profiles[0],WireConfig.Parse(WireText()).CreateProfile("wg"),

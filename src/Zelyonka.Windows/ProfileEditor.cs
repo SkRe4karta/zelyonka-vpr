@@ -243,6 +243,7 @@ internal sealed partial class MainWindow
 
     private void CheckProfile(Profile p)
     {
+        p = Data.EffectiveProfile(p);
         var policy = Data.Copy(Data.Policy(p));
         var settings = Data.Copy(Pref);
         Work("Проверяю локальную конфигурацию…", async ct =>

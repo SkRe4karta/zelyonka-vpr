@@ -14,7 +14,8 @@ public static class SubscriptionPolicy
     public static Profile EffectiveProfile(this ClientState state, Profile source)
     {
         var copy = state.Copy(source);
-        if (Active(state, source) is { } policy) ApplyDns(copy, policy, state.Settings);
+        if (string.IsNullOrWhiteSpace(state.Settings.GlobalDns) && Active(state, source) is { } policy)
+            ApplyDns(copy, policy, state.Settings);
         return copy;
     }
 
@@ -26,7 +27,7 @@ public static class SubscriptionPolicy
         else if (policy.Dns.Length != 0)
         {
             copy.Dns = string.Join(", ", policy.Dns);
-            if (copy.Access == AccessMode.Adapter) copy.LocalResolver = true;
+            copy.LocalResolver = true;
         }
         else return;
         DnsPlan.Check(copy, settings);
@@ -67,22 +68,36 @@ public static class SubscriptionPolicy
         approved.Items.RemoveAll(r => r.Action == PathChoice.Direct ? !direct : !routes);
         foreach (var rule in approved.Items) rule.Id = Guid.NewGuid();
         ValidateOffer(approved, active: true);
-
-        // A bad update must not overwrite a working policy. Validate shared
-        // rule sets only once even for a subscription with thousands of nodes.
-        var rules = new HashSet<RoutingPolicy>();
-        var dnsModes = new HashSet<(string, int, string, bool, bool)>();
-        foreach (var profile in state.Profiles.Where(p => p.SubscriptionId == source.Id && !p.Archived))
-        {
-            var personal = profile.CustomRules ?? state.Rules;
-            if (rules.Add(personal)) _ = Combine(state, personal, approved);
-            if (profile.DnsHttps == "" && profile.Dns == "" &&
-                dnsModes.Add((profile.SplitDns, profile.DnsTimeout, profile.QueryStrategy, profile.UseTcpDns, profile.DisableDnsCache)))
-                ApplyDns(state.Copy(profile), approved, state.Settings);
-        }
+        ValidateActivation(state, source, approved);
         source.Policy = approved;
         source.PolicyAccepted = DateTimeOffset.UtcNow;
         source.PolicyEnabled = true;
+    }
+
+    public static void SetEnabled(ClientState state, Subscription source, bool enabled)
+    {
+        if (enabled && source.Policy is { } policy)
+            ValidateActivation(state, source, policy);
+        source.PolicyEnabled = enabled;
+    }
+
+    private static void ValidateActivation(ClientState state, Subscription source, PolicyProposal approved)
+    {
+        // A bad update must not overwrite a working policy. Validate shared
+        // rule sets only once even for a subscription with thousands of nodes.
+        var dnsModes = new HashSet<(string, int, string, bool, bool)>();
+        var profiles = state.Profiles.Where(p => p.SubscriptionId == source.Id && !p.Archived);
+        foreach (var group in profiles.GroupBy(p => p.CustomRules ?? state.Rules))
+        {
+            var combined = Combine(state, group.Key, approved);
+            foreach (var profile in group)
+            {
+                if (profile.SeparateTun) AlternateTun.Check(profile, state.Settings, combined);
+                if (profile.DnsHttps == "" && profile.Dns == "" &&
+                    dnsModes.Add((profile.SplitDns, profile.DnsTimeout, profile.QueryStrategy, profile.UseTcpDns, profile.DisableDnsCache)))
+                    ApplyDns(state.Copy(profile), approved, state.Settings);
+            }
+        }
     }
 
     internal static void ValidateOffer(PolicyProposal? offer, bool active)
