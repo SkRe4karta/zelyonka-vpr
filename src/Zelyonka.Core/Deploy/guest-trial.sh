@@ -80,6 +80,13 @@ if [ -e "$file" ]; then
     rmdir "/run/systemd/system/$unit.service.d" 2>/dev/null || :
 fi
 systemctl daemon-reload
+# Timer recovery runs independently, up to 12 minutes after the SSH check.
+# Never start an image that changed in the meantime, even to restore service.
+original=/etc/zelyonka-vpr/$unit/engine
+if [ -L "$original" ] || [ ! -f "$original" ] || [ "$(sha256sum "$original" | cut -d' ' -f1)" != "$main" ]; then
+    systemctl stop "$unit.service" || exit 26
+    exit 22
+fi
 systemctl restart "$unit.service"
 sleep 3
 systemctl is-active --quiet "$unit.service" || exit 24

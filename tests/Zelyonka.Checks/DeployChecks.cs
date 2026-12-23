@@ -144,7 +144,9 @@ static partial class Checks
             foreach (var verb in new[] { HostAction.Start, HostAction.Stop, HostAction.Restart, HostAction.Status })
             {
                 var cmd = ManagedService.Command(item, verb);
-                Expect(cmd.EndsWith(item.ServiceDigest) && cmd.Contains(" " + verb.ToString().ToLowerInvariant() + " none "));
+                Expect(cmd.Contains(" " + verb.ToString().ToLowerInvariant() + " none " + item.ServiceDigest));
+                Expect(cmd.EndsWith(verb == HostAction.Stop ? item.ServiceDigest :
+                    " rtc " + CoreKit.Digest(CoreKit.RtcServer).ToLowerInvariant()));
                 Expect(cmd.Contains("DropInPaths") && cmd.Contains("unit.sha256") && cmd.Contains("transition"));
                 Expect(!cmd.Contains(item.Rtc!.Key) && !cmd.Contains(item.Rtc.Room));
             }
@@ -153,6 +155,20 @@ static partial class Checks
             Reject(() => ServiceReport.Parse("zv=running\ndigest=" + item.ServiceDigest + "\nother"));
             item.Managed = false;
             Reject(() => ManagedService.Command(item, HostAction.Stop));
+        });
+        Check("RTC operations pin 0.19 or verified 0.18 and isolate guest images", () =>
+        {
+            var item = Deployed();
+            StageMeeting(item);
+            var cmd = ManagedService.Command(item, HostAction.ReplaceMeeting);
+            Expect(cmd.Contains(CoreKit.RtcServer018.ToLowerInvariant()) && !cmd.Contains("@RTC018@"));
+            Expect(cmd.EndsWith(" rtc " + CoreKit.Digest(CoreKit.RtcServer).ToLowerInvariant()));
+            item = Deployed();
+            item.Rtc!.Transport = RtcTransport.TelemostWireGuard;
+            string guest = " guest " + CoreKit.Digest(CoreKit.GuestServer).ToLowerInvariant();
+            Expect(ManagedService.Command(item, HostAction.Restart).EndsWith(guest));
+            Expect(ManagedService.Command(item, HostAction.Status).EndsWith(guest + " " +
+                CoreKit.GuestServerV1.ToLowerInvariant() + " " + CoreKit.GuestServerV2.ToLowerInvariant()));
         });
         GuestChecks(host, args, output);
         Further(args);
