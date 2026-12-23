@@ -263,13 +263,13 @@ internal static class Broker
                 try
                 {
                     await using var host = new TransportHost(kit);
-                    async Task CheckMeeting()
+                    async Task CheckMeeting(bool recovered = false)
                     {
                         if (!telemost) return;
-                        bool repairingGuest = guard != null && p.Rtc?.Guest == true;
-                        await ExitCheck.RequireMeetingAsync(bridge!, cancel, repairingGuest);
+                        bool allowRetry = p.Rtc?.Guest == true ? guard != null : recovered;
+                        await ExitCheck.RequireMeetingAsync(bridge!, cancel, allowRetry);
                         if (!host.MeetingReady)
-                            throw new ClientException("Канал olcRTC закрылся во время проверки HTTPS.", repairingGuest);
+                            throw new ClientException("Канал olcRTC закрылся во время проверки HTTPS.", allowRetry);
                     }
                     if (p.Engine == Engine.OlcRtc)
                     {
@@ -316,7 +316,7 @@ internal static class Broker
                                 null, null, guard?.DnsBlockV4 ?? 0);
                         else
                         {
-                            await CheckMeeting();
+                            await CheckMeeting(recovered: true);
                             lease?.RequireOwnership();
                             await report(ConnectionStage.Running, caption, null, null, guard?.DnsBlockV4 ?? 0);
                         }

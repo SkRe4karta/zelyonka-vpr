@@ -303,10 +303,10 @@ internal sealed class TransportHost : IAsyncDisposable
                 signals.RequireLive();
                 if (meeting.HasExited)
                     break;
-                bool repair = signals.Repairing;
                 // A short interruption can begin and end between samples.
                 // Still verify HTTPS before declaring the recovered channel up.
                 int current = signals.Interruptions;
+                bool repair = signals.Repairing;
                 if (!reconnecting && current != observed && changed != null)
                 {
                     await changed(true);

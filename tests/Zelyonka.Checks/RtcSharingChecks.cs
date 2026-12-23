@@ -26,6 +26,9 @@ static partial class Checks
             Reject(() => RtcShare.Read(input.Replace("\"name\"", "\"include\"")));
             Reject(() => RtcShare.Read(input.Replace("vp8channel", "datachannel")));
             Reject(() => RtcShare.Read(input.Replace("\"name\"", "\"mode\"")));
+            imported.BatchSize = 65;
+            Reject(() => RtcShare.OlcboxLocation(imported));
+            Expect(RtcShare.Read(RtcShare.Configuration(imported)).BatchSize == 65);
         });
         Check("olcRTC client file and compact link round-trip without VPS or local settings", () =>
         {

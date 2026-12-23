@@ -32,7 +32,7 @@ public static class RtcShare
     // credentials, the personal DNS override, limits or a guest WireGuard peer.
     public static bool CanShareOlcbox(RtcOptions o) => o.Transport switch
     {
-        RtcTransport.Vp8 => true,
+        RtcTransport.Vp8 => o.BatchSize is >= 1 and <= 64,
         RtcTransport.Sei => o.Service != ServiceKind.Jitsi && o.Frames == 60 && o.BatchSize == 64,
         RtcTransport.DataChannel => o.Service == ServiceKind.Jitsi,
         _ => false
