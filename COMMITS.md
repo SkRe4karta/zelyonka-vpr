@@ -1,6 +1,6 @@
 # Коммиты Zelyonka VPR 1.0.0-rc.1
 
-Основа выпуска — тег `v0.2.5` на `fb8aad6`. Для сборки EXE использован `2071e81`. После него добавлены только отчёты и отдельная проверка блокировки записи параметров. Итоговый коммит содержит этот перечень и обозначен локальным тегом.
+Основа выпуска — тег `v0.2.5` на `fb8aad6`. Для сборки EXE использован `2071e81`. После него обновлены отчёты, отдельный тест блокировки записи параметров и обработка длинных путей установщиком. Исполняемый файл клиента и ядра остались теми же. Итоговый коммит содержит этот перечень и обозначен локальным тегом.
 
 В таблице сохранены заголовки Git, авторство и даты. Порядок соответствует команде `git log --reverse --topo-order fb8aad6..v1.0.0-rc.1`. Включены слияния и три ранее созданных коммита адаптивного интерфейса.
 
@@ -76,4 +76,6 @@
 | 2026-12-23 | `f0c8c34` | SkRe4karta | test(engines): simulate a blocked configuration reader on timeout and cancellation |
 | 2026-12-23 | `e663cd3` | SkRe4karta | docs: reconstruct Windows history and document candidate protocol coverage and limitations |
 | 2026-12-23 | `cece298` | SkRe4karta | docs: compare the measured release candidate with beta and account for all local checks |
-| 2026-12-23 | `v1.0.0-rc.1` | SkRe4karta | docs: index candidate commits and the tested Windows snapshot |
+| 2026-12-23 | `6bc1f16` | SkRe4karta | docs: index candidate commits and the tested Windows snapshot |
+| 2026-12-23 | `a644f84` | SkRe4karta | fix(setup): normalize long Windows paths and exercise nested Unicode destinations |
+| 2026-12-23 | `v1.0.0-rc.1` | SkRe4karta | docs: record the final installer validation and complete the candidate history |
