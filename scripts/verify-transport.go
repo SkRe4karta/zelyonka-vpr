@@ -98,6 +98,13 @@ type responder struct {
 }
 
 func (s *responder) HandleConnection(c net.Conn, dst xnet.Destination) {
+	// This callback receives decrypted packets from the in-memory stack.
+	// Echo a single lab destination without ever dialing a UDP socket.
+	if dst.Network == xnet.Network_UDP && dst.Address.String() == "10.77.0.1" && dst.Port == 7777 {
+		defer c.Close()
+		_, _ = io.CopyBuffer(c, c, make([]byte, 1500))
+		return
+	}
 	if dst.Network != xnet.Network_TCP {
 		c.Close()
 		return
