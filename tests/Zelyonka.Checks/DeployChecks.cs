@@ -14,6 +14,16 @@ static partial class Checks
         };
         const string output = "platform=debian 12\nforward=0\nroute=10.10.1.4/24\npackages=wireguard-tools iptables\nzv=checked";
         CheckRtcSharing(host);
+        Check("A running service, a joined room and a verified exit have separate states", () =>
+        {
+            string response = "zv=running\ndigest=" + new string('a', 64);
+            Expect(ServiceReport.Parse(response).Link == RoomLink.Unknown);
+            Expect(ServiceReport.Parse(response + "\nlink=up").Link == RoomLink.Up);
+            Expect(ServiceReport.Parse(response + "\nlink=connecting").Link == RoomLink.Connecting);
+            Expect(ServiceReport.Parse(response + "\nlink=down") is { Running: true, Link: RoomLink.Down });
+            Reject(() => ServiceReport.Parse(response + "\nlink=up\nkeys=secret"));
+            Reject(() => ServiceReport.Parse(response.Replace("running", "stopped") + "\nlink=up"));
+        });
         Check("VPS accounts isolate owner keys, survive refresh and block expired exports", () =>
         {
             foreach (var engine in new[] { Engine.WireGuard, Engine.AmneziaWG, Engine.OlcRtc })

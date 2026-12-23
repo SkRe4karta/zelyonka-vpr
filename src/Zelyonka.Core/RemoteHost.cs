@@ -180,6 +180,8 @@ public static partial class RemoteHost
                 .Replace("@GUESTRC1@", CoreKit.GuestServerRc1.ToLowerInvariant());
             if (values.ElementAtOrDefault(2) == "members")
                 script = script.Replace("@MEMBERS@", ProvisionPlan.Resource("members.py").TrimEnd());
+            script = script.Replace("@MEETINGSTATE@", values.ElementAtOrDefault(2) == "status" &&
+                values.ElementAtOrDefault(5) == "rtc" ? ProvisionPlan.Resource("members.py").TrimEnd() : "");
         }
         return "if [ \"$(id -u)\" = 0 ]; then set -- /bin/sh; else set -- sudo -n /bin/sh; fi; exec \"$@\" -c '" +
             script.Replace("'", "'\"'\"'") + "' zv " + string.Join(" ", values);

@@ -41,14 +41,19 @@ public sealed record MeetingTuning(Guid ProfileId, RtcTransport Transport, int F
     }
 }
 
-public sealed record ServiceReport(bool Running, string Digest)
+public enum RoomLink { Unknown, Connecting, Up, Down }
+
+public sealed record ServiceReport(bool Running, string Digest, RoomLink Link = RoomLink.Unknown)
 {
     internal static ServiceReport Parse(string response)
     {
-        var match = Regex.Match(response, @"\Azv=(running|stopped)\ndigest=([a-f0-9]{64})\z", RegexOptions.CultureInvariant);
-        if (!match.Success)
+        var match = Regex.Match(response, @"\Azv=(running|stopped)\ndigest=([a-f0-9]{64})(?:\nlink=(up|down|connecting|unknown))?\z", RegexOptions.CultureInvariant);
+        if (!match.Success || (match.Groups[1].Value == "stopped" && match.Groups[3].Success))
             throw new ClientException("Служба не вернула подтверждение состояния. Проверьте её статус.");
-        return new(match.Groups[1].Value == "running", match.Groups[2].Value);
+        return new(match.Groups[1].Value == "running", match.Groups[2].Value, match.Groups[3].Value switch
+        {
+            "up" => RoomLink.Up, "down" => RoomLink.Down, "connecting" => RoomLink.Connecting, _ => RoomLink.Unknown
+        });
     }
 }
 

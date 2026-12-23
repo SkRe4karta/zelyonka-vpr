@@ -392,5 +392,21 @@ PY
         ;;
     *) exit 25 ;;
 esac
-if systemctl is-active --quiet "$unit.service"; then echo 'zv=running'; else echo 'zv=stopped'; fi
+link=
+if systemctl is-active --quiet "$unit.service"; then
+    echo 'zv=running'
+    if [ "$action" = status ] && [ "${6-}" = rtc ]; then
+        link=unknown
+        pid=$(systemctl show -p MainPID --value "$unit.service") || pid=0
+        if test "$pid" -gt 1 && [ "$(sha256sum "/proc/$pid/exe" | cut -d' ' -f1)" = "$installed" ]; then
+            link=$(/usr/bin/python3 -I - "$unit" "$owner" rtc "$installed" link 2>/dev/null <<'ZV_LINK'
+@MEETINGSTATE@
+ZV_LINK
+            ) || link=unknown
+        fi
+    fi
+else
+    echo 'zv=stopped'
+fi
 printf 'digest=%s\n' "$(digest)"
+case "$link" in up|down|connecting|unknown) printf 'link=%s\n' "$link" ;; esac

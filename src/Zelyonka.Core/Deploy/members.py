@@ -230,7 +230,7 @@ def wire(users):
         u["applied"] = allowed(u)
 
 
-def stats(port):
+def stats(port, link_only=False):
     # The port was allocated on loopback. A different local process must not
     # be able to take it while the unit is restarting and report fake usage.
     pid = int(run("systemctl", "show", "-p", "MainPID", "--value", unit + ".service").stdout)
@@ -257,9 +257,27 @@ def stats(port):
         connection.request("GET", "/stats")
         response = connection.getresponse()
         require(response.status == 200)
-        return json.loads(response.read(262144))["keys"]
+        report = json.loads(response.read(262144))
+        if link_only:
+            return report.get("link")
+        return report["keys"]
     finally:
         connection.close()
+
+
+def room_link():
+    # Read the active config from the verified unit. No room ID, key IDs or
+    # server error messages leave the host. This path never installs a meter.
+    path, _ = override()
+    file = root / ("room.json" if path.exists() else "config")
+    require(not file.is_symlink() and file.is_file(), 41)
+    address = json.loads(file.read_bytes()).get("stats", {}).get("listen", "")
+    if not re.fullmatch(r"127\.0\.0\.1:[0-9]{1,5}", address):
+        return "unknown"
+    port = int(address.split(":")[1])
+    require(1024 <= port <= 65535)
+    link = stats(port, link_only=True)
+    return link if link in ("up", "down", "connecting") else "unknown"
 
 
 def meeting_config(users):
@@ -526,6 +544,10 @@ def main():
             and (root / "owner").read_text().strip() == owner, 25)
     watch_name = "zv-access-" + unit + ".service"
     require((kind == "rtc") == (not (root / "network").exists()), 25)
+    if sys.argv[5:] == ["link"]:
+        require(kind == "rtc", 25)
+        print(room_link())
+        return
     if sys.argv[5:] == ["reset"]:
         sync(None, reset=True)
         return

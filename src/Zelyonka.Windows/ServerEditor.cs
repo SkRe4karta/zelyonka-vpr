@@ -382,10 +382,18 @@ internal sealed partial class MainWindow
                     else
                         RenderBody();
                     string result = report.Running ? "Служба запущена на VPS." : "Служба остановлена.";
+                    if (report.Running && action == HostAction.Status && stored.Rtc is { Guest: false })
+                        result = report.Link switch
+                        {
+                            RoomLink.Up => "VPS во встрече. Для проверки трафика запустите проверку HTTPS.",
+                            RoomLink.Connecting => "VPS подключается к встрече.",
+                            RoomLink.Down => "Служба работает, но VPS вышел из встречи.",
+                            _ => "Служба работает. Состояние встречи недоступно."
+                        };
                     if (stored.PendingMeeting != null)
                         result += changed ? " Встреча обновлена." : " Сохранена прежняя встреча.";
                     Log(result);
-                    Toast(result, !report.Running && action != HostAction.Stop);
+                    Toast(result, !report.Running && action != HostAction.Stop || report.Link == RoomLink.Down);
                 });
             }
             if (action == HostAction.Status)

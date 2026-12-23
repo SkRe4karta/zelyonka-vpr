@@ -348,6 +348,20 @@ class RoomTest(unittest.TestCase):
         self.assertEqual(self.starts, 0)
         self.assertFalse(self.dropin.exists())
 
+    def test_status_uses_runtime_meter_and_never_relays_arbitrary_fields(self):
+        self.m.stats.return_value = "connecting"
+        self.assertEqual(self.m.room_link(), "connecting")
+        self.m.stats.assert_called_once_with(18808, link_only=True)
+        self.request("b" * 64)
+        self.m.stats.return_value = "up"
+        self.assertEqual(self.m.room_link(), "up")
+        self.m.stats.return_value = "up\nkey=secret"
+        self.assertEqual(self.m.room_link(), "unknown")
+        self.m.stats.reset_mock()
+        (self.m.root / "room.json").write_text(self.original.replace("127.0.0.1", "192.0.2.1"))
+        self.assertEqual(self.m.room_link(), "unknown")
+        self.m.stats.assert_not_called()
+
     def test_temporary_stats_gap_keeps_room_and_counts_usage_once(self):
         key = "b" * 64
         self.request(key)
