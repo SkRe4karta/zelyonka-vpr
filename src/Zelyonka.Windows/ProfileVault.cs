@@ -46,53 +46,95 @@ internal sealed class ProfileVault(string folder)
     internal string Backup => Location + ".prev";
     private static readonly byte[] Entropy = "zelyonka vpr/state/v1"u8.ToArray();
     private const int MaxSize = 64 * 1024 * 1024;
+    // Each process writes only over the exact encrypted snapshot it loaded.
+    // The stand and the UI may share a file across Windows sessions.
+    private byte[]? revision;
+    private byte[]? lastSaved;
+    private static readonly JsonSerializerOptions Strict = new()
+    {
+        AllowDuplicateProperties = false, RespectNullableAnnotations = true
+    };
     internal ClientState Load()
     {
         if (!File.Exists(Location))
         {
             if (File.Exists(Backup))
                 throw new ClientException("Основное хранилище отсутствует. Можно восстановить предыдущую копию.");
+            revision = lastSaved = null;
             return new ClientState();
         }
-        return Read(Location);
+        var state = Read(Location, out var hash, out var fingerprint);
+        lastSaved = fingerprint;
+        revision = hash;
+        return state;
     }
 
     internal static byte[] Protect<T>(T model)
     {
         var bytes = JsonSerializer.SerializeToUtf8Bytes(model);
-        try
-        {
-            if (bytes.Length >= MaxSize - 8192)
-                throw new ClientException("Хранилище достигло лимита 64 МБ.");
-            return ProtectedData.Protect(bytes, Entropy, DataProtectionScope.CurrentUser);
-        }
+        try { return Seal(bytes); }
         finally { CryptographicOperations.ZeroMemory(bytes); }
     }
-    internal static T Decrypt<T>(byte[] file)
+    private static byte[] Seal(byte[] bytes)
+    {
+        if (bytes.Length >= MaxSize - 8192)
+            throw new ClientException("Хранилище достигло лимита 64 МБ.");
+        return ProtectedData.Protect(bytes, Entropy, DataProtectionScope.CurrentUser);
+    }
+    internal static T Decrypt<T>(byte[] file) => Decrypt<T>(file, out _);
+    private static T Decrypt<T>(byte[] file, out byte[] fingerprint)
     {
         if (file.Length is 0 or > MaxSize)
             throw new ClientException("Превышен допустимый размер данных.");
         var bytes = ProtectedData.Unprotect(file, Entropy, DataProtectionScope.CurrentUser);
         try
         {
-            return JsonSerializer.Deserialize<T>(bytes, new JsonSerializerOptions { AllowDuplicateProperties = false, RespectNullableAnnotations = true }) ??
+            fingerprint = SHA256.HashData(bytes);
+            return JsonSerializer.Deserialize<T>(bytes, Strict) ??
                 throw new ClientException("Файл повреждён.");
         }
         finally { CryptographicOperations.ZeroMemory(bytes); }
     }
 
-    internal static ClientState Read(string file)
+    internal static ClientState Read(string file) => Read(file, out _, out _);
+    private static ClientState Read(string file, out byte[] hash, out byte[] fingerprint)
     {
-        if (new FileInfo(file).Length > MaxSize)
+        using var input = File.OpenRead(file);
+        if (input.Length is 0 or > MaxSize)
             throw new ClientException("Слишком большой файл хранилища.");
-        var state = Decrypt<ClientState>(File.ReadAllBytes(file));
+        var encrypted = GC.AllocateUninitializedArray<byte>((int)input.Length);
+        input.ReadExactly(encrypted);
+        var state = Decrypt<ClientState>(encrypted, out fingerprint);
         StateValidation.Check(state);
+        hash = SHA256.HashData(encrypted);
         return state;
     }
     internal void Save(ClientState state)
     {
         Directory.CreateDirectory(folder);
-        Atomic(Location, Protect(state), Backup);
+        using var gate = new FileStream(Location + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite,
+            FileShare.None, 1, FileOptions.DeleteOnClose);
+        if (File.Exists(Location))
+        {
+            using var file = File.OpenRead(Location);
+            if (revision == null || file.Length > MaxSize || !revision.AsSpan().SequenceEqual(SHA256.HashData(file)))
+                throw Changed();
+        }
+        else if (revision != null || File.Exists(Backup)) throw Changed();
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(state);
+        try
+        {
+            // A no-op close should never rotate the last good backup away.
+            byte[] fingerprint = SHA256.HashData(bytes);
+            if (lastSaved != null && CryptographicOperations.FixedTimeEquals(lastSaved, fingerprint)) return;
+            var sealedState = Seal(bytes);
+            Atomic(Location, sealedState, Backup);
+            revision = SHA256.HashData(sealedState);
+            lastSaved = fingerprint;
+        }
+        finally { CryptographicOperations.ZeroMemory(bytes); }
+
+        static ClientException Changed() => new("Профили изменены в другой копии клиента. Перезапустите приложение, чтобы загрузить изменения.");
     }
     internal static void Atomic(string dest, byte[] encrypted, string? backup = null)
     {

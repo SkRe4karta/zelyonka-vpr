@@ -259,6 +259,25 @@ internal static class Preview
         var restored = store.Load();
         if (restored.Settings.LocalPort != 18290 || restored.Pick(2)?.Id != sample.Selected[2])
             throw new InvalidOperationException("Failed restore damaged live data");
+        var originalBackup = File.ReadAllBytes(store.Backup);
+        store.Save(sample);
+        if (!File.ReadAllBytes(store.Backup).SequenceEqual(originalBackup))
+            throw new InvalidOperationException("No-op rotated backup");
+        var other = new ProfileVault(work);
+        var concurrent = other.Load();
+        other.Save(concurrent);
+        if (!File.ReadAllBytes(store.Backup).SequenceEqual(originalBackup))
+            throw new InvalidOperationException("Reopening unchanged settings rotated backup");
+        concurrent.Settings.LocalPort = 18291;
+        other.Save(concurrent);
+        try
+        {
+            store.Save(sample);
+            throw new InvalidOperationException("Overwrote newer snapshot");
+        }
+        catch (ClientException) { }
+        if (store.Load().Settings.LocalPort != 18291 || ProfileVault.Read(store.Backup).Settings.LocalPort != 18290)
+            throw new InvalidOperationException("Concurrent update was lost");
         File.Delete(malformed);
         File.Delete(store.Location);
         File.Delete(store.Backup);
@@ -270,6 +289,7 @@ internal static class Preview
             throw new InvalidOperationException("Audit helper failed: " + result.Problem);
         var ui = MainWindow.AuditInterface(restored);
         File.WriteAllText(Path.Combine(folder, "audit.log"), "PASS CurrentUser DPAPI, backup rotation, integrity, WFP native layouts, named pipe IPC, broker validation-only mode\n" +
+            "PASS Unchanged settings preserve backup and a stale writer cannot overwrite profiles\n" +
             "PASS Native WFP application identifiers for all four Windows engines and loopback interface LUID\n" +
             "PASS Port ownership and rejection of foreign listeners\nPASS Meeting reconnect, refusal and conference end handling\n" +
             "PASS UI VPS automatic SSH sign-in, replacement cancellation and missing-login setup\n" +

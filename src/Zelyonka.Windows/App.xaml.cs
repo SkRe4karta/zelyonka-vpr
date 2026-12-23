@@ -101,6 +101,7 @@ public partial class App : Application
                 if (File.Exists(store.Location))
                     File.Copy(store.Location, store.Location + ".bad-" + Guid.NewGuid().ToString("N"));
                 ProfileVault.Atomic(store.Location, ProfileVault.Protect(state));
+                state = store.Load();
             }
             var window = new MainWindow(state, store);
             if (startup || lab || e.Args.Length == 0) window.PrepareLaunch(startup);
