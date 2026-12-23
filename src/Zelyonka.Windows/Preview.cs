@@ -43,6 +43,7 @@ internal static class Preview
         Capture("start", false, Theme.Light, 0, false);
         Capture("narrow", false, Theme.Dark, 0, false, width: 408, height: 536);
         Capture("empty", true, Theme.Dark, 0, false);
+        Capture("empty-compact", false, Theme.Dark, 2, false);
         Capture("rtc", true, Theme.Dark, 2);
         Capture("small", false, Theme.Light, 2);
         Capture("wg", true, Theme.Light, 1);
@@ -197,7 +198,20 @@ internal static class Preview
         Send(reconnect, "guest admission refused\nguest resumed");
         if (reconnect.Phase != MeetingPhase.Refused) throw new InvalidOperationException("Guest ignored admission refusal");
         var work = Path.Combine(folder, Guid.NewGuid().ToString("N"));
+        foreach (var payload in new[] { ExampleUri, ExampleWire(), RtcShare.Link(new RtcOptions { Key = RtcConfig.NewKey(), Room = "12345678901234" }),
+            "https://example.org/a?x=qr", XrayImport.Parse(ExampleUri).Profiles.Single().Payload, "Проверка UTF-8" })
+        {
+            var rendered = QrCodec.Render(payload);
+            if (QrCodec.Decode(rendered) != payload.Trim()) throw new InvalidOperationException("QR round trip");
+            using var png = new MemoryStream();
+            var encoder = new System.Windows.Media.Imaging.PngBitmapEncoder();
+            encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(rendered));
+            encoder.Save(png);
+            png.Position = 0;
+            if (QrCodec.Read(png) != payload.Trim()) throw new InvalidOperationException("QR PNG import");
+        }
         var store = new ProfileVault(work);
+        SshVaultChecks.Run(work);
         var sample = Sample(true);
         var sub = new Subscription { Name = "test", Url = "https://invalid.example/docs/REDACT_ME" };
         sample.Subscriptions.Add(sub);

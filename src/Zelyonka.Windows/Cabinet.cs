@@ -92,6 +92,7 @@ internal sealed partial class MainWindow
         {
             var host = Data.Servers.Single(s => s.Id == serverId);
             var profiles = Services(serverId);
+            var owners = profiles.Where(p => p.Engine == Engine.OlcRtc).ToArray();
             var members = Data.Users.Where(u => profiles.Any(p => p.Id == u.Parent)).ToArray();
             var info = Between(V(Txt(host.Name, 18, "Ink", true), Gap(4),
                 Detail(Previewing ? "Демонстрационные данные" : HostSummary(host))),
@@ -132,7 +133,7 @@ internal sealed partial class MainWindow
                 return Editor("Кабинет VPS", bodyView);
             }
             var stamp = members.Min(u => u.Checked);
-            var summary = V(Txt(members.Length + " всего   ·   " +
+            var summary = V(Txt(members.Length + " ключей   ·   " +
                     members.Count(u => u.Allowed && u.Applied) + " с доступом", 14, "Ink", true),
                 Gap(4), Detail(stamp == null ? "Обновите данные по SSH" : $"Данные от {stamp.Value.LocalDateTime:dd.MM HH:mm}"));
             bodyView.AddViews(Between(summary, Badge(Volume(members.Sum(u => (decimal)u.Used)) + " трафика")), Gap(13));
@@ -140,6 +141,20 @@ internal sealed partial class MainWindow
             void Draw()
             {
                 list.Children.Clear();
+                foreach (var owner in owners.Where(p => ("Владелец Телемост olcRTC " + p.Title)
+                    .Contains(search.Trim(), StringComparison.OrdinalIgnoreCase)))
+                {
+                    var pending = members.Any(u => u.Parent == owner.Id && u.Pending);
+                    bool legacy = members.Any(u => u.Parent == owner.Id && u.Room != owner.Rtc!.Room);
+                    var entry = V(Between(Txt(owner.Title, 15, "Ink", true, true), Badge("Владелец"),
+                            Icon("rtc", 17, "Accent").MarginOf(0, 0, 9, 0)), Gap(5),
+                        Detail(legacy ? "Телемост · сохранена отдельная встреча участников" : "Телемост · общая встреча"),
+                        Gap(10), Between(Row(pending ? "Завершить выдачу" : "Создать участника",
+                            pending ? "Проверьте ожидающий ключ" : "Личный ключ без лимитов",
+                            () => IssueMeeting(owner), "plus", "line"),
+                            IconButton("edit", "Открыть профиль владельца", () => EditProfile(owner), "Accent").MarginOf(7, 0, 0, 0)));
+                    list.AddViews(Card(entry, "Soft", 12, 12), Gap(9));
+                }
                 foreach (var u in members.Where(u => u.Name.Contains(search.Trim(), StringComparison.OrdinalIgnoreCase))
                     .OrderByDescending(u => u.Pending).ThenBy(u => u.Name))
                 {
@@ -276,9 +291,20 @@ internal sealed partial class MainWindow
         Confirm("Показать секретный ключ?", "Конфигурация содержит данные для входа. Передавайте файл только этому пользователю по защищённому каналу.", "Показать", Reveal);
     }
 
-    private void MemberRequest(Server host, Profile[] profiles, AccessUser? change)
+    private void IssueMeeting(Profile profile) => Safe(() =>
+    {
+        var p = Data.Profiles.Single(item => item.Id == profile.Id);
+        var host = Data.Servers.Single(s => s.Id == p.ServerId);
+        var pending = Data.Users.FirstOrDefault(u => u.Parent == p.Id && u.Pending);
+        if (pending != null) { OpenMember(host.Id, pending); return; }
+        var member = AccessUser.QuickMeeting(p, Data.Users);
+        MemberRequest(host, [p], member, directIssue: true);
+    });
+
+    private void MemberRequest(Server host, Profile[] profiles, AccessUser? change, bool directIssue = false)
     {
         if (profiles.Length == 0) { Toast("Установите протокол или проверьте состояние службы."); return; }
+        bool share = change is { Pending: true } && profiles[0].Engine == Engine.OlcRtc;
         void Apply(List<AccessUser> updates)
         {
             Commit(state =>
@@ -297,8 +323,16 @@ internal sealed partial class MainWindow
                     state.Users.Add(u);
                 }
             });
-            if (change == null) RenderBody();
+            if (change == null || directIssue) RenderBody();
             else Back();
+            if (share && change != null)
+            {
+                var member = Data.Users.Single(u => u.Id == change.Id);
+                if (!member.Pending && member.Applied && member.Allowed && member.Secret.Length > 0)
+                    ShareMeeting(Data.Profiles.Single(p => p.Id == member.Parent), member);
+                else Toast("Ключ сохранён. Перед выдачей проверьте доступ в кабинете VPS.");
+                return;
+            }
             Toast(change == null ? "Данные обновлены." : Previewing ? "Изменения внесены в демо." :
                 "VPS подтвердил настройки. Откройте пользователя для выдачи конфигурации.");
         }
@@ -311,10 +345,19 @@ internal sealed partial class MainWindow
             Apply(samples);
             return;
         }
+        var local = new SshVault(vault!);
+        bool saved = local.Has(host);
         var pass = Secret();
+        void EditLogin() { Dismiss(); Keep(() => HostForm(host)); }
+        if (!saved && host.Login == LoginKind.Key && string.IsNullOrEmpty(host.KeyPath))
+        {
+            Confirm("Нужен ключ SSH", "Выберите закрытый ключ или смените способ входа в профиле VPS.",
+                "Настроить вход", EditLogin);
+            return;
+        }
         void Send()
         {
-            string secret = pass.Password;
+            SshCredential secret = saved ? local.Saved(host) : pass.Password;
             pass.Clear();
             if (change is { Pending: true })
                 Commit(state =>
@@ -331,19 +374,28 @@ internal sealed partial class MainWindow
                 {
                     if (!change.Pending)
                         Commit(s => s.Users.Single(u => u.Id == change.Id).Applied = false);
-                    Back();
+                    if (directIssue) RenderBody();
+                    else Back();
                 }
             }
             Work("Сверяем доступ с VPS…", ct => RemoteHost.UsersAsync(host, secret, timeout, profiles, previous, change, ct),
                 Apply, failed: _ => Interrupted(), cancelled: Interrupted);
         }
+        if (directIssue && saved && change is { Pending: true, Allowed: true } &&
+            Data.Users.Any(u => u.Parent == change.Parent && !u.Pending && u.Checked != null))
+        {
+            Safe(Send);
+            return;
+        }
         var info = change == null ? "Загрузка списка пользователей и расхода. Настройки VPS останутся прежними." :
             change.Name + " · " + AccessName(profiles[0].Engine) + (change.Enabled ? " · разрешить доступ" : " · отключить доступ") +
             "\nПри первой выдаче на VPS будет установлена служба учёта с автозапуском." +
-            (profiles[0].Rtc == null ? "" : " При изменении набора ключей участники встречи переподключатся.");
+            (profiles[0].Rtc == null ? "" : " При первой выдаче и в старых установках пользователи могут переподключиться.");
         PopUp(V(Txt(host.Name + " · SSH", 18, "Ink", true), Gap(10), Detail(info), Gap(14),
-            Field(host.Login == LoginKind.Password ? "Пароль SSH" : "Парольная фраза ключа, если есть", pass,
-                "Только для этой операции. Проверяется сохранённый ключ хоста."),
+            saved ? V(Detail("Вход по сохранённым данным SSH.", "Accent"), Gap(8),
+                ActionButton("Изменить вход", EditLogin, "edit", "soft"), Gap(12)) :
+                Field(host.Login == LoginKind.Password ? "Пароль SSH" : "Парольная фраза ключа, если есть", pass,
+                    "Для одной операции. Запомнить вход можно в профиле VPS."),
             Pair(ActionButton("Отмена", Dismiss, style: "soft"),
                 ActionButton(change == null ? "Обновить" : "Применить", () => Safe(Send), "lock"))));
     }

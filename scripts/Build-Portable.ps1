@@ -61,7 +61,7 @@ try {
         }
     }
     Copy-Item -LiteralPath 'docs/licenses/SSH.NET.txt','docs/licenses/YamlDotNet.txt' -Destination $notices
-    Copy-Item -LiteralPath 'docs/START.md' -Destination $folder
+    Copy-Item -LiteralPath 'docs/START.md','docs/BETA.md' -Destination $folder
     foreach ($pattern in 'microsoft.netcore.app.runtime*LICENSE*','microsoft.windowsdesktop.app.runtime*LICENSE*','BouncyCastle*LICENSE*','Microsoft.Extensions.Logging*LICENSE*') {
         if (!(Get-ChildItem -LiteralPath $notices -File -Filter $pattern)) { throw "Missing $pattern" }
     }
@@ -70,7 +70,7 @@ try {
     $hashes = [ordered]@{}
     foreach ($file in (Get-ChildItem -LiteralPath $folder -Recurse -File | Sort-Object FullName)) {
         $relative = [IO.Path]::GetRelativePath($folder, $file.FullName).Replace('\','/')
-        if ($relative -cnotmatch '^(zelenoglasska\.exe|START\.md|THIRD-PARTY\.md|scripts/xray-awg\.patch|licenses/[\w.-]+|cores/(?:LICENSE[\w.-]*|NOTICE[\w.-]*|xray\.exe|sing-box\.exe|tun2proxy\.dll|zv-awg\.exe|olcrtc\.exe|wintun\.dll|olcrtc-linux-amd64|zv-telemost\.exe|zv-telemost-linux-amd64|amneziawg-go))$') {
+        if ($relative -cnotmatch '^(zelenoglasska\.exe|START\.md|BETA\.md|THIRD-PARTY\.md|scripts/xray-awg\.patch|licenses/[\w.-]+|cores/(?:LICENSE[\w.-]*|NOTICE[\w.-]*|xray\.exe|sing-box\.exe|tun2proxy\.dll|zv-awg\.exe|olcrtc\.exe|wintun\.dll|olcrtc-linux-amd64|zv-telemost\.exe|zv-telemost-linux-amd64|amneziawg-go))$') {
             throw "Unexpected file $relative in output"
         }
         $hashes[$relative] = (Get-FileHash -LiteralPath $file.FullName).Hash.ToLowerInvariant()

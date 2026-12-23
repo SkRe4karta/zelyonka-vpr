@@ -4,6 +4,8 @@
 
 | Компонент | Версия и источник | Использование |
 | --- | --- | --- |
+| [FlashCap](https://github.com/kekyo/FlashCap) | 1.14.0, Apache 2.0, Kouji Matsui | Видеокадры для QR по запросу. Текст лицензии Apache 2.0 включён в cores/LICENSE-olcRTC. |
+| [ZXing.Net](https://www.nuget.org/packages/ZXing.Net/0.16.11) | 0.16.11, Apache 2.0, Michael Jahn и авторы ZXing | Локальное распознавание и создание QR-кодов. Текст лицензии Apache 2.0 включён в cores/LICENSE-olcRTC. |
 | [Xray-core](https://github.com/XTLS/Xray-core/tree/676eaf66f8f05d4d558ee7a74b4736623d3feeb9) | v26.11.9, MPL 2.0 | Официальная Windows-сборка для Xray, WireGuard и локального моста olcRTC |
 | [Wintun](https://www.wintun.net/) | Из того же архива Xray, условия в LICENSE-Wintun | Только режим адаптера |
 | [sing-box](https://github.com/SagerNet/sing-box/tree/v1.14.10) | v1.14.10, GPL-3.0-or-later, см. LICENSE-sing-box | Отдельный процесс для TUN, [официальный выпуск Windows x64](https://github.com/SagerNet/sing-box/releases/tag/v1.14.10) без изменений |
@@ -15,7 +17,7 @@
 | [Pion WebRTC](https://github.com/pion/webrtc/tree/v4.2.15) | v4.2.15, MIT | Отдельный клиент и сервер Телемоста. Состав зависимостей приведён в go.mod и NOTICE-Go.txt. |
 | [SSH.NET](https://github.com/sshnet/SSH.NET/tree/eaa52dba9555ca1ce57972557277c46733987dc5) | 2026.0.1, MIT | SSH. Архив конфигурации передаётся по стандартному вводу команды |
 | [Bouncy Castle](https://github.com/bcgit/bc-csharp) | 2.7.0 | Стандартная генерация ключевых пар X25519 для WireGuard и AmneziaWG |
-| [YamlDotNet](https://github.com/aaubry/YamlDotNet/tree/2ed3325a9869c5b7109b7dda0cb17fe4294abbaa) | 18.1.1, MIT | Чтение событий YAML. Привязка произвольных типов отключена |
+| [YamlDotNet](https://github.com/YamlDotNet/YamlDotNet/releases/tag/v18.1.2) | 18.1.2, MIT | Чтение событий YAML. Привязка произвольных типов отключена |
 
 **Изменённая версия Xray** собирается только для AmneziaWG. Изменения опубликованы в [xray-awg.patch](scripts/xray-awg.patch) на условиях MPL 2.0. В этом варианте используется API amneziawg-go/v3. Добавлены параметры amnezia и keepAliveRange для передачи проверенных полей в UAPI, сохранение полного заголовка пакета и совместимые импорты интерфейса TUN. Обычная версия Xray из архива остаётся без изменений. Для воспроизведения исходного кода примените патч через git apply к указанному коммиту Xray-core. Лицензия исходных файлов и уведомления авторов сохраняются. У распространяемого изменённого бинарного файла должен быть доступный получателям соответствующий исходный код.
 

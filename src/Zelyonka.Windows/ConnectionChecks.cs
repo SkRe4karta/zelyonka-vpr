@@ -141,7 +141,10 @@ internal sealed partial class MainWindow
         try
         {
             if (icmp) return await PingServer(p, state.Settings, limit.Token);
-            var request = SessionRequest.Capture(state, p);
+            var request = status.Busy
+                ? session.RunningRequest is { } running && running.Profile.Id == p.Id ? running
+                    : throw new ClientException("Сеанс изменился. Повторите проверку.")
+                : SessionRequest.Capture(state, p);
             var sample = status.Busy ? await ProbeRunning(request, status, limit.Token) :
                 await ProbeDetached(request, limit.Token);
             string label = $"{sample.Ms} мс";

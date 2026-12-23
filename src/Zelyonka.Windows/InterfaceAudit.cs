@@ -51,6 +51,18 @@ internal sealed partial class MainWindow
             passed.Add(title);
         }
         app.Go(0);
+        Arrange();
+        Expect("first run offers four connection types", Walk<Button>(app.body)
+            .Count(v => AutomationProperties.GetName(v).StartsWith("Тип · ", StringComparison.Ordinal)) == 4);
+        Click("Тип · WireGuard");
+        Click("Тип · AmneziaWG");
+        app.Pref.MaskImports = false;
+        Click("Тип · olcRTC / WebRTC");
+        Find<TextBox>(v => AutomationProperties.GetName(v) == "Данные первого подключения").Text = "https://telemost.yandex.ru/j/12345678901234";
+        Click("Продолжить");
+        Expect("meeting links go to the server setup form", Walk<TextBox>(app.body).Any(x => x.Text.Contains("12345678901234")));
+        app.Pref.MaskImports = true;
+        app.Go(0);
         Click("Добавить подписку");
         var secretInput = Find<TextBox>(box => box.MaxLength == XrayImport.Limit);
         secretInput.Text =
@@ -60,6 +72,18 @@ internal sealed partial class MainWindow
         Click("Добавить выбранные");
         var first = app.Data.Pick(0)!;
         Expect("Xray import and selection", first.Title == "Local sample" && app.Data.Profiles.Count == 1);
+        var staged = app.Data.Copy(app.Data);
+        var captured = SessionRequest.Capture(staged, staged.Profiles[0]);
+        staged.Settings.Theme = Theme.Light;
+        staged.Profiles[0].Alias = "Renamed";
+        Expect("cosmetic edits do not prompt for a restart", !captured.PendingChanges(staged));
+        staged.Settings.GlobalDns = "dns.adguard.com";
+        staged.Profiles[0].Access = AccessMode.LocalProxy;
+        Expect("active session keeps DNS and adapter until reconnect", captured.PendingChanges(staged) &&
+            captured.Settings.GlobalDns == "" && captured.Profile.Access == AccessMode.Adapter);
+        var reconnect = SessionRequest.Capture(staged, staged.Profiles[0]);
+        Expect("next connection applies profile and DNS changes", !reconnect.PendingChanges(staged) &&
+            reconnect.Profile.Access == AccessMode.LocalProxy && reconnect.Settings.GlobalDns == "dns.adguard.com");
         app.ToggleWindow();
         Arrange();
         Expect("same selection in wide view", app.Wide && app.Data.Pick(0)?.Id == first.Id);
@@ -90,6 +114,11 @@ internal sealed partial class MainWindow
             Find<ComboBox>(v => AutomationProperties.GetName(v) == "Домены · режим").SelectedIndex == 0);
         Click("Список доменов");
         Find<TextBox>(v => AutomationProperties.GetName(v) == "Доменные имена").Text = "sample.example.org";
+        Find<TextBox>(v => AutomationProperties.GetName(v) == "Название списка").Text = "Мой список";
+        Click("Готово");
+        Expect("domain list is staged", app.Data.DomainLists.Count == 0);
+        Click("Список доменов");
+        Expect("domain list reopens", Find<TextBox>(v => AutomationProperties.GetName(v) == "Название списка").Text == "Мой список");
         Click("Отмена");
         Click("Добавить правило");
         Find<TextBox>(v => v.AcceptsReturn).Text = "*.example.org\napi.example.net";
@@ -99,6 +128,8 @@ internal sealed partial class MainWindow
         Click("Применить");
         Expect("multiple routes, priority and approval", app.Data.Rules.Mode == TrafficMode.Except &&
             app.Data.Rules.Items.Count == 2 && app.Data.Rules.Items[0].Value == "api.example.net");
+        Expect("persistent domain list binding", app.Data.DomainLists.Single().Name == "Мой список" &&
+            app.Data.Rules.DomainListId == app.Data.DomainLists.Single().Id);
         app.Go(1);
         app.AddProfile(1);
         Click("Вставить текст");
@@ -216,6 +247,9 @@ internal sealed partial class MainWindow
         Click("Проверить");
         Expect("no batch can start in a preview window", app.operation == null && !app.session.Busy &&
             app.measurements.Count == 0 && app.modal.Visibility != Visibility.Visible);
+        Expect("configs follow unpinned subscriptions", Walk<Button>(app.body)
+            .Select(AutomationProperties.GetName).Where(x => x.StartsWith("Источник · ", StringComparison.Ordinal))
+            .Last() == "Источник · Конфигурации");
         Click("Закрепить подписку");
         using (var menu = app.BuildTrayMenu())
         {
@@ -509,6 +543,10 @@ internal sealed partial class MainWindow
         app.OpenDiagnostics(coreStates);
         Click("Готово");
         app.OpenDemoCabinet();
+        Click("Создать участника");
+        Expect("shared meeting offers all invitation formats", new[] { "QR-код", "Ссылка", "Копировать текст", "Сохранить файл" }
+            .All(label => Walk<Button>(app.modal).Any(b => AutomationProperties.GetName(b) == label)));
+        Click("Закрыть");
         Click("Добавить");
         Find<TextBox>(v => AutomationProperties.GetName(v) == "Имя пользователя").Text = "Alice";
         Find<ComboBox>(v => AutomationProperties.GetName(v) == "Протокол").SelectedIndex = 1;

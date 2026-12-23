@@ -1,5 +1,4 @@
 using System.Windows.Automation;
-using Microsoft.Win32;
 
 namespace Zelyonka.Windows;
 
@@ -20,7 +19,7 @@ internal sealed partial class MainWindow
             "При совпадении обоих списков решает домен. ") + mode;
     }
 
-    private FrameworkElement SplitLists(RoutingPolicy policy, Action changed)
+    private FrameworkElement SplitLists(RoutingPolicy policy, DomainLibrary library, Guid? owner, Action changed)
     {
         bool ready = false;
         var priority = Select(policy.ApplicationsFirst ? 1 : 0, "Сначала домены", "Сначала приложения");
@@ -41,7 +40,11 @@ internal sealed partial class MainWindow
             var hint = Detail("");
             var selection = new WrapPanel();
             int visible = 8;
-            var open = ActionButton("Список", () => EditSplitList(policy, apps, select, Update), "edit", "soft");
+            var open = ActionButton("Список", () =>
+            {
+                if (apps) EditAppList(policy, select, Update);
+                else EditDomainList(policy, library, owner, select, Update);
+            }, "edit", "soft");
             AutomationProperties.SetName(open, apps ? "Список приложений" : "Список доменов");
             void Update()
             {
@@ -70,6 +73,15 @@ internal sealed partial class MainWindow
                     if (count > visible)
                         selection.Children.Add(Btn($"+{count - visible}", () => { visible += 24; Update(); }, "text").MarginOf(0, 7, 0, 0));
                 }
+                else if (library.Find(policy.DomainListId) is { } bound)
+                {
+                    var item = Btn(H(Icon("globe", 13, "Accent"), Gap(6), Txt(bound.Name, 12, "Ink").Limit(205)),
+                        () => EditDomainList(policy, library, owner, select, Update), "soft", bound.Name);
+                    item.MinHeight = 28;
+                    item.Padding = new Thickness(9, 4, 9, 4);
+                    AutomationProperties.SetName(item, "Изменить список " + bound.Name);
+                    selection.Children.Add(item.MarginOf(0, 7, 0, 0));
+                }
                 hint.Text = choice switch
                 {
                     SplitListMode.Off => "Список не влияет на маршрутизацию.",
@@ -91,13 +103,12 @@ internal sealed partial class MainWindow
         return sections;
     }
 
-    private void EditSplitList(RoutingPolicy policy, bool apps, ComboBox select, Action changed)
+    private void EditAppList(RoutingPolicy policy, ComboBox select, Action changed)
     {
-        var current = apps ? policy.Applications : policy.Domains;
         var mode = Select(select.SelectedIndex, SplitChoices);
-        var entries = Box(string.Join(Environment.NewLine, current), 1024 * 1026, true);
+        var entries = Box(string.Join(Environment.NewLine, policy.Applications), 1024 * 1026, true);
         entries.Height = 170;
-        AutomationProperties.SetName(entries, apps ? "Пути к программам" : "Доменные имена");
+        AutomationProperties.SetName(entries, "Пути к программам");
         void Append(string path)
         {
             if (path.Length == 0) return;
@@ -105,76 +116,135 @@ internal sealed partial class MainWindow
             entries.AppendText(path);
             entries.ScrollToEnd();
         }
-        FrameworkElement DomainTools()
-        {
-            void Merge(IEnumerable<string> extra)
-            {
-                var previous = RoutingPolicy.NormalizeList(Validate.List(entries.Text), false);
-                var combined = RoutingPolicy.NormalizeList(previous.Concat(extra), false);
-                entries.Text = string.Join(Environment.NewLine, combined);
-                entries.ScrollToEnd();
-                Toast($"Добавлено доменов — {combined.Count - previous.Count}");
-            }
-            void Import()
-            {
-                if (Previewing) { Toast("Импорт доступен в основном окне."); return; }
-                var dialog = new OpenFileDialog { Filter = "Домены (*.txt, *.list)|*.txt;*.list|Все файлы|*.*", CheckFileExists = true };
-                if (dialog.ShowDialog(this) != true) return;
-                using var input = dialog.OpenFile();
-                Merge(DomainListFile.Read(input));
-            }
-            void Export()
-            {
-                if (Previewing) { Toast("Экспорт доступен в основном окне."); return; }
-                byte[] bytes = DomainListFile.Export(Validate.List(entries.Text));
-                var dialog = new SaveFileDialog { Filter = "Список доменов (*.txt)|*.txt|Список (*.list)|*.list",
-                    FileName = "domains.txt", OverwritePrompt = true, AddExtension = true };
-                if (dialog.ShowDialog(this) != true) return;
-                if (System.IO.Path.GetExtension(dialog.FileName).ToLowerInvariant() is not (".txt" or ".list"))
-                    throw new ClientException("Выберите .txt или .list.");
-                using (var output = dialog.OpenFile()) output.Write(bytes);
-                Toast("Список сохранён.");
-            }
-            var panel = V(Pair(ActionButton("Из файла", () => Safe(Import), "folder", "soft"),
-                ActionButton("Сохранить как", () => Safe(Export), "file", "soft")));
-            var groups = Data.Subscriptions.SelectMany(Subscriptions.DomainSources).ToArray();
-            if (groups.Length > 0)
-            {
-                var picker = Select(0, groups.Select(g => $"{g.Label} · {g.Domains.Length}").ToArray());
-                AutomationProperties.SetName(picker, "Домены из подписки");
-                panel.AddViews(Gap(10), Detail("Из подписки · копируются только домены"), Gap(5),
-                    Between(picker, IconButton("plus", "Добавить домены из подписки",
-                        () => Safe(() => Merge(groups[picker.SelectedIndex].Domains)), "Accent").MarginOf(6, 0, 0, 0)));
-            }
-            return panel;
-        }
-        FrameworkElement pick = apps ? Pair(ActionButton("Выбрать .exe", () =>
+        var pick = Pair(ActionButton("Выбрать .exe", () =>
         {
             var selection = Box("", 1024);
             PickExe(selection);
             Append(selection.Text);
-        }, "folder", "soft"), ActionButton("Из процессов", () => Processes(entries, Append), "monitor", "soft")) : DomainTools();
+        }, "folder", "soft"), ActionButton("Из процессов", () => Processes(entries, Append), "monitor", "soft"));
         void Apply()
         {
-            var values = apps ? entries.Text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-                : Validate.List(entries.Text);
-            var normalized = RoutingPolicy.NormalizeList(values, apps);
+            var values = entries.Text.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            var normalized = RoutingPolicy.NormalizeList(values, true);
             if (normalized.Count == 0 && mode.SelectedIndex != (int)SplitListMode.Off)
                 throw new ClientException("Добавьте хотя бы одну строку или выключите список.");
-            if (normalized.Count + (apps ? policy.Domains : policy.Applications).Count + policy.Items.Count > 1024)
+            if (normalized.Count + policy.Domains.Count + policy.Items.Count > 1024)
                 throw new ClientException("Суммарный предел для списков и расширенных правил — 1024.");
-            if (apps) policy.Applications = normalized;
-            else policy.Domains = normalized;
+            policy.Applications = normalized;
             Dismiss();
             if (select.SelectedIndex != mode.SelectedIndex) select.SelectedIndex = mode.SelectedIndex;
             else changed();
         }
-        var help = apps ? "По одному полному пути к .exe в строке. Дочерние процессы добавляйте отдельно." :
-            "По одному домену в строке, без https://. Например, example.org охватывает и его поддомены.";
-        PopUp(V(Caption(apps ? "Список приложений" : "Список доменов"), Field("Режим списка", mode),
-            Detail(help), Gap(8), entries, Gap(9), pick, Gap(10),
-            Detail("Изменения вступят в силу после сохранения правил."),
+        PopUp(V(Caption("Список приложений"), Field("Режим списка", mode),
+            Detail("По одному полному пути к .exe в строке. Дочерние процессы добавляйте отдельно."),
+            Gap(8), entries, Gap(9), pick, Gap(10), Detail("Изменения вступят в силу после сохранения правил."),
             Gap(13), Pair(ActionButton("Отмена", Dismiss, style: "soft"),
+                ActionButton("Готово", () => Safe(Apply), "check"))), 530);
+    }
+
+    private void EditDomainList(RoutingPolicy policy, DomainLibrary library, Guid? owner, ComboBox select, Action changed)
+    {
+        var mode = Select(select.SelectedIndex, SplitChoices);
+        var available = library.Lists.ToList();
+        var picker = Select(available.FindIndex(l => l.Id == policy.DomainListId) + 1,
+            ["＋ Новый список", .. available.Select(l => $"{l.Name} · {l.Domains.Count}")]);
+        AutomationProperties.SetName(picker, "Библиотека доменов");
+        var name = Box("", DomainLibrary.NameLimit);
+        AutomationProperties.SetName(name, "Название списка");
+        var entries = Box("", 1024 * 258, true);
+        entries.Height = 145;
+        AutomationProperties.SetName(entries, "Доменные имена");
+        var usage = Detail("");
+        var reset = Btn("Сбросить ввод", null, "text");
+        var copy = IconButton("copy", "Создать копию списка", () =>
+        {
+            var text = entries.Text;
+            picker.SelectedIndex = 0;
+            entries.Text = text;
+            name.SelectAll();
+            name.Focus();
+        });
+        var confirmDelete = V();
+        var remove = IconButton("remove", "Удалить список", () => confirmDelete.ShowIf(true), "Danger");
+        NamedDomainList? Selected() => picker.SelectedIndex > 0 ? available[picker.SelectedIndex - 1] : null;
+        string originalName = "", originalEntries = "";
+        void ShowChanges()
+        {
+            bool editing = name.Text != originalName || entries.Text != originalEntries;
+            picker.IsEnabled = !editing;
+            reset.ShowIf(editing);
+            confirmDelete.ShowIf(false);
+        }
+        void LoadList()
+        {
+            var list = Selected();
+            name.Text = list?.Name ?? library.SuggestName();
+            entries.Text = list == null ? "" : string.Join(Environment.NewLine, list.Domains);
+            entries.ScrollToHome();
+            originalName = name.Text;
+            originalEntries = entries.Text;
+            int others = list == null ? 0 : library.OtherBindings(list.Id, owner);
+            copy.ShowIf(list != null);
+            remove.ShowIf(list != null && others == 0);
+            usage.Text = $"Других наборов с этим списком — {others}. Для независимых изменений создайте копию.";
+            usage.ShowIf(others > 0);
+            ShowChanges();
+        }
+        reset.Click += (_, _) => LoadList();
+        picker.SelectionChanged += (_, _) => LoadList();
+        name.TextChanged += (_, _) => ShowChanges();
+        entries.TextChanged += (_, _) => ShowChanges();
+        void Done(int selectedMode)
+        {
+            Dismiss();
+            if (select.SelectedIndex != selectedMode) select.SelectedIndex = selectedMode;
+            else changed();
+        }
+        void Apply()
+        {
+            library.Save(policy, Selected()?.Id, name.Text, Validate.List(entries.Text));
+            Done(mode.SelectedIndex);
+        }
+        void Delete()
+        {
+            if (Selected() is not { } target) return;
+            library.Remove(target.Id, owner, policy);
+            Done((int)policy.DomainMode);
+        }
+        confirmDelete.AddViews(Detail("Удалить список из библиотеки при сохранении правил?"),
+            Gap(6), Pair(ActionButton("Оставить", () => confirmDelete.ShowIf(false), style: "soft"),
+                ActionButton("Удалить список", () => Safe(Delete), style: "danger")), Gap(8));
+        LoadList();
+        if (policy.DomainListId == null && policy.Domains.Count > 0)
+            entries.Text = string.Join(Environment.NewLine, policy.Domains);
+        var groups = Data.Subscriptions.SelectMany(Subscriptions.DomainSources).ToArray();
+        var sources = V();
+        if (groups.Length > 0)
+        {
+            var feeds = Select(0, groups.Select(g => $"{g.Label} · {g.Domains.Length}").ToArray());
+            AutomationProperties.SetName(feeds, "Домены из подписки");
+            void Merge()
+            {
+                var previous = RoutingPolicy.NormalizeList(Validate.List(entries.Text), false);
+                var combined = RoutingPolicy.NormalizeList(previous.Concat(groups[feeds.SelectedIndex].Domains), false);
+                entries.Text = string.Join(Environment.NewLine, combined);
+                entries.ScrollToEnd();
+                Toast($"Добавлено доменов — {combined.Count - previous.Count}");
+            }
+            sources.AddViews(Gap(8), Detail("Из подписки · только домены и поддомены"), Gap(5),
+                Between(feeds, IconButton("plus", "Добавить домены из подписки",
+                    () => Safe(Merge), "Accent").MarginOf(6, 0, 0, 0)));
+        }
+        var detach = Btn("Отвязать список", () =>
+        {
+            DomainLibrary.Detach(policy);
+            Done((int)SplitListMode.Off);
+        }, "text").ShowIf(policy.DomainListId.HasValue);
+        PopUp(V(Between(Caption("Список доменов"), reset), Between(picker, H(copy, remove)),
+            Gap(8), usage, confirmDelete, Field("Название списка", name), Field("Режим списка", mode),
+            Detail("По одному домену в строке, без https://. Поддомены включены."),
+            Gap(6), entries, sources, Gap(10), Between(Detail("Сохранится вместе с правилами."), detach),
+            Gap(10), Pair(ActionButton("Отмена", Dismiss, style: "soft"),
                 ActionButton("Готово", () => Safe(Apply), "check"))), 530);
     }
 }

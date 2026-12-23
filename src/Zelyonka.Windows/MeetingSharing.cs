@@ -5,9 +5,10 @@ namespace Zelyonka.Windows;
 
 internal sealed partial class MainWindow
 {
-    private FrameworkElement ImportMeeting()
+    private FrameworkElement ImportMeeting(string initial = "")
     {
-        var raw = Box("", RtcShare.Limit, true);
+        if (initial.Length > RtcShare.Limit) throw new ClientException("Ограничение импорта olcRTC — 16 КБ.");
+        var raw = Box(initial, RtcShare.Limit, true);
         raw.Height = 116;
         var name = Box("", 80);
         void Paste()
@@ -31,9 +32,10 @@ internal sealed partial class MainWindow
             }
             finally { Array.Clear(data); }
         }
-        void Review()
+        void Review(string value)
         {
-            var o = RtcShare.Read(raw.Text, Pref.RtcDns, Pref.DefaultRtcUdp);
+            var o = RtcShare.Read(value, Pref.RtcDns, Pref.DefaultRtcUdp);
+            if (value != raw.Text) raw.Text = value;
             var p = RtcConfig.Create(string.IsNullOrWhiteSpace(name.Text) ? o.ProviderLabel : name.Text, o);
             string service = o.Service == ServiceKind.Jitsi ? o.ProviderLabel + " · " + new Uri(o.Room).Host : o.ProviderLabel;
             Confirm("Добавить профиль olcRTC?", $"{p.Name}\n{service} · {o.Transport}\nБудут использованы локальные настройки DNS и прокси.", "Добавить", () =>
@@ -49,8 +51,9 @@ internal sealed partial class MainWindow
             Field("Ссылка или конфигурация", ProtectedImport(raw), "olcrtc://, YAML или JSON с личным ключом."),
             Pair(ActionButton(Previewing ? "Вставить пример" : "Вставить", () => Safe(Paste), "clipboard", "soft"),
                 ActionButton("Из файла", () => Safe(Open), "file", "soft")),
+            Gap(8), ActionButton("Считать QR-код", () => Safe(() => ScanQr(value => Safe(() => Review(value)))), "qr", "line"),
             Gap(12), Field("Название профиля", name, "По умолчанию — название сервиса.")),
-            ActionButton("Продолжить", () => Safe(Review), "next"));
+            ActionButton("Продолжить", () => Safe(() => Review(raw.Text)), "next"));
     }
 
     private void ShareMeeting(Profile p, AccessUser? member = null)
@@ -59,11 +62,15 @@ internal sealed partial class MainWindow
         string title = member?.Name ?? p.Title;
         var panel = V(Txt(title, 18, "Ink", true, true), Gap(8));
         if (owner && AccessUser.Supports(p) && p.ServerId is Guid host)
-            panel.AddViews(Row("Выдать личный ключ", "Новый пользователь в кабинете VPS", () =>
+            panel.AddViews(Row("Создать участника", "Личный ключ без ограничения срока и трафика", () =>
+            {
+                Dismiss();
+                IssueMeeting(p);
+            }, "plus", "line"), Gap(8), ActionButton("Задать имя и лимиты", () =>
             {
                 Dismiss();
                 OpenMember(host, serviceId: p.Id);
-            }, "plus", "line"), Gap(12));
+            }, "settings", "soft"), Gap(12));
         string caution = owner ? "Ключ владельца даёт полный доступ без лимитов. Используйте его только на собственных устройствах." :
             member == null ? "Копия содержит ваш ключ. При передаче другие устройства разделят этот доступ." :
             "В конфигурации личный ключ пользователя. Передайте её только получателю по защищённому каналу.";
@@ -76,7 +83,9 @@ internal sealed partial class MainWindow
                 // Check the current authorization again on the final action. Never
                 // fall back to the owner credential when a user's key is missing.
                 var o = member == null ? p.Rtc! : member.ClientMeeting(p);
-                if (format == 2)
+                if (format == 3)
+                    ShowQr(title + " · olcRTC", RtcShare.Link(o));
+                else if (format == 2)
                     WriteConfig("olcrtc-" + (member?.Id ?? p.Id).ToString("N")[..10] + ".yaml", "olcRTC|*.yaml", RtcShare.Configuration(o));
                 else
                     CopyPrivateLink(format == 0 ? RtcShare.Link(o) : RtcShare.Configuration(o),
@@ -86,7 +95,8 @@ internal sealed partial class MainWindow
             else { Dismiss(); Safe(Proceed); }
         }
         if (owner) panel.AddViews(Txt("Перенос на другое устройство", 14, "Muted", true), Gap(8));
-        panel.AddViews(ActionButton("Скопировать ссылку olcrtc://", () => Export(0), "link", "soft"), Gap(8),
+        panel.AddViews(Pair(ActionButton("Ссылка", () => Export(0), "link", "soft"),
+                ActionButton("QR-код", () => Export(3), "qr", "soft")), Gap(8),
             Pair(ActionButton("Копировать текст", () => Export(1), "copy", "soft"),
                 ActionButton("Сохранить файл", () => Export(2), "file", "soft")),
             Gap(12), ActionButton("Закрыть", Dismiss, style: "soft"));

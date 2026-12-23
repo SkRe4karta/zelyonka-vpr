@@ -21,6 +21,8 @@
     <Using Include="Zelyonka.Core"/>
     <Using Include="Zelyonka.Windows.Ui" Static="true"/>
     <ProjectReference Include="../Zelyonka.Core/Zelyonka.Core.csproj"/>
+    <PackageReference Include="ZXing.Net" Version="0.16.11" />
+    <PackageReference Include="FlashCap" Version="1.14.0" />
     <Content Include="../../artifacts/cores/sing-box.exe;../../artifacts/cores/tun2proxy.dll"
              Condition="Exists('../../artifacts/cores/sing-box.exe')" Link="cores/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true"/>
     <Content Include="../../artifacts/cores/xray.exe;../../artifacts/cores/wintun.dll;../../artifacts/cores/zv-awg.exe;../../artifacts/cores/olcrtc.exe;../../artifacts/cores/olcrtc-linux-amd64;../../artifacts/cores/zv-telemost.exe;../../artifacts/cores/zv-telemost-linux-amd64;../../artifacts/cores/amneziawg-go;../../artifacts/cores/LICENSE*;../../artifacts/cores/NOTICE*"

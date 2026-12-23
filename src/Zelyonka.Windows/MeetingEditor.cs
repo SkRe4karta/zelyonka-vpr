@@ -15,13 +15,15 @@ internal sealed partial class MainWindow
     }
     private void NewRtc(bool auto = false) => Keep(() => MeetingForm(null, auto));
     private void EditRtc(Profile p) => Keep(() => MeetingForm(p, false));
-    private FrameworkElement MeetingForm(Profile? source, bool auto, bool previewGuest = false, Server? cabinetHost = null, bool telemost = false)
+    private FrameworkElement MeetingForm(Profile? source, bool auto, bool previewGuest = false, Server? cabinetHost = null,
+        bool telemost = false, string? initialRoom = null)
     {
         var old = source == null ? null : Data.Copy(source);
         var options = old?.Rtc ?? new RtcOptions
         {
             Key = RtcConfig.NewKey(),
-            Service = telemost || auto || cabinetHost != null ? ServiceKind.Telemost : Pref.DefaultService,
+            Service = telemost || auto || cabinetHost != null || initialRoom != null ? ServiceKind.Telemost : Pref.DefaultService,
+            Room = initialRoom ?? "",
             Udp = Pref.DefaultRtcUdp,
             Resolver = Pref.RtcDns
         };
@@ -135,7 +137,7 @@ internal sealed partial class MainWindow
         var limit = Box(options.Failures.ToString(), 2);
         var duration = Box(options.SessionMinutes.ToString(), 5);
         var meeting = V(old == null && !auto && cabinetHost == null
-                ? Row("Импорт olcRTC", "Ссылка, текст или файл конфигурации", () => Keep(ImportMeeting), "link", "line").MarginOf(0, 0, 0, 12) : null,
+                ? Row("Импорт olcRTC", "Ссылка, QR-код, текст или файл", () => Keep(() => ImportMeeting()), "link", "line").MarginOf(0, 0, 0, 12) : null,
             Field("Сервис видеосвязи", service), DeveloperMode ? guestField : null,
             DeveloperMode ? linked : null, method, DeveloperMode ? automatic : null, manual,
             roleField, Field("Название профиля", name),
@@ -189,7 +191,9 @@ internal sealed partial class MainWindow
                   _ => "Вставьте ID комнаты или ссылку https://stream.wb.ru/meet/… . Для WB Stream используйте VP8 или SEI."
             };
             bool install = old == null && role.SelectedIndex == 0;
-            keyHint.Text = install ? "Сгенерирован отдельный ключ. Установщик настроит обе стороны." :
+            keyHint.Text = install && tm && !useGuest ?
+                "Ваш профиль станет владельцем встречи. В кабинете VPS можно выдать каждому участнику личный ключ." :
+                install ? "Сгенерирован отдельный ключ. Установщик настроит обе стороны." :
                 "Ключ должен совпадать с сервером. Введите 64 символа в шестнадцатеричном формате.";
             next.Content = install ? "Далее  ·  Выбрать VPS" : old?.Managed == true ? "Обновить встречу на VPS" : "Сохранить профиль";
             if (install && cabinetHost != null) next.Content = "Далее  ·  SSH";

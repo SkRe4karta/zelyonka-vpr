@@ -36,7 +36,15 @@ if [ -n "$overrides" ]; then
     test "$overrides" = "$dropin" && test ! -L "$dropin" && test -f "$dropin" || exit 25
     test ! -L "/run/systemd/system/$unit.service.d" && test "$(stat -c '%u:%a' "$dropin")" = "0:600" || exit 25
     grep -Fqx "LoadCredential=config:$folder/config" "$folder/unit" || exit 25
-    printf '[Service]\nLoadCredential=\nLoadCredential=config:%s/room.json\n' "$folder" | cmp -s - "$dropin" || exit 25
+    base_override() {
+        printf '[Service]\nLoadCredential=\nLoadCredential=config:%s/room.json\n' "$folder"
+    }
+    if ! base_override | cmp -s - "$dropin"; then
+        test ! -L "$folder/room-keys" && test -d "$folder/room-keys" || exit 25
+        test ! -L "$folder/room-keys/active" && test -f "$folder/room-keys/active" || exit 25
+        { base_override; printf 'BindReadOnlyPaths=%s/room-keys:/run/%s/room-keys\n' "$folder" "$unit"; } |
+            cmp -s - "$dropin" || exit 25
+    fi
 fi
 digest() {
     sha256sum "$folder/config" | awk '{print $1}'

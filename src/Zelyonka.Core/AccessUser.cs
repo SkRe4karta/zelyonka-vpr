@@ -39,6 +39,25 @@ public sealed class AccessUser
         next.Service != ServiceKind.Telemost || (Room == previousRoom) != (Room == next.Room) ||
         Identity == ManagedService.Digest(next.Key.ToLowerInvariant());
 
+    // The managed profile is already the owner's client. Never create an
+    // AccessUser with the owner's key, even when the member list is empty.
+    public static AccessUser QuickMeeting(Profile p, IEnumerable<AccessUser> previous)
+    {
+        if (p.Engine != Engine.OlcRtc || !Supports(p))
+            throw new ClientException("Сначала установите olcRTC с Телемостом на VPS.");
+        var users = previous.Where(u => u.Parent == p.Id).ToArray();
+        if (users.Any(u => u.Pending))
+            throw new ClientException("Завершите выдачу предыдущего ключа или обновите список по SSH.");
+        if (users.Length >= 252) throw new ClientException("В этой службе уже 252 пользователя.");
+        string room = users.FirstOrDefault()?.Room ?? p.Rtc!.Room;
+        if (users.Any(u => u.Room != room))
+            throw new ClientException("Уточните встречу. Обновите список пользователей по SSH.");
+        var names = users.Select(u => u.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        int index = 1;
+        while (names.Contains("Участник " + index)) index++;
+        return Issue(p, "Участник " + index, room);
+    }
+
     public static AccessUser Issue(Profile p, string name, string room = "")
     {
         if (!Supports(p)) throw new ClientException("Сначала завершите установку протокола на VPS.");
@@ -166,7 +185,7 @@ public static partial class RemoteHost
         return result;
     }
 
-    public static Task<List<AccessUser>> UsersAsync(Server server, string secret, int seconds, Profile[] profiles,
+    public static Task<List<AccessUser>> UsersAsync(Server server, SshCredential secret, int seconds, Profile[] profiles,
         List<AccessUser> previous, AccessUser? change, CancellationToken ct) =>
         WithSession(server, secret, seconds, ct, async client =>
         {

@@ -73,7 +73,7 @@ internal sealed partial class MainWindow
             foreach (var s in Data.Servers)
                 list.AddViews(Row(s.Name, HostSummary(s), () => Keep(() => HostForm(s, choice)), "node", "line"), Gap(8));
             list.AddViews(ActionButton("Другой сервер", () => Keep(() => HostForm(null, choice)), "plus", "soft"), Gap(14),
-                Note("Пароль или парольная фраза не сохраняются. Перед записью будут показаны результаты проверки."));
+                Note("Данные входа можно сохранить на этом компьютере после проверки SSH."));
             return Editor("Выбрать VPS", list);
         });
     }
@@ -110,6 +110,11 @@ internal sealed partial class MainWindow
         var method = Select((int)original.Login, "Закрытый ключ SSH", "Пароль");
         var path = Box(original.KeyPath, 1024).ReadOnlyField();
         var secret = Secret();
+        var local = !Previewing && vault != null ? new SshVault(vault) : null;
+        bool saved = current != null && local?.Has(original) == true;
+        bool replacing = false;
+        bool UseSaved() => saved && !replacing;
+        var remember = Switch("Запомнить вход на этом компьютере", current == null && !Previewing);
         var publicAddr = Box(original.EndpointOverride);
         var prompt = Txt("", 13.5, "Ink", true, true);
         var choose = IconButton("folder", "Открыть файл", () =>
@@ -123,22 +128,57 @@ internal sealed partial class MainWindow
             if (file.ShowDialog(this) == true)
                 path.Text = file.FileName;
         }, "Accent");
-        var key = Field("Ключ SSH", Between(path, choose.MarginOf(5, 0, 0, 0)), "Путь хранится с профилем. Содержимое ключа на VPS не отправляется.");
+        var key = Field("Закрытый ключ SSH", Between(path, choose.MarginOf(5, 0, 0, 0)),
+            "Выберите файл закрытого ключа. На VPS должен быть соответствующий открытый ключ.");
         bool auth = !demo && (deploy != null || manage);
+        var entry = V(prompt, Gap(6), secret, Gap(9));
+        var loginForm = V(Field("Способ входа", method), key, entry, remember, Gap(4),
+            Detail("Пароль или копия ключа с парольной фразой защищены Windows и не входят в резервную копию."), Gap(12));
+        var savedTitle = Txt("", 14, "Accent", true);
+        var savedPanel = new Border();
+        savedPanel.Child = Card(V(savedTitle, Gap(5), Detail("Только для этой учётной записи Windows."), Gap(10),
+            Pair(ActionButton("Заменить", () =>
+            {
+                replacing = true;
+                remember.IsChecked = true;
+                remember.IsEnabled = false;
+                path.Clear();
+                DrawMethod();
+            }, "edit", "soft"), ActionButton("Забыть", () =>
+                Confirm("Забыть вход?", "Сохранённые данные SSH будут удалены с этого компьютера. На VPS ничего не изменится.", "Забыть", () =>
+                {
+                    if (local == null || !UseSaved()) return;
+                    local.Forget(original);
+                    saved = false;
+                    path.Clear();
+                    DrawMethod();
+                    Toast("Данные входа удалены с компьютера.");
+                }, true), "remove", "danger"))), "Soft", 12, 12).MarginOf(0, 0, 0, 14);
         var fields = V(manage ? Card(V(Txt(original.Name, 15, "Ink", true), Gap(5), Detail(target!.Title + "  ·  " + target.TunnelName + ".service"))).MarginOf(0, 0, 0, 14) : null,
             manage ? null : Field("Название VPS", label, "Можно оставить пустым. Тогда будет использовано «Мой VPS»."),
             manage ? null : Columns(Field("IP или домен VPS", address).MarginOf(0, 0, 10, 0), Field("SSH-порт", port), 0, 103),
             Field("Пользователь", login, manage ? null : "Root или пользователь с sudo без запроса дополнительного пароля."),
-            demo ? Note("Демо · вводить пароль или выбирать ключ не нужно. Подключения по SSH не будет.", "lock") : Field("Способ входа", method), demo ? null : key,
-            auth ? V(prompt, Gap(6), secret, Gap(8), Detail("Используется для этой операции и не сохраняется."), Gap(12)) : null);
+            demo ? Note("Демо · вводить пароль или выбирать ключ не нужно. Подключения по SSH не будет.", "lock") : savedPanel,
+            demo ? null : loginForm);
         void DrawMethod()
         {
+            login.IsReadOnly = UseSaved();
+            savedTitle.Text = original.Login == LoginKind.Password ? "Пароль SSH сохранён" : "Ключ SSH сохранён";
+            savedPanel.ShowIf(UseSaved());
+            loginForm.ShowIf(!UseSaved());
+            entry.ShowIf(auth || remember.IsChecked == true);
             key.ShowIf(method.SelectedIndex == 0);
             prompt.Text = method.SelectedIndex == 0 ? "Парольная фраза, если есть" : "Пароль SSH";
-            secret.Password = "";
+            System.Windows.Automation.AutomationProperties.SetName(secret, prompt.Text);
+            secret.Clear();
         }
         DrawMethod();
         method.SelectionChanged += (_, _) => DrawMethod();
+        remember.Click += (_, _) =>
+        {
+            entry.ShowIf(auth || remember.IsChecked == true);
+            if (!auth && remember.IsChecked != true) secret.Clear();
+        };
         if (!manage)
             fields.AddViews(Advanced(V(Field("Отдельный адрес VPN", publicAddr, "Пустое поле — использовать адрес VPS. Порт туннеля сохранится при смене IP.")), "Публичный адрес для клиентов"));
         if (current?.Fingerprint.Length > 0)
@@ -156,13 +196,15 @@ internal sealed partial class MainWindow
             else if (!Data.Profiles.Any(p => p.ServerId == current.Id))
                 fields.AddViews(Gap(10), ActionButton("Удалить запись о VPS", () => Confirm("Удалить запись?", "На сервере ничего не изменится.", "Удалить", () =>
                 {
-                    Commit(s => s.Servers.RemoveAll(x => x.Id == original.Id));
+                    void Remove() => Commit(s => s.Servers.RemoveAll(x => x.Id == original.Id));
+                    if (local == null) Remove();
+                    else local.Update(original, null, Remove);
                     Back();
                 }, true), "remove", "danger"));
         }
         if (!demo)
             fields.AddViews(Gap(12), Note(auth ? "До подтверждения установки выполняется проверка без записи файлов. Для входа потребуется доступ к указанному серверу." :
-            "При сохранении клиент запросит только открытый ключ SSH. Данные входа для этой проверки не нужны.", "lock"));
+            "Перед сохранением входа клиент сверит ключ хоста и проверит авторизацию SSH.", "lock"));
         string caption = manage ? action switch
         {
             HostAction.Status => "Проверить службу",
@@ -183,7 +225,7 @@ internal sealed partial class MainWindow
             host.Port = Validate.Port(port.Text);
             host.Username = login.Text;
             host.Login = (LoginKind)method.SelectedIndex;
-            host.KeyPath = host.Login == LoginKind.Key ? path.Text : "";
+            host.KeyPath = !UseSaved() && host.Login == LoginKind.Key ? path.Text : "";
             if (demo)
             {
                 if (deploy == null)
@@ -199,14 +241,19 @@ internal sealed partial class MainWindow
                     Detail(report.Summary(plan)), Gap(18), ActionButton("Закрыть", Dismiss)), 515);
                 return;
             }
+            if (local == null) { DemoInfo(); return; }
             RemoteHost.ValidateServer(host);
-            if (auth && host.Login == LoginKind.Key && host.KeyPath == "")
+            bool useSaved = UseSaved();
+            bool saveNew = !useSaved && remember.IsChecked == true;
+            bool inputNeeded = !useSaved && (saveNew || auth);
+            if (inputNeeded && host.Login == LoginKind.Key && host.KeyPath == "")
                 throw new ClientException("Сначала выберите ключ SSH.");
-            if (auth && host.Login == LoginKind.Password && secret.Password.Length == 0)
+            if (inputNeeded && host.Login == LoginKind.Password && secret.Password.Length == 0)
                 throw new ClientException("Укажите пароль SSH.");
             if (Data.Profiles.Any(p => p.Id == session.ProfileId && p.ServerId == host.Id))
                 throw new ClientException("Отключитесь от этого VPS перед изменениями.");
-            string password = secret.Password;
+            string input = inputNeeded ? secret.Password : "";
+            secret.Clear();
             int seconds = Pref.SshTimeout;
             Work("Проверяю ключ хоста SSH…", ct => RemoteHost.ProbeAsync(host, seconds, ct), fingerprint =>
             {
@@ -219,9 +266,23 @@ internal sealed partial class MainWindow
                 string identity = $"{Validate.Endpoint(host.Address, host.Port)}\n{fingerprint}";
                 void Next()
                 {
-                    if (!manage)
+                    if (!saveNew)
                     {
-                        Commit(s =>
+                        Continue(useSaved && auth ? local.Saved(host) : input, null);
+                        return;
+                    }
+                    var encrypted = local.Capture(host, input);
+                    input = "";
+                    host.KeyPath = "";
+                    var credential = local.ForSession(encrypted);
+                    Work("Проверяю вход по SSH…", ct => RemoteHost.VerifyLoginAsync(host, credential, seconds, ct),
+                        _ => Continue(credential, encrypted));
+                }
+                void Continue(SshCredential password, byte[]? encrypted)
+                {
+                    if (!manage || encrypted != null)
+                    {
+                        void SaveHost() => Commit(s =>
                         {
                             var existing = s.Servers.FirstOrDefault(x => x.Id == host.Id);
                             if (existing == null)
@@ -229,8 +290,22 @@ internal sealed partial class MainWindow
                             else
                                 WireConfig.Rebind(s, existing, host);
                         });
+                        if (encrypted == null) SaveHost();
+                        else
+                        {
+                            local.Update(host, encrypted, SaveHost);
+                            // Keep() retains this form when the user cancels
+                            // the install review or the preflight fails.
+                            original = Data.Copy(host);
+                            current = original;
+                            saved = true;
+                            replacing = false;
+                            remember.IsChecked = false;
+                            remember.IsEnabled = true;
+                            path.Clear();
+                            DrawMethod();
+                        }
                     }
-                    secret.Clear();
                     if (deploy != null)
                     {
                         var plan = ProvisionPlan.Prepare(host, deploy);
@@ -274,7 +349,8 @@ internal sealed partial class MainWindow
                     else
                     {
                         OpenSettings(7);
-                        Toast(current == null ? "Отпечаток VPS сохранён." : "Проверено. Связанные адреса обновлены.");
+                        Toast(encrypted != null ? "Данные входа SSH сохранены на этом компьютере." :
+                            current == null ? "Отпечаток VPS сохранён." : "Проверено. Связанные адреса обновлены.");
                     }
                 }
                 if (current == null)
@@ -287,7 +363,7 @@ internal sealed partial class MainWindow
         }
         return Editor(caption, fields, proceed);
     }
-    private void ApproveInstall(Server host, string password, int seconds, ProvisionPlan plan, HostReport report)
+    private void ApproveInstall(Server host, SshCredential password, int seconds, ProvisionPlan plan, HostReport report)
     {
         string summary = report.Summary(plan);
         Confirm("Установить " + plan.Profile.TypeLabel + "?", summary, "Установить", () =>

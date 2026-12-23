@@ -16,7 +16,7 @@ internal sealed partial class MainWindow
 
     private void PickTunnel(Profile source)
     {
-        if (session.Busy || source.Engine == Engine.OlcRtc) return;
+        if (source.Engine == Engine.OlcRtc) return;
         var draft = Data.Copy(source);
         var proxy = V();
         var tunnel = V();
@@ -45,6 +45,8 @@ internal sealed partial class MainWindow
             });
             Dismiss();
             RenderBody();
+            if (source.Id == session.ProfileId && session.RunningRequest?.PendingChanges(Data) == true)
+                Toast("Новый режим вступит в силу после переподключения.");
         }
         var accept = ActionButton("Применить", () => Safe(Apply));
         void RenderChoices()

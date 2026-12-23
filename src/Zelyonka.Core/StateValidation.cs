@@ -96,6 +96,7 @@ public static class StateValidation
                     break;
             }
         }
+        DomainLibrary.ValidateAndMigrate(state);
         if (state.Users == null || state.Users.Any(u => u == null) ||
             state.Users.Select(u => u.Id).Distinct().Count() != state.Users.Count)
             throw Invalid();

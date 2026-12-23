@@ -258,7 +258,7 @@ internal sealed partial class MainWindow
         if (profile != null)
         {
             var lead = Between(V(Txt(TrayLabel(Friendly(profile), profile.TypeLabel), 14, "Ink", true),
-                Gap(2), Txt(profile.TypeLabel + "  ·  " + ConnectionLabel(profile), 11.5, "Muted")), clock);
+                Gap(2), Txt(profile.TypeLabel + "  ·  " + ConnectionLabel(running ? session.RunningRequest?.Profile ?? profile : profile), 11.5, "Muted")), clock);
             var details = V(lead);
             if (adapter)
             {

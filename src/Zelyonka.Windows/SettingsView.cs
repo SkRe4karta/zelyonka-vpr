@@ -100,7 +100,9 @@ internal sealed partial class MainWindow
             9 => AppSettings(),
             _ => ComponentsSettings()
         };
-        return Frame(Scroll(inside.MarginOf(21, 3, 21, 21)), head.MarginOf(21, 18, 21, 14));
+        var top = V(head, session.Busy && settingsIndex is 5 or 6 or 9
+            ? Detail("Настройки соединения вступят в силу после переподключения.", "Accent").MarginOf(0, 9, 0, 0) : null);
+        return Frame(Scroll(inside.MarginOf(21, 3, 21, 21)), top.MarginOf(21, 18, 21, 14));
     }
 
     private FrameworkElement ProtocolSettings(int index)
@@ -391,7 +393,7 @@ internal sealed partial class MainWindow
             group.AddViews(Between(Row(host.Name, "Кабинет VPS · " + HostSummary(host), () => ShowCabinet(host.Id), "node"),
                 IconButton("settings", "Параметры SSH и адрес", () => Keep(() => HostForm(host)))), Line());
         if (Data.Servers.Count == 0)
-            group.AddViews(Note("Можно использовать чистый или уже работающий сервер. Нужен Linux x86-64 с systemd. Пароль SSH не сохраняется.", "lock"), Gap(12));
+            group.AddViews(Note("Можно использовать чистый или уже работающий сервер. Нужен Linux x86-64 с systemd. Пароль или ключ можно запомнить в зашифрованном виде на этом компьютере.", "lock"), Gap(12));
         group.AddViews(Caption("Установка на сервер"), Row("WireGuard", "Системный интерфейс Linux", () => NewWire(Engine.WireGuard), "wg"), Line(),
             Row("AmneziaWG 3.1", "Ядро amneziawg-go", () => NewWire(Engine.AmneziaWG), "awg"), Line(),
             Row("olcRTC", "Яндекс Телемост, Jitsi Meet или WB Stream", () => NewRtc(), "rtc"), Line(),

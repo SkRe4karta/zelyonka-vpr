@@ -90,7 +90,7 @@ internal sealed partial class MainWindow
         options.ShowIf(Url());
         raw.TextChanged += (_, _) => options.ShowIf(Url());
         var fields = V(Field("Ссылка подписки или конфигурация", ProtectedImport(raw), "HTTPS, JSON Xray, Base64, VLESS, VMess, Trojan, Shadowsocks, Hysteria 2. Совместимые узлы sing-box и Clash/Mihomo."),
-            Pair(paste, open), options, Gap(12),
+            Pair(paste, open), Gap(8), ActionButton("Сканировать QR-код", () => ScanQr(text => raw.Text = text), "qr", "soft"), options, Gap(12),
             Note("DNS и маршруты подписки применяются после подтверждения.", "lock"));
         void Proceed()
         {
@@ -226,9 +226,14 @@ internal sealed partial class MainWindow
             Awg20InstallRow(),
             Gap(8), Row("WireGuard", "Стандартная установка на Linux", "wg", Engine.WireGuard),
             Gap(16), Caption("Конфигурация"),
+            Ui.Row("Сканировать QR-код", "WireGuard или AmneziaWG", () => ScanQr(text =>
+            {
+                var item = WireConfig.Parse(text).CreateProfile("Мой туннель");
+                Push(() => ReviewProfiles([item]));
+            }), "qr", "line"), Gap(8),
             Ui.Row("Открыть файл", ".conf или ZIP с несколькими профилями", () => ImportFile(1), "file", "line"), Gap(8),
             Ui.Row("Вставить текст", "Секции [Interface] и [Peer]", () => Push(WireTextInput), "clipboard", "line"),
-            Gap(16), Note("Пароль SSH и парольная фраза ключа используются только для сеанса установки.", "lock"));
+            Gap(16), Note("Сохранение данных входа на этом компьютере можно включить в профиле VPS.", "lock"));
         return Editor("Добавить туннель", fields);
         Button Row(string title, string hint, string icon, Engine engine) => Ui.Row(title, hint, () => NewWire(engine), icon, "line");
     }
@@ -343,7 +348,9 @@ internal sealed partial class MainWindow
         var filter = Box(sub.Filter);
         var agent = Box(sub.UserAgent);
         var fields = V(Field("Название", title), Field("Ссылка HTTPS", url, "Путь и токен скрыты. Замена адреса применяется при следующем обновлении."),
-            ActionButton("Скопировать ссылку HTTPS", () => Safe(() => CopySubscription(url.Password)), "copy", "soft"), Gap(12),
+            Pair(ActionButton("Скопировать ссылку HTTPS", () => Safe(() => CopySubscription(url.Password)), "copy", "soft"),
+                ActionButton("QR-код", () => Confirm("Показать QR-код?", "По этой ссылке можно загрузить все узлы подписки.",
+                    "Показать", () => ShowQr("Подписка Xray", Subscriptions.CheckUrl(url.Password).AbsoluteUri)), "qr", "soft")), Gap(12),
             auto, Gap(13), Field("Период обновления, ч", delay, "Обновляется, когда открыт клиент и нет активного сеанса." +
                 (sub.SuggestedRefreshHours is { } h ? $" Провайдер рекомендует интервал {h} ч." : "")),
             Field("Фильтр названий", filter), AgentChoice(agent),
@@ -429,8 +436,6 @@ internal sealed partial class MainWindow
             Gap(12), Card(Detail(policy.Summary())));
         void SetPolicy(bool remove)
         {
-            if (Data.Profiles.Any(p => p.SubscriptionId == id && p.Id == session.ProfileId))
-                throw new ClientException("Сначала отключите профиль этой подписки.");
             Commit(state =>
             {
                 var stored = state.Subscriptions.Single(x => x.Id == id);
@@ -445,6 +450,8 @@ internal sealed partial class MainWindow
                 stored.ReviewedDigest = null;
             });
             Back();
+            if (session.RunningRequest?.PendingChanges(Data) == true)
+                Toast("Изменения вступят в силу после переподключения.");
         }
         void Remove() => PopUp(V(Caption("Удалить правила и DNS подписки?"),
             Detail("Личные настройки и серверы сохранятся. При обновлении поставщик может предложить правила снова."),
@@ -506,11 +513,6 @@ internal sealed partial class MainWindow
         var pane = PolicyChoices(form, offers, () => affected, subscription: true);
         void Apply(bool yes)
         {
-            if (yes && affected.Any(p => p.Id == session.ProfileId))
-            {
-                Toast("Сначала отключите профиль этой подписки.", true);
-                return;
-            }
             var selected = pane.Read();
             if (yes && !selected.Proposal.Disable && !selected.Routes && !selected.Dns && !selected.Direct)
             {
@@ -519,7 +521,9 @@ internal sealed partial class MainWindow
             }
             Commit(state => Subscriptions.Review(state, state.Subscriptions.Single(s => s.Id == id), yes ? selected.Proposal : null, selected.Dns, selected.Routes, selected.Direct));
             Go(0);
-            Toast(yes ? "Выбранные настройки применены." : "Сохранены прежние правила и DNS.");
+            Toast(!yes ? "Сохранены прежние правила и DNS." :
+                session.RunningRequest?.PendingChanges(Data) == true ? "Сохранено. Изменения вступят в силу после переподключения." :
+                "Выбранные настройки применены.");
         }
         return Editor("Проверка изменений", form, Pair(ActionButton("Отклонить", () => Safe(() => Apply(false)), style: "soft"),
             ActionButton("Применить", () => Safe(() => Apply(true)), "check")));
