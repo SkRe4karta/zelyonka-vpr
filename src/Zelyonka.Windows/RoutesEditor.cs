@@ -17,6 +17,7 @@ internal sealed partial class MainWindow
     {
         Profile? profile = id.HasValue ? Data.Profiles.Single(p => p.Id == id.Value) : null;
         var policy = Data.Copy(profile?.CustomRules ?? Data.Rules);
+        var library = new DomainLibrary(Data);
         bool individual = profile != null;
         var wire = profile?.Tab == 1 ? WireConfig.Parse(profile.Payload) : null;
         var networks = wire?.Allowed.ToArray();
@@ -181,7 +182,7 @@ internal sealed partial class MainWindow
         mode.SelectionChanged += (_, _) => Draw();
         guard.SelectionChanged += (_, _) => Draw();
         search = Search("Поиск по правилам", query => { filter = query; page = 0; Draw(); }).MarginOf(0, 0, 0, 7);
-        group.AddViews(SplitLists(policy, () => Draw()), Gap(10), explanation, Gap(14), PreviewButton(),
+        group.AddViews(SplitLists(policy, library, id, () => Draw()), Gap(10), explanation, Gap(14), PreviewButton(),
             Gap(12), Field("Защита при обрыве", guard).MarginOf(0, 0, 0, 5), fallback,
             Gap(14), Line(), Gap(6), Between(Caption("Расширенные правила"), count),
             Detail("Проверяются до списков, сверху вниз. Первое совпадение определяет маршрут.").MarginOf(0, 0, 0, 10),
@@ -219,8 +220,6 @@ internal sealed partial class MainWindow
         }
         void SavePolicy()
         {
-            if (session.Busy)
-                throw new ClientException("Сначала отключите соединение.");
             if (policy.Items.Count > 1024)
                 throw new ClientException("Предел — 1024 правила.");
             foreach (var r in policy.Items)
@@ -228,21 +227,25 @@ internal sealed partial class MainWindow
             bool inherited = individual && active!.IsChecked == false;
             if (!inherited) policy.NormalizeLists();
             int direct = policy.Effective().Count(r => r.Action == PathChoice.Direct);
+            int shared = inherited ? 0 : library.SharedChanges(id);
             void Yes()
             {
                 Commit(state =>
                 {
-                    if (!individual)
-                        state.Rules = policy;
+                    if (inherited)
+                        state.Profiles.Single(p => p.Id == id).CustomRules = null;
                     else
-                        state.Profiles.Single(p => p.Id == id).CustomRules = inherited ? null : policy;
+                        library.Publish(state, id, policy);
                 });
                 Back();
-                Toast("Маршрутизация сохранена.");
+                Toast(session.Busy ? "Правила сохранены. Изменения вступят в силу при следующем подключении." : "Маршрутизация сохранена.");
             }
-            if (!inherited && (direct > 0 || policy.Default == PathChoice.Direct || policy.OnFailure == FailPolicy.Off))
+            bool bypass = direct > 0 || policy.Default == PathChoice.Direct || policy.OnFailure == FailPolicy.Off;
+            if (!inherited && (shared != 0 || bypass))
             {
-                Confirm("Проверить прямой выход", explanation.Text + "\nПрямых правил — " + direct + ".\n" + fallback.Text +
+                Confirm(shared != 0 ? "Изменить общий список?" : "Проверить прямой выход",
+                    (shared == 0 ? "" : $"Список обновится и в других наборах правил ({shared}). Для каждого сохранится его режим.\n\n") +
+                    explanation.Text + "\nПрямых правил — " + direct + ".\n" + fallback.Text +
                     (individual ? "" : "\nПрофилей с общим набором — " + Data.Profiles.Count(p => p.CustomRules == null) + "."), "Применить", Yes);
             }
             else

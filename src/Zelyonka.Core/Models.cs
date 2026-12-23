@@ -54,6 +54,7 @@ public sealed class ClientState
     public List<Profile> Profiles { get; set; } = [];
     public List<AccessUser> Users { get; set; } = [];
     public List<Subscription> Subscriptions { get; set; } = [];
+    public List<NamedDomainList> DomainLists { get; set; } = [];
     public List<Server> Servers { get; set; } = [];
     public RoutingPolicy Rules { get; set; } = new();
     public Preferences Settings { get; set; } = new();

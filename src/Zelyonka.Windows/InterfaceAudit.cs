@@ -90,6 +90,11 @@ internal sealed partial class MainWindow
             Find<ComboBox>(v => AutomationProperties.GetName(v) == "Домены · режим").SelectedIndex == 0);
         Click("Список доменов");
         Find<TextBox>(v => AutomationProperties.GetName(v) == "Доменные имена").Text = "sample.example.org";
+        Find<TextBox>(v => AutomationProperties.GetName(v) == "Название списка").Text = "Мой список";
+        Click("Готово");
+        Expect("domain list is staged", app.Data.DomainLists.Count == 0);
+        Click("Список доменов");
+        Expect("domain list reopens", Find<TextBox>(v => AutomationProperties.GetName(v) == "Название списка").Text == "Мой список");
         Click("Отмена");
         Click("Добавить правило");
         Find<TextBox>(v => v.AcceptsReturn).Text = "*.example.org\napi.example.net";
@@ -99,6 +104,8 @@ internal sealed partial class MainWindow
         Click("Применить");
         Expect("multiple routes, priority and approval", app.Data.Rules.Mode == TrafficMode.Except &&
             app.Data.Rules.Items.Count == 2 && app.Data.Rules.Items[0].Value == "api.example.net");
+        Expect("persistent domain list binding", app.Data.DomainLists.Single().Name == "Мой список" &&
+            app.Data.Rules.DomainListId == app.Data.DomainLists.Single().Id);
         app.Go(1);
         app.AddProfile(1);
         Click("Вставить текст");

@@ -21,6 +21,10 @@ public sealed class RoutingPolicy
     public SplitListMode ApplicationMode { get; set; }
     public SplitListMode DomainMode { get; set; }
     public List<string> Applications { get; set; } = [];
+    // A session carries its own expanded copy. Named lists are edited in the
+    // client vault and never looked up by an already running broker.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? DomainListId { get; set; }
     public List<string> Domains { get; set; } = [];
     public bool ApplicationsFirst { get; set; }
     [JsonIgnore] public bool HasLists => ApplicationMode != SplitListMode.Off || DomainMode != SplitListMode.Off;
