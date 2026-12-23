@@ -122,27 +122,59 @@ internal sealed partial class MainWindow
     {
         session.Stop();
     }
+    private Button? sessionNotice;
+    private (string Title, string Detail)? sessionProblem;
+    internal static string? SessionNoticeTitle(SessionStatus state) => state.Stage switch
+    {
+        ConnectionStage.Failed => "Ошибка подключения",
+        ConnectionStage.Repair when state.Error != null => "Проблема соединения",
+        _ => null
+    };
+
+    private void UpdateSessionNotice()
+    {
+        if (sessionNotice == null) return;
+        sessionNotice.ShowIf(sessionProblem != null);
+        if (sessionProblem is { } problem)
+            sessionNotice.Tip(problem.Title + " · Подробнее");
+    }
+
+    // Keep an actionable error in the header across navigation and theme changes,
+    // even when startup is hidden and the user disabled desktop notifications.
+    internal void ReportConnectionProblem(string? title, string? detail)
+    {
+        sessionProblem = title == null ? null : (title, detail ?? title);
+        UpdateSessionNotice();
+        if (sessionProblem is not { } problem) return;
+        if (IsVisible) Toast(problem.Detail, true);
+        if (tray == null) return;
+        tray.Text = Title + " · " + problem.Title;
+        if (Pref.ShowNotifications)
+            tray.ShowBalloonTip(4000, Title, problem.Title + ". Подробности в окне приложения.", Forms.ToolTipIcon.Warning);
+    }
+
+    internal void ShowSessionProblem()
+    {
+        if (sessionProblem is not { } problem) return;
+        PopUp(V(Heading(problem.Title, 19), Gap(12), Detail(problem.Detail), Gap(18),
+            ActionButton("Закрыть", Dismiss, style: "soft")));
+    }
     private void SessionChanged()
     {
         if (lifetime.IsCancellationRequested)
             return;
         var state = session.Status;
-        var status = state.Caption;
-        Log(status + (state.Error != null ? " · " + state.Error : ""));
+        var issue = SessionNoticeTitle(state);
+        var status = issue ?? state.Caption;
+        // Keep the readable failure in the current session, not in the activity history.
+        Log(status + (state.FilterError == null ? "" : $" · WFP 0x{state.FilterError.Code:X8}"));
         if (pages.Count == 0 && tab < 3)
             RenderBody();
-        if (tray != null)
-            tray.Text = ClientProduct.Title + " · " + status;
+        ReportConnectionProblem(issue, state.Error);
+        if (tray != null && issue == null)
+            tray.Text = Title + " · " + status;
         if (state.Stage == ConnectionStage.Running && Pref.MinimizeOnConnect)
             WindowState = WindowState.Minimized;
-        if (state.Error is { } problem)
-        {
-            Toast(problem, true);
-            if (Pref.ShowNotifications && tray != null)
-                tray.ShowBalloonTip(4000, ClientProduct.Title, problem, Forms.ToolTipIcon.Warning);
-        }
-        if (state.Stage == ConnectionStage.Failed && !IsVisible)
-            Reveal();
     }
     private void Tick()
     {

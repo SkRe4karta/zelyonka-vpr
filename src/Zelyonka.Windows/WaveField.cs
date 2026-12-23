@@ -34,11 +34,16 @@ internal sealed class WaveField(string region = "", bool running = false, bool r
         double w = ActualWidth, h = ActualHeight;
         if (w < 1 || h < 1) return;
         var bounds = new Rect(0, 0, w, h);
+        if (SystemParameters.HighContrast)
+        {
+            dc.DrawRectangle(Ink("Panel"), null, bounds);
+            return;
+        }
         var mint = Ink("Solid").Color;
         var local = Hue(region);
         double phase = Phase(region) * 2.39996323;
         double shift = Math.Sin(phase), bend = Math.Cos(phase);
-        double glow = (running ? 1.25 : 1) * (ribbon ? .66 : 1);
+        double glow = (running ? 1.25 : 1) * (ribbon ? .48 : 1);
         static Color Fade(Color c, double a) => Color.FromArgb((byte)Math.Clamp(a, 0, 255), c.R, c.G, c.B);
         void Light(Color c, double x, double y, double radius, double amount)
         {
@@ -58,7 +63,7 @@ internal sealed class WaveField(string region = "", bool running = false, bool r
         for (int band = 0; band < 2; band++)
         {
             bool front = band == 0;
-            double alpha = (Dark ? 106 : 82) * (running ? 1.18 : 1) * (front ? 1 : .65);
+            double alpha = (Dark ? 106 : 82) * (running ? 1.18 : 1) * (front ? 1 : .65) * (ribbon ? .72 : 1);
             var brush = new LinearGradientBrush { StartPoint = new(0, 0), EndPoint = new(1, 0) };
             if (ribbon)
             {

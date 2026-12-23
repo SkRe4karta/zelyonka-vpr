@@ -24,6 +24,8 @@ internal sealed partial class MainWindow
             if (current) button.BorderBrush = Ink("Ring");
             button.Padding = new Thickness(4);
             AutomationProperties.SetName(button, "Тип · " + title);
+            AutomationProperties.SetHelpText(button, hint);
+            if (current) AutomationProperties.SetItemStatus(button, "Выбрано");
             button.MinHeight = 38;
             choices.Children.Add(button.MarginOf(2, 2));
         }
@@ -70,6 +72,7 @@ internal sealed partial class MainWindow
             1 => "Конфигурация .conf",
             _ => "Ссылка olcrtc:// или встреча Телемоста"
         };
+        AutomationProperties.SetHelpText(raw, label);
         var paste = ActionButton("Вставить", () => Safe(() => PasteImport(raw)), "clipboard", "soft");
         var scan = ActionButton("QR-код", () => ScanQr(text => { raw.Text = text; Continue(); }), "qr", "soft");
         var proceed = ActionButton("Продолжить", () => Safe(Continue), "next");
@@ -87,7 +90,7 @@ internal sealed partial class MainWindow
                 () => Keep(() => MeetingForm(null, false, telemost: true)), "rtc"),
                 Row("Импорт olcRTC", "Ссылка, файл или текст", () => Keep(() => ImportMeeting()), "file"));
         var welcome = V(Icon("logo", Wide ? 36 : 24, "Accent").Centered(), Gap(6),
-            Txt("Первое подключение", Wide ? 25 : 20, "Ink", true).Centered());
+            Heading("Первое подключение", Wide ? 25 : 20, false).Centered());
         var intro = new Grid().AddViews(new WaveField(ribbon: true) { IsHitTestVisible = false },
             welcome.MarginOf(9, Wide ? 24 : 12));
         var form = V(Card(choices, "Panel", 12, 3, "Line"), Gap(9), actions);

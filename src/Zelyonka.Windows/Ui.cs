@@ -34,10 +34,11 @@ internal static class Ui
         void Set(string key, string day, string night) => Application.Current.Resources[key] = Paint(Dark ? night : day);
         Set("Ink", "#172428", "#F1F6F7");
         Set("Muted", "#526269", "#A9B6BF");
-        Set("Hint", "#5E6F76", "#92A3AE");
+        Set("Hint", "#5B6A72", "#9BABB6");
         Set("Surface", "#FFFFFF", "#14191E");
         Set("Panel", "#F6F9FA", "#10161B");
         Set("Line", "#DEE6E8", "#2B353D");
+        Set("InputLine", "#7D8D94", "#71828D");
         Set("Soft", "#F0F4F5", "#202830");
         Set("Raised", "#FAFCFC", "#192127");
         Set("Tint", "#E6F7F1", "#16332E");
@@ -45,9 +46,9 @@ internal static class Ui
         Set("Toggle", "#00815E", "#16876A");
         Set("Solid", "#007858", "#70EABC");
         Set("Over", "#FFFFFF", "#092C24");
-        Set("Disabled", "#879D9C", "#586973");
+        Set("Disabled", "#727D83", "#71828D");
         Set("Hover", "#008462", "#91F9D8");
-        Set("Ring", "#8FD5BF", "#337863");
+        Set("Ring", "#4C8976", "#448F7B");
         Set("Danger", "#AF293B", "#FF989C");
         Set("DangerTint", "#FFF0F1", "#432326");
         Set("Warn", "#875A10", "#F2CF88");
@@ -55,6 +56,18 @@ internal static class Ui
         Set("Overlay", "#65082019", "#A0000805");
         Set("Clear", "#00FFFFFF", "#00000000");
         Set("White", "#FFFFFF", "#FFFFFF");
+        if (SystemParameters.HighContrast)
+        {
+            void Use(SolidColorBrush brush, params string[] roles)
+            {
+                foreach (string role in roles) Application.Current.Resources[role] = brush;
+            }
+            Use(SystemColors.WindowBrush, "Panel", "Surface", "Soft", "Raised", "Tint", "WarnTint", "DangerTint", "White");
+            Use(SystemColors.WindowTextBrush, "Ink", "Muted", "Hint", "Accent", "Line", "InputLine", "Warn", "Danger",
+                "Ring", "Disabled", "Toggle");
+            Use(SystemColors.HighlightBrush, "Solid", "Hover");
+            Use(SystemColors.HighlightTextBrush, "Over");
+        }
     }
 
     internal static T MarginOf<T>(this T view, double x, double y = 0, double? r = null, double? b = null) where T : FrameworkElement
@@ -183,8 +196,9 @@ internal static class Ui
             _ => ("Soft", "Accent")
         };
         var b = new Button { Content = content, Style = (Style)Application.Current.Resources["Button"], Background = Ink(bg), Foreground = Ink(fg) };
-        if (style == "line")
+        if (style == "line" || SystemParameters.HighContrast && style is "danger" or "selected")
             b.BorderBrush = Ink("Line");
+        if (content is TextBlock text) AutomationProperties.SetName(b, text.Text);
         if (tip != null)
             b.Tip(tip);
         if (click != null)
@@ -202,7 +216,9 @@ internal static class Ui
             "ghost" => "Muted",
             _ => "Accent"
         };
-        var b = Btn(icon.Length == 0 ? caption : H(Icon(icon, 17, fg), Gap(8), Txt(caption, 13.4, fg, true)), action, style);
+        var b = Btn(icon.Length == 0 ? caption :
+            new DockPanel().AddViews(Icon(icon, 17, fg).MarginOf(0, 0, 8, 0), Txt(caption, 13.4, fg, true, true)),
+            action, style);
         AutomationProperties.SetName(b, caption);
         b.MinHeight = 40;
         return b;
@@ -224,6 +240,7 @@ internal static class Ui
         b.HorizontalContentAlignment = HorizontalAlignment.Stretch;
         b.Padding = new Thickness(11, 10, 11, 10);
         AutomationProperties.SetName(b, title);
+        if (!string.IsNullOrEmpty(desc)) AutomationProperties.SetHelpText(b, desc);
         return b;
     }
     internal static TextBox Box(string text = "", int max = 255, bool multiline = false)
@@ -268,8 +285,23 @@ internal static class Ui
     }
     internal static StackPanel Field(string title, FrameworkElement view, string? hint = null)
     {
-        AutomationProperties.SetName(view, title);
-        return V(Txt(title, 13.5, "Ink", true, true), Gap(6), view, hint == null ? null : Detail(hint).MarginOf(1, 5, 0, 0)).MarginOf(0, 0, 0, 14);
+        // Privacy covers and the trailing browse / regenerate buttons wrap the actual editor.
+        // Label the focusable field, never the outer panel or the current input value.
+        static FrameworkElement? Editor(UIElement element)
+        {
+            if (element is TextBox or PasswordBox or ComboBox) return (FrameworkElement)element;
+            if (element is Panel panel)
+                foreach (UIElement child in panel.Children)
+                    if (Editor(child) is { } editor) return editor;
+            if (element is Border { Child: { } inner }) return Editor(inner);
+            return null;
+        }
+        var target = Editor(view) ?? view;
+        var label = Txt(title, 13.5, "Ink", true, true);
+        AutomationProperties.SetName(target, title);
+        AutomationProperties.SetLabeledBy(target, label);
+        if (!string.IsNullOrEmpty(hint)) AutomationProperties.SetHelpText(target, hint);
+        return V(label, Gap(6), view, hint == null ? null : Detail(hint).MarginOf(1, 5, 0, 0)).MarginOf(0, 0, 0, 14);
     }
     internal static Border Segments(string[] names, int selected, Action<int> change)
     {
@@ -282,13 +314,30 @@ internal static class Ui
             b.Padding = new Thickness(4);
             b.MinHeight = 34;
             b.FontWeight = i == selected ? FontWeights.SemiBold : FontWeights.Normal;
-            if (i == selected) b.BorderBrush = Ink("Ring");
+            if (i == selected)
+            {
+                b.BorderBrush = Ink("Ring");
+                AutomationProperties.SetItemStatus(b, "Выбрано");
+            }
             AutomationProperties.SetName(b, names[i]);
             group.Children.Add(b);
         }
         return Card(group, "Panel", 11, 4, "Line");
     }
-    internal static TextBlock Caption(string s) => Txt(s, 16, "Ink", true, true).MarginOf(0, 7, 0, 10);
+    internal static TextBlock Heading(string text, double size, bool wrap = true)
+    {
+        var title = Txt(text, size, "Ink", true, wrap);
+        AutomationProperties.SetHeadingLevel(title, AutomationHeadingLevel.Level1);
+        return title;
+    }
+    internal static TextBlock Caption(string s)
+    {
+        var caption = Txt(s, 16, "Ink", true, true).MarginOf(0, 7, 0, 10);
+        AutomationProperties.SetHeadingLevel(caption, AutomationHeadingLevel.Level2);
+        return caption;
+    }
+    // Key by the built-in path data, never by a user-supplied label or an unknown icon name.
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, Geometry> IconPaths = new();
     internal static Viewbox Icon(string name, double size = 20, string tone = "Muted")
     {
         if (!Glyphs.TryGetValue(name, out var shape))
@@ -296,7 +345,12 @@ internal static class Ui
         var canvas = new Canvas { Width = 24, Height = 24 };
         var p = new System.Windows.Shapes.Path
         {
-            Data = Geometry.Parse(shape),
+            Data = IconPaths.GetOrAdd(shape, static data =>
+            {
+                var path = Geometry.Parse(data);
+                path.Freeze();
+                return path;
+            }),
             Stroke = Ink(tone),
             StrokeThickness = name == "power" ? 1.94 : 1.75,
             StrokeStartLineCap = PenLineCap.Round,
@@ -331,6 +385,7 @@ internal static class Ui
         ["cross"] = "M5,5 L19,19 M5,19 L19,5",
         ["back"] = "M20,12 H4 M11,5 L4,12 11,19",
         ["next"] = "M9,5 L16,12 9,19",
+        ["previous"] = "M15,5 L8,12 15,19",
         ["down"] = "M5,9 L12,16 19,9",
         ["up"] = "M5,15 L12,8 19,15",
         ["min"] = "M4,12 H20",
@@ -349,6 +404,7 @@ internal static class Ui
         ["more"] = "M5,11 a1,1 0 1 0 .01,0 M12,11 a1,1 0 1 0 .01,0 M19,11 a1,1 0 1 0 .01,0",
         ["refresh"] = "M21,10 A9,9 0 0 0 5,6 L3,9 M3,4 V9 H8 M3,14 A9,9 0 0 0 19,18 L21,15 M21,20 V15 H16",
         ["info"] = "M12,2 a10,10 0 1 0 .01,0 M12,11 V17 M12,7 V7.5",
+        ["alert"] = "M10.25,4 Q12,1 13.75,4 L22,18 Q23.5,21 20,21 H4 Q.5,21 2,18 Z M12,9 V13 M12,17 V17.25",
         ["remove"] = "M3,6 H21 M9,6 V3 H15 V6 M6,6 L7,21 H17 L18,6 M10,10 V17 M14,10 V17",
         ["star"] = "M12,2 L15,8.5 22,9.5 17,14.4 18.2,21.5 12,18 5.8,21.5 7,14.4 2,9.5 9,8.5 Z",
         ["starOn"] = "M12,1 L15.6,8.1 23.2,9.3 17.6,14.8 19,22.2 12,18.6 5,22.2 6.4,14.8 0.8,9.3 8.4,8.1 Z",
