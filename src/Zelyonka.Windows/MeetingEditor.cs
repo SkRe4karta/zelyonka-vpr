@@ -27,6 +27,8 @@ internal sealed partial class MainWindow
             Udp = Pref.DefaultRtcUdp,
             Resolver = Pref.RtcDns
         };
+        if (old == null && options.Service == ServiceKind.Telemost)
+            RtcConfig.ApplyOlcbox(options, rotate: false);
         auto &= DeveloperMode;
         var name = Box(old?.Title ?? options.ProviderLabel);
         var service = Select((int)options.Service, ProviderLabels);
@@ -97,10 +99,28 @@ internal sealed partial class MainWindow
         if (DeveloperMode) automatic.AddViews(create, Gap(13));
         var method = new Border();
         var keyHint = Detail("");
-        bool hasVideo = options.Transport is RtcTransport.Video or RtcTransport.VideoTile;
-        var channel = hasVideo
-            ? Select(3, "VP8", "DataChannel", "SEI", options.Transport == RtcTransport.VideoTile ? "Video · Tile" : "Video · QR")
-            : Select(options.Guest ? 0 : (int)options.Transport, "VP8", "DataChannel", "SEI");
+        RtcTransport[] channels = [];
+        var channel = Select(0, "VP8");
+        RtcTransport SelectedChannel() => channel.SelectedIndex >= 0 && channel.SelectedIndex < channels.Length
+            ? channels[channel.SelectedIndex] : RtcTransport.Vp8;
+        void SetChannels()
+        {
+            var provider = (ServiceKind)service.SelectedIndex;
+            channels = provider == ServiceKind.Jitsi
+                ? [RtcTransport.Vp8, RtcTransport.DataChannel, RtcTransport.Sei]
+                : [RtcTransport.Vp8, RtcTransport.Sei];
+            // Legacy video and DataChannel profiles must remain editable without
+            // silently changing the transport on an otherwise unrelated edit.
+            if (old != null && !options.Guest && options.Service == provider && !channels.Contains(options.Transport))
+                channels = [.. channels, options.Transport];
+            channel.ItemsSource = channels.Select(c => c switch
+            {
+                RtcTransport.Vp8 => "VP8", RtcTransport.Sei => "SEI", RtcTransport.DataChannel => "DataChannel",
+                RtcTransport.VideoTile => "Video · Tile", _ => "Video · QR"
+            }).ToArray();
+            channel.SelectedIndex = options.Service == provider ? Math.Max(Array.IndexOf(channels, options.Transport), 0) : 0;
+        }
+        SetChannels();
         var wires = Data.Profiles.Where(GuestChannel.Eligible)
             .Where(w => old == null || w.Id == options.WireProfileId && w.ServerId == old.ServerId).ToArray();
         var picker = Select(0, wires.Length == 0 ? ["Нет доступных профилей"] :
@@ -142,8 +162,27 @@ internal sealed partial class MainWindow
             DeveloperMode ? linked : null, method, DeveloperMode ? automatic : null, manual,
             roleField, Field("Название профиля", name),
             Field("Ключ подключения", Between(key, newKey.MarginOf(6, 0, 0, 0))).MarginOf(0, 0, 0, 4), keyHint);
+        var preset = ActionButton("Применить параметры olcbox", () => Safe(() =>
+        {
+            var template = new RtcOptions { Transport = SelectedChannel() };
+            RtcConfig.ApplyOlcbox(template, rotate: true);
+            fps.Text = template.Frames.ToString();
+            batch.Text = template.BatchSize.ToString();
+            interval.Text = template.PingInterval.ToString();
+            timeout.Text = template.Timeout.ToString();
+            limit.Text = template.Failures.ToString();
+            duration.Text = template.SessionMinutes.ToString();
+            Toast("60 кадров/с · пакет 64 · сеанс 6 ч. Сохраните изменения и переподключитесь.");
+        }), "refresh", "soft").MarginOf(0, 0, 0, 12);
+        void UpdateChannel()
+        {
+            fps.IsEnabled = SelectedChannel() != RtcTransport.DataChannel;
+            batch.IsEnabled = SelectedChannel() is RtcTransport.Vp8 or RtcTransport.Sei;
+            preset.ShowIf(service.SelectedIndex == (int)ServiceKind.Telemost && batch.IsEnabled);
+        }
         var network = V(Field("Канал WebRTC", channel, "Канал должен совпадать с сервером. Перед запуском VPN клиент проверит HTTPS через встречу."),
             Pair(Field("Кадров в секунду", fps), Field("Размер пакета", batch)),
+            preset,
             Field("DNS самого olcRTC", resolver, "IP и порт сервера разрешения имён, отдельно от DNS адаптера."),
             udp, Gap(8), Field("Потоки UDP", flows, "Если UDP выключен, DNS в туннеле отправляется по TCP."),
             Advanced(V(Field("IPv4 для ICE на VPS", ice, "Пустое поле оставляет автоматический выбор сетевого интерфейса."),
@@ -175,11 +214,7 @@ internal sealed partial class MainWindow
             if (old == null && useGuest && name.Text == ProviderLabels[0]) name.Text = "Телемост + WireGuard";
             if (old == null && !useGuest && name.Text == "Телемост + WireGuard") name.Text = ProviderLabels[service.SelectedIndex];
             if (useGuest && old == null && role.SelectedIndex != 0) role.SelectedIndex = 0;
-            if (tm) channel.SelectedIndex = old != null && options.Service == ServiceKind.Telemost && !options.Guest ?
-                hasVideo ? 3 : (int)options.Transport : 0;
-            channel.IsEnabled = !tm;
-            fps.IsEnabled = channel.SelectedIndex != 1;
-            batch.IsEnabled = channel.SelectedIndex is 0 or 2;
+            UpdateChannel();
             method.Child = tm && DeveloperMode ? Segments(["Готовая ссылка", demo ? "Пример встречи" : "Яндекс ID"], auto ? 1 : 0, i => { auto = i == 1; DrawMeeting(); }).MarginOf(0, 0, 0, 14) : null;
             automatic.ShowIf(tm && auto && DeveloperMode);
             browser.ShowIf(tm && !demo);
@@ -211,16 +246,11 @@ internal sealed partial class MainWindow
             last = service.SelectedIndex;
             room.Text = "";
             auto = false;
-            if (last != 1 && channel.SelectedIndex == 1)
-                channel.SelectedIndex = 0;
+            SetChannels();
             DrawMeeting();
         };
         role.SelectionChanged += (_, _) => { key.Password = role.SelectedIndex == 0 ? RtcConfig.NewKey() : ""; DrawMeeting(); };
-        channel.SelectionChanged += (_, _) =>
-        {
-            fps.IsEnabled = channel.SelectedIndex != 1;
-            batch.IsEnabled = channel.SelectedIndex is 0 or 2;
-        };
+        channel.SelectionChanged += (_, _) => UpdateChannel();
         refreshMeeting = DrawMeeting;
         Show(0);
         DrawMeeting();
@@ -237,7 +267,7 @@ internal sealed partial class MainWindow
             } : new RtcOptions
             {
                 Service = (ServiceKind)service.SelectedIndex,
-                Transport = channel.SelectedIndex == 3 ? options.Transport : (RtcTransport)channel.SelectedIndex,
+                Transport = SelectedChannel(),
                 Room = room.Text,
                 Key = key.Password,
                 Resolver = resolver.Text.Trim(),

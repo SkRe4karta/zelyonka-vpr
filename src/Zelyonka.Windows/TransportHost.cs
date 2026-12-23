@@ -162,7 +162,7 @@ internal sealed class TransportHost : IAsyncDisposable
         }
         await RequireReady(() => ListenerOwner.IsReady(bridge.Port, process.Id), TimeSpan.FromSeconds(70),
             options.Guest ? "Второй гость Телемоста не ответил. Сверьте ключ, встречу и службу на VPS." :
-            "Не удалось открыть канал olcRTC. Проверьте встречу и сервер.", cancel);
+            "Не удалось открыть канал olcRTC. Проверьте встречу и сервер.", cancel, stableMeeting: !options.Guest);
         if (inner is { } wg)
             await StartXray(wg.Profile, metrics == null ? wg.Json : LabSignals.DebugJson(wg.Json), socks.Port, cancel);
     }
@@ -255,7 +255,8 @@ internal sealed class TransportHost : IAsyncDisposable
             await Task.WhenAny(observations, Task.Delay(1000, cancel));
         signals.RequireLive();
     }
-    private async Task RequireReady(Func<bool> ready, TimeSpan timeout, string error, CancellationToken cancel, bool localListener = false)
+    private async Task RequireReady(Func<bool> ready, TimeSpan timeout, string error, CancellationToken cancel,
+        bool localListener = false, bool stableMeeting = false)
     {
         var clock = Stopwatch.StartNew();
         // Local SOCKS listeners generally bind within tens of milliseconds.
@@ -267,7 +268,8 @@ internal sealed class TransportHost : IAsyncDisposable
             signals.RequireLive();
             if (ready())
             {
-                await Task.Delay(localListener ? 80 : 320, cancel);
+                // olcRTC can lose the peer immediately after binding SOCKS.
+                await Task.Delay(stableMeeting ? 1500 : localListener ? 80 : 320, cancel);
                 signals.RequireLive();
                 if (!Exited && ready())
                 {

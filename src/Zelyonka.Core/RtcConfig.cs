@@ -15,6 +15,20 @@ public sealed class LocalBridge(int port, string user, string password)
 
 public static class RtcConfig
 {
+    // Applied only to a new Telemost profile or on explicit request. Changing
+    // persisted defaults would also change the digest of deployed profiles.
+    public static void ApplyOlcbox(RtcOptions options, bool rotate)
+    {
+        if (options.Service != ServiceKind.Telemost || options.Transport is not (RtcTransport.Vp8 or RtcTransport.Sei))
+            throw new ClientException("Выберите VP8 или SEI в Телемосте.");
+        options.Frames = 60;
+        options.BatchSize = 64;
+        options.PingInterval = 10;
+        options.Timeout = 5;
+        options.Failures = 3;
+        options.SessionMinutes = rotate ? 360 : 0;
+    }
+
     public static string NewKey() => Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
     public static string NormalizeRoom(ServiceKind service, string input)
     {

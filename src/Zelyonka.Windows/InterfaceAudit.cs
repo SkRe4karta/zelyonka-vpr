@@ -171,14 +171,18 @@ internal sealed partial class MainWindow
             !Walk<Button>(app.body).Any(b => AutomationProperties.GetName(b).Contains("Яндекс ID")));
         Click("Сеть");
         var channel = Find<ComboBox>(v => AutomationProperties.GetName(v) == "Канал WebRTC");
-        Expect("The original Telemost transport stays on VP8", channel.SelectedIndex == 0 && !channel.IsEnabled);
+        Expect("Telemost starts on VP8 and offers SEI", channel.SelectedIndex == 0 && channel.IsEnabled &&
+            channel.Items.Cast<string>().SequenceEqual(["VP8", "SEI"]));
+        channel.SelectedIndex = 1;
+        Click("Применить параметры olcbox");
         Click("Встреча");
         var room = Find<TextBox>(v => v.MaxLength == 1024);
         room.Text = "https://telemost.yandex.ru/j/12345678901234";
         Find<ComboBox>(v => AutomationProperties.GetName(v) == "Сервер olcRTC").SelectedIndex = 1;
         Find<PasswordBox>(_ => true).Password = RtcConfig.NewKey();
         Click("Сохранить профиль");
-        Expect("existing meeting, no login", app.Data.Pick(2)?.Rtc?.Room == "12345678901234" && !app.session.Busy);
+        Expect("existing meeting, no login", app.Data.Pick(2)?.Rtc is { Room: "12345678901234",
+            Transport: RtcTransport.Sei, Frames: 60, BatchSize: 64, Timeout: 5, Failures: 3, SessionMinutes: 360 } && !app.session.Busy);
         app.Power(2, app.Data.Pick(2));
         Expect("Telemost connection discloses the preflight before starting any network operation",
             !app.session.Busy && app.operation == null &&

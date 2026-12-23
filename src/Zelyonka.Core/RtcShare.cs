@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 
 namespace Zelyonka.Core;
@@ -26,6 +27,57 @@ public static class RtcShare
 
     public static string Configuration(RtcOptions source) =>
         RtcConfig.Build(Client(source), LocalBridge.Ephemeral(10808));
+
+    // olcbox LocationConfig has one key. It has no representation for server
+    // credentials, the personal DNS override, limits or a guest WireGuard peer.
+    public static bool CanShareOlcbox(RtcOptions o) => o.Transport switch
+    {
+        RtcTransport.Vp8 => true,
+        RtcTransport.Sei => o.Service != ServiceKind.Jitsi && o.Frames == 60 && o.BatchSize == 64,
+        RtcTransport.DataChannel => o.Service == ServiceKind.Jitsi,
+        _ => false
+    };
+
+    public static string OlcboxLocation(RtcOptions source)
+    {
+        var o = Client(source);
+        if (!CanShareOlcbox(o)) throw Invalid();
+        return JsonSerializer.Serialize(new
+        {
+            id = o.Room, key = o.Key,
+            bypass_provider = o.Service switch
+            {
+                ServiceKind.Telemost => "telemost", ServiceKind.Jitsi => "jitsi", _ => "wbstream"
+            },
+            transport = o.Transport switch
+            {
+                RtcTransport.Vp8 => "vp8channel", RtcTransport.Sei => "seichannel", _ => "datachannel"
+            },
+            vp8_fps = o.Frames, vp8_batch = o.BatchSize
+        });
+    }
+
+    private static JsonObject FromOlcbox(JsonObject doc)
+    {
+        if (doc.Any(f => f.Key is not ("name" or "id" or "key" or "bypass_provider" or "transport" or
+            "vp8_fps" or "vp8_batch" or "dns_server") || f.Value is not JsonValue)) throw Invalid();
+        string? Value(string key) => doc[key]?.GetValue<string>();
+        string provider = Value("bypass_provider") ?? "wbstream";
+        string transport = Value("transport") ?? "vp8channel";
+        if (transport is not ("vp8channel" or "seichannel" or "datachannel") ||
+            transport == "datachannel" && provider != "jitsi" ||
+            transport == "seichannel" && provider == "jitsi") throw Invalid();
+        return new JsonObject
+        {
+            ["mode"] = "cnc",
+            ["room"] = new JsonObject { ["id"] = Value("id") },
+            ["crypto"] = new JsonObject { ["key"] = Value("key") },
+            ["auth"] = new JsonObject { ["provider"] = provider },
+            ["net"] = new JsonObject { ["transport"] = transport },
+            ["vp8"] = new JsonObject { ["fps"] = Value("vp8_fps") ?? "60", ["batch_size"] = Value("vp8_batch") ?? "64" },
+            ["sei"] = new JsonObject { ["fps"] = "60", ["batch_size"] = "64" }
+        };
+    }
 
     public static string Link(RtcOptions source)
     {
@@ -56,8 +108,10 @@ public static class RtcShare
         text = text.Trim();
         try
         {
-            var root = text.StartsWith(Prefix, StringComparison.OrdinalIgnoreCase)
-                ? ParseLink(text[Prefix.Length..]) : SubscriptionYaml.ReadDocument(text);
+            bool link = text.StartsWith(Prefix, StringComparison.OrdinalIgnoreCase);
+            var root = link ? ParseLink(text[Prefix.Length..]) : SubscriptionYaml.ReadDocument(text);
+            bool location = root.ContainsKey("id") && root.ContainsKey("key");
+            if (location) root = FromOlcbox(root);
             string? Field(string group, string key) => root[group]?[key]?.GetValue<string>();
             int Number(string group, string key, int fallback, string suffix = "")
             {
@@ -100,6 +154,8 @@ public static class RtcShare
                     null => defaultUdp, "true" => true, "false" => false, _ => throw Invalid()
                 }
             };
+            if ((location || link) && o.Service == ServiceKind.Telemost && o.Transport is RtcTransport.Vp8 or RtcTransport.Sei)
+                RtcConfig.ApplyOlcbox(o, rotate: false);
             if (o.Transport == RtcTransport.Sei &&
                 (Number("sei", "fragment_size", 900) != 900 || Number("sei", "ack_timeout_ms", 2000) != 2000)) throw Invalid();
             if (o.Transport is RtcTransport.Video or RtcTransport.VideoTile)

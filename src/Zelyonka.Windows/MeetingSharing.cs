@@ -48,7 +48,7 @@ internal sealed partial class MainWindow
             });
         }
         return Editor("Импорт olcRTC", V(
-            Field("Ссылка или конфигурация", ProtectedImport(raw), "olcrtc://, YAML или JSON с личным ключом."),
+            Field("Ссылка или конфигурация", ProtectedImport(raw), "olcrtc://, профиль olcbox, YAML или JSON с личным ключом."),
             Pair(ActionButton(Previewing ? "Вставить пример" : "Вставить", () => Safe(Paste), "clipboard", "soft"),
                 ActionButton("Из файла", () => Safe(Open), "file", "soft")),
             Gap(8), ActionButton("Считать QR-код", () => Safe(() => ScanQr(value => Safe(() => Review(value)))), "qr", "line"),
@@ -83,7 +83,9 @@ internal sealed partial class MainWindow
                 // Check the current authorization again on the final action. Never
                 // fall back to the owner credential when a user's key is missing.
                 var o = member == null ? p.Rtc! : member.ClientMeeting(p);
-                if (format == 3)
+                if (format == 4)
+                    WriteConfig("olcbox-" + (member?.Id ?? p.Id).ToString("N")[..10] + ".json", "olcbox|*.json", RtcShare.OlcboxLocation(o));
+                else if (format == 3)
                     ShowQr(title + " · olcRTC", RtcShare.Link(o));
                 else if (format == 2)
                     WriteConfig("olcrtc-" + (member?.Id ?? p.Id).ToString("N")[..10] + ".yaml", "olcRTC|*.yaml", RtcShare.Configuration(o));
@@ -98,8 +100,10 @@ internal sealed partial class MainWindow
         panel.AddViews(Pair(ActionButton("Ссылка", () => Export(0), "link", "soft"),
                 ActionButton("QR-код", () => Export(3), "qr", "soft")), Gap(8),
             Pair(ActionButton("Копировать текст", () => Export(1), "copy", "soft"),
-                ActionButton("Сохранить файл", () => Export(2), "file", "soft")),
-            Gap(12), ActionButton("Закрыть", Dismiss, style: "soft"));
+                ActionButton("Сохранить файл", () => Export(2), "file", "soft")));
+        if (p.Rtc != null && RtcShare.CanShareOlcbox(p.Rtc))
+            panel.AddViews(Gap(8), ActionButton("Сохранить профиль olcbox", () => Export(4), "file", "soft"));
+        panel.AddViews(Gap(12), ActionButton("Закрыть", Dismiss, style: "soft"));
         PopUp(panel, 500);
     }
 }

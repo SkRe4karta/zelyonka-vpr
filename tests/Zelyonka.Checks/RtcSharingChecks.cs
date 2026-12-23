@@ -4,6 +4,29 @@ static partial class Checks
 {
     private static void CheckRtcSharing(Server host)
     {
+        Check("olcbox location, URI defaults and server template preserve client-only boundaries", () =>
+        {
+            var key = RtcConfig.NewKey();
+            string input = $$"""
+                {"id":"https://telemost.yandex.ru/j/12345678901234","key":"{{key}}","bypass_provider":"telemost",
+                 "name":"Test","transport":"vp8channel","vp8_fps":42,"vp8_batch":12,"dns_server":"192.0.2.1:53"}
+                """;
+            var imported = RtcShare.Read(input);
+            Expect(imported is { Service: ServiceKind.Telemost, Transport: RtcTransport.Vp8, Frames: 42, BatchSize: 12,
+                Room: "12345678901234", Resolver: "1.1.1.1:53" } && imported.Key == key);
+            RtcConfig.ApplyOlcbox(imported, rotate: true);
+            imported.ServerIceAddress = "192.0.2.2";
+            imported.Stats = true;
+            string json = RtcShare.OlcboxLocation(imported);
+            Expect(!json.Contains("192.0.2.") && !json.Contains("stats") && !json.Contains("resolver"));
+            Expect(RtcShare.Read(json) is { Frames: 60, BatchSize: 64, Timeout: 5, Failures: 3, SessionMinutes: 0 });
+            Expect(RtcShare.Read($"olcrtc://telemost?vp8channel@room-123#{key}") is { Frames: 60, BatchSize: 64 });
+            Expect(RtcConfig.Build(imported).Contains("360m") && imported.Key == key && imported.Room == "12345678901234");
+            Reject(() => RtcShare.Read(input.Replace(":42,", ":999999,")));
+            Reject(() => RtcShare.Read(input.Replace("\"name\"", "\"include\"")));
+            Reject(() => RtcShare.Read(input.Replace("vp8channel", "datachannel")));
+            Reject(() => RtcShare.Read(input.Replace("\"name\"", "\"mode\"")));
+        });
         Check("olcRTC client file and compact link round-trip without VPS or local settings", () =>
         {
             foreach (var channel in new[] { RtcTransport.Vp8, RtcTransport.Sei, RtcTransport.DataChannel,
