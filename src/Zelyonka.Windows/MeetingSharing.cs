@@ -7,6 +7,7 @@ internal sealed partial class MainWindow
 {
     private FrameworkElement ImportMeeting(string initial = "")
     {
+        if (!DeveloperMode) throw new ClientException("olcRTC доступен в режиме разработчика.");
         if (initial.Length > RtcShare.Limit) throw new ClientException("Ограничение импорта olcRTC — 16 КБ.");
         var raw = Box(initial, RtcShare.Limit, true);
         raw.Height = 116;

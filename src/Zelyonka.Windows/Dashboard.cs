@@ -217,7 +217,7 @@ internal sealed partial class MainWindow
 
     private FrameworkElement Dashboard(int index)
     {
-        if (Data.Profiles.Count == 0 && Data.Subscriptions.Count == 0 && !session.Busy)
+        if (!Data.Profiles.Any(VisibleProfile) && Data.Subscriptions.Count == 0 && !session.Busy)
             return FirstConnection(index);
         Profile? current = CurrentProfile(index);
         var hero = ConnectionDisplay(index, current, session.Status);

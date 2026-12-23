@@ -10,7 +10,7 @@ internal sealed partial class MainWindow
     private FrameworkElement FirstConnection(int index)
     {
         var selected = index == 0 ? Engine.Xray : index == 2 ? Engine.OlcRtc : firstWire;
-        var choices = new System.Windows.Controls.Primitives.UniformGrid { Columns = Wide ? 4 : 2 };
+        var choices = new System.Windows.Controls.Primitives.UniformGrid { Columns = DeveloperMode ? (Wide ? 4 : 2) : 3 };
         void Choice(Engine engine, string title, string hint, string icon)
         {
             bool current = selected == engine;
@@ -32,7 +32,8 @@ internal sealed partial class MainWindow
         Choice(Engine.Xray, "Xray", "Подписка или отдельный узел", "xray");
         Choice(Engine.AmneziaWG, "AmneziaWG", "Конфигурация или установка на VPS", "awg");
         Choice(Engine.WireGuard, "WireGuard", "Конфигурация или установка на VPS", "wg");
-        Choice(Engine.OlcRtc, "olcRTC / WebRTC", "Приглашение или встреча Телемоста", "rtc");
+        if (DeveloperMode)
+            Choice(Engine.OlcRtc, "olcRTC / WebRTC", "Приглашение или встреча Телемоста", "rtc");
 
         var raw = Box("", index == 0 ? XrayImport.Limit : index == 1 ? 524288 : RtcShare.Limit, true);
         firstImport = (selected, raw);

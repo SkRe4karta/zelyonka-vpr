@@ -49,8 +49,8 @@ internal sealed partial class MainWindow : Window
         Data = state;
         vault = store;
         demo = demoMode;
-        tab = Pref.LastTab;
-        trayLastTab = Pref.LastProtocolTab is >= 0 and < 3 ? Pref.LastProtocolTab : 0;
+        tab = VisibleTab(Pref.LastTab) ? Pref.LastTab : 0;
+        trayLastTab = Pref.LastProtocolTab >= 0 && Pref.LastProtocolTab < ProtocolCount ? Pref.LastProtocolTab : 0;
         ApplyTheme(Pref.Theme);
         Title = demo ? ClientProduct.Title + " · Демо" : store?.IsLab == true ? ClientProduct.Title + " · Стенд" : ClientProduct.Title;
         FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI");
@@ -254,7 +254,7 @@ internal sealed partial class MainWindow : Window
                 case Key.D2:
                 case Key.D3:
                 case Key.D4:
-                    Go(e.Key - Key.D1);
+                    Go(ShortcutTab(e.Key - Key.D1));
                     break;
                 case Key.N when tab < 3:
                     AddProfile(tab);
@@ -314,13 +314,14 @@ internal sealed partial class MainWindow : Window
     }
     private void Go(int index)
     {
-        if (operation != null)
+        if (operation != null || !VisibleTab(index))
             return;
         if (tab < 3) trayLastTab = tab;
         if (index != 3) settingsQuery = "";
         if (index == 3 && !Wide)
             settingsSelected = false;
         tab = Pref.LastTab = index;
+        if (index < 3) Pref.LastProtocolTab = index;
         pages.Clear();
         HideToast();
         Dismiss();
@@ -415,14 +416,16 @@ internal sealed partial class MainWindow : Window
         var nav = new System.Windows.Controls.Primitives.UniformGrid { Rows = 1, Margin = new Thickness(8, 7, 8, 8) };
         for (int i = 0; i < 4; i++)
         {
+            if (!VisibleTab(i)) continue;
             int index = i;
             bool active = i == tab;
             string fg = active ? "Accent" : "Muted";
             var shape = Icon(TabIcons[i], Wide ? 21 : 20, fg);
             var text = Txt(!Wide && i == 2 ? "olcRTC" : TabNames[i], Wide ? 14 : 12, fg, active);
             var label = Wide ? (FrameworkElement)H(shape, Gap(8), text) : V(shape.Centered(), Gap(4), text.Centered());
-            var button = Btn(label, () => Go(index), active ? "selected" : "ghost", TabNames[i] + " · Ctrl+" + (i + 1));
-            AutomationProperties.SetAcceleratorKey(button, $"Ctrl+{i + 1}");
+            var shortcut = $"Ctrl+{nav.Children.Count + 1}";
+            var button = Btn(label, () => Go(index), active ? "selected" : "ghost", TabNames[i] + " · " + shortcut);
+            AutomationProperties.SetAcceleratorKey(button, shortcut);
             if (active) AutomationProperties.SetItemStatus(button, "Текущий раздел");
             button.Padding = new Thickness(0);
             button.Margin = new Thickness(1, 1, 1, 1);
@@ -498,7 +501,13 @@ internal sealed partial class MainWindow : Window
     private static Grid Pair(UIElement a, UIElement b) => Columns(new Border { Child = a, Margin = new Thickness(0, 0, 5, 0) }, new Border { Child = b, Margin = new Thickness(5, 0, 0, 0) });
     private void Save()
     {
-        if (tab < 3) trayLastTab = Pref.LastProtocolTab = tab;
+        // A layout save after restoring a hidden tab must not make a different
+        // server eligible for auto-connect. Go records explicit protocol changes.
+        if (tab < 3)
+        {
+            trayLastTab = tab;
+            if (VisibleTab(Pref.LastProtocolTab)) Pref.LastProtocolTab = tab;
+        }
         vault?.Save(Data);
     }
     private void Commit(Action<ClientState> edit)

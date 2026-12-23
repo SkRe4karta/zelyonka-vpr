@@ -24,10 +24,13 @@ internal sealed record ComponentInfo(string File, string Name, string Version)
         new(CoreKit.AwgServer,"amneziawg-go · VPS","3.1.20261116 · Linux x64")
     ];
 
-    internal static Dictionary<string, ComponentState> Inspect(CoreKit kit, CancellationToken cancel)
+    internal static IEnumerable<ComponentInfo> Visible(bool developerMode) =>
+        developerMode ? All : All.Where(i => i.File is not (CoreKit.Guest or CoreKit.GuestServer or CoreKit.Rtc or CoreKit.RtcServer));
+
+    internal static Dictionary<string, ComponentState> Inspect(CoreKit kit, CancellationToken cancel, bool developerMode = true)
     {
         var result = new Dictionary<string, ComponentState>();
-        foreach (var item in All)
+        foreach (var item in Visible(developerMode))
         {
             cancel.ThrowIfCancellationRequested();
             try
@@ -51,8 +54,10 @@ internal sealed record ComponentInfo(string File, string Name, string Version)
 
     // Only fixed labels, enum values, version numbers and counts. Never
     // include log text, exception messages or data supplied by a provider.
-    internal static string Describe(ClientState state, SessionStatus session, bool demo, Dictionary<string, ComponentState> components)
+    internal static string Describe(ClientState state, SessionStatus session, bool demo, Dictionary<string, ComponentState> components,
+        bool developerMode = false)
     {
+        developerMode |= demo;
         var report = new StringBuilder();
         var assembly = typeof(App).Assembly;
         var ver = ClientProduct.Version;
@@ -64,7 +69,7 @@ internal sealed record ComponentInfo(string File, string Name, string Version)
         report.AppendLine($".NET {Environment.Version} · {RuntimeInformation.ProcessArchitecture}");
         report.AppendLine();
         report.AppendLine("Проверка SHA-256");
-        foreach (var item in All)
+        foreach (var item in Visible(developerMode))
         {
             string label = components.GetValueOrDefault(item.File, ComponentState.Unavailable) switch
             {
@@ -85,10 +90,12 @@ internal sealed record ComponentInfo(string File, string Name, string Version)
         report.AppendLine($"Общие правила — {state.Rules.Effective().Count()} · {state.Rules.Mode} · {state.Rules.OnFailure}");
         foreach (var kind in Enum.GetValues<Engine>())
         {
+            if (!developerMode && kind == Engine.OlcRtc) continue;
             int count = state.Profiles.Count(p => p.Engine == kind && !p.Archived);
             report.AppendLine($"{kind} — {count}");
         }
-        report.AppendLine("Незавершённые операции VPS — " + state.Profiles.Count(p => p.PendingInstall || p.PendingMeeting != null));
+        report.AppendLine("Незавершённые операции VPS — " + state.Profiles.Count(p =>
+            (developerMode || p.Engine != Engine.OlcRtc) && (p.PendingInstall || p.PendingMeeting != null)));
         return report.ToString().TrimEnd();
     }
 }
@@ -97,12 +104,14 @@ internal sealed partial class MainWindow
 {
     private void Diagnostics()
     {
-        Work("Проверяю локальные компоненты…", ct => Task.FromResult(ComponentInfo.Inspect(kit, ct)), OpenDiagnostics, true);
+        bool showDeveloper = DeveloperMode;
+        Work("Проверяю локальные компоненты…", ct => Task.FromResult(ComponentInfo.Inspect(kit, ct, showDeveloper)), OpenDiagnostics, true);
     }
     private void OpenDiagnostics(Dictionary<string, ComponentState> components)
     {
-        string report = ComponentInfo.Describe(Data, session.Status, demo, components);
-        bool success = components.Count == ComponentInfo.All.Length && components.Values.All(c => c == ComponentState.Verified);
+        string report = ComponentInfo.Describe(Data, session.Status, demo, components, DeveloperMode);
+        bool success = ComponentInfo.Visible(DeveloperMode).All(item =>
+            components.TryGetValue(item.File, out var status) && status == ComponentState.Verified);
         string title = success ? "Контрольные суммы совпали" : "Проверьте папку cores";
         string detail = success ? "Все компоненты проверены. Доступность серверов проверяется отдельно." :
             "Отсутствующие или изменённые компоненты восстановите из доверенной сборки.";

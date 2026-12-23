@@ -246,7 +246,7 @@ internal sealed partial class MainWindow
                 Confirm(shared != 0 ? "Изменить общий список?" : "Проверить прямой выход",
                     (shared == 0 ? "" : $"Список обновится и в других наборах правил ({shared}). Для каждого сохранится его режим.\n\n") +
                     explanation.Text + "\nПрямых правил — " + direct + ".\n" + fallback.Text +
-                    (individual ? "" : "\nПрофилей с общим набором — " + Data.Profiles.Count(p => p.CustomRules == null) + "."), "Применить", Yes);
+                    (individual ? "" : "\nПрофилей с общим набором — " + Data.Profiles.Count(p => VisibleProfile(p) && p.CustomRules == null) + "."), "Применить", Yes);
             }
             else
                 Yes();

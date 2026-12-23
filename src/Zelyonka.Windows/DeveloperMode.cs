@@ -8,15 +8,18 @@ internal sealed partial class MainWindow
     private int versionTaps;
     private long lastVersionTap;
 
-    private bool VisibleProfile(Profile p) => DeveloperMode || p.Rtc?.Guest != true;
+    // Keep the persisted tab and settings IDs stable when the experimental tab disappears.
+    private bool VisibleProfile(Profile p) => DeveloperMode || p.Engine != Engine.OlcRtc;
+    private bool VisibleTab(int index) => index is 0 or 1 or 3 || index == 2 && DeveloperMode;
+    private bool VisibleSection(int index) => index != 0 || DeveloperMode;
+    private int ProtocolCount => DeveloperMode ? 3 : 2;
+    private int ShortcutTab(int position) => position == 2 && !DeveloperMode ? 3 : position;
 
     private Profile? CurrentProfile(int index)
     {
+        if (!VisibleTab(index)) return null;
         var saved = Data.Pick(index);
-        if (saved == null || VisibleProfile(saved)) return saved;
-        // Keep the experiment in the vault, even when it was the last profile used.
-        return Data.Profiles.Where(p => p.Tab == index && !p.Archived && VisibleProfile(p))
-            .OrderByDescending(p => p.Favorite).FirstOrDefault();
+        return saved != null && VisibleProfile(saved) ? saved : null;
     }
 
     private void VersionTap()
@@ -40,19 +43,21 @@ internal sealed partial class MainWindow
         if (!developer) return;
         PopUp(V(Txt("skre4karta", 21, "Accent", true), Gap(6),
             Txt("Режим разработчика", 16, "Ink", true), Gap(10),
-            Detail("В этом окне используются ваши профили и реальная сеть. В редакторе Телемоста доступны Яндекс ID и тестовый режим с WireGuard. При перезапуске они снова скроются."),
+            Detail("Открыт раздел olcRTC / WebRTC. Здесь используются сохранённые профили и реальная сеть. После выхода из режима или перезапуска раздел снова скроется."),
             Gap(15), ActionButton("Продолжить", Dismiss), Gap(8),
             ActionButton("Открыть офлайн-демо", () => { Dismiss(); DemoInfo(); }, style: "soft"),
             Gap(6), Detail("Отдельное окно с примерами без подключения к сети и входа в аккаунт."),
             Gap(15), ActionButton("Выйти из режима разработчика", () =>
             {
-                if (session.Busy && Data.Profiles.Any(p => p.Id == session.ProfileId && p.Rtc?.Guest == true))
+                if (session.Busy && Data.Profiles.Any(p => p.Id == session.ProfileId && p.Engine == Engine.OlcRtc))
                 {
                     Dismiss();
-                    Toast("Сначала отключите тестовый профиль Телемоста.", true);
+                    Toast("Сначала отключите olcRTC.", true);
                     return;
                 }
                 developer = false;
+                if (trayLastTab == 2) trayLastTab = 0;
+                settingsQuery = "";
                 OpenSettings(9);
             }, style: "soft")));
     }

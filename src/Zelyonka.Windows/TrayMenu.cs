@@ -77,7 +77,8 @@ internal sealed partial class MainWindow
         var snapshot = Data;
         var developerMenu = DeveloperMode;
         var state = session.Status;
-        if (tab < 3) trayLastTab = tab;
+        if (tab < ProtocolCount) trayLastTab = tab;
+        if (trayLastTab >= ProtocolCount) trayLastTab = 0;
         var selected = state.Busy ? Data.Profiles.FirstOrDefault(p => p.Id == state.ProfileId) : CurrentProfile(trayLastTab);
         int index = selected?.Tab ?? trayLastTab;
         bool canEdit = !TrayEditing && !state.Busy;
@@ -132,7 +133,7 @@ internal sealed partial class MainWindow
         var actions = new List<TrayAction>
         {
             new("Протокол  ·  " + (selected?.Tab == 1 ? selected.TypeLabel : TabNames[index]), TabIcons[index],
-                Enabled: canEdit, Children: () => Enumerable.Range(0, 3).Select(i => new TrayAction(TabNames[i],
+                Enabled: canEdit, Children: () => Enumerable.Range(0, developerMenu ? 3 : 2).Select(i => new TrayAction(TabNames[i],
                     TabIcons[i], () => Change(() => Go(i), reveal: CurrentProfile(i) == null), Chosen: index == i)))
         };
         var all = snapshot.Profiles.Where(p => !p.Archived && p.Tab == index && VisibleProfile(p))

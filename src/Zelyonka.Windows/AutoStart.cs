@@ -79,7 +79,7 @@ internal sealed partial class MainWindow
                 throw new ClientException("Сначала выберите готовый профиль на вкладке подключения.");
             Confirm("Включить автоподключение?",
                 "Клиент будет запускать последний выбранный профиль без подтверждения. Сейчас выбран " +
-                Friendly(profile) + ". Адаптер может запросить права Windows. Вход во встречу olcRTC виден участникам.",
+                Friendly(profile) + ". Адаптер может запросить права Windows.",
                 "Включить", () =>
                 {
                     Commit(state =>
@@ -97,7 +97,7 @@ internal sealed partial class MainWindow
     // Do not silently substitute a fallback profile if a feed was removed or
     // a developer-only profile was last selected.
     private static bool CanLaunch(Profile profile) =>
-        profile is { Archived: false, PendingInstall: false, PendingMeeting: null } && profile.Rtc?.Guest != true;
+        profile is { Archived: false, PendingInstall: false, PendingMeeting: null, Engine: not Engine.OlcRtc };
 
     internal static Profile? StartupProfile(ClientState data)
     {

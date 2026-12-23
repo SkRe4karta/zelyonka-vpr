@@ -87,6 +87,7 @@ internal sealed partial class MainWindow
     }
     private void Manage(Profile p, HostAction action)
     {
+        if (!VisibleProfile(p)) return;
         if (!p.Managed || p.ServerId == null)
             throw new ClientException("Служба не привязана к этому профилю.");
         if (action == HostAction.ReplaceMeeting && (p.PendingInstall || p.PendingMeeting != null))

@@ -30,6 +30,7 @@ internal sealed partial class MainWindow
     ];
     private void OpenSettings(int index, int segment = 0)
     {
+        if (!VisibleSection(index)) return;
         if (tab != 3) settingsQuery = "";
         tab = Pref.LastTab = 3;
         settingsIndex = index;
@@ -53,6 +54,7 @@ internal sealed partial class MainWindow
             // Keep the stable section IDs used by deep links and the search index.
             foreach (int i in new[] { 1, 2, 4, 3, 0, 5, 6, 7, 8, 9, 10 })
             {
+                if (!VisibleSection(i)) continue;
                 var info = Sections[i];
                 int idx = i;
                 if (!matches(info.Name + " " + info.Keys))
@@ -416,8 +418,9 @@ internal sealed partial class MainWindow
         group.AddViews(NumericSetting("Таймаут SSH, с", Pref.SshTimeout, 5, 90, n => Pref.SshTimeout = n),
             Gap(8), Note("При смене IP откройте нужный VPS и введите новый адрес. Клиент проверит сохранённый ключ хоста до обновления связанных профилей."));
         var install = FormGroup("Установка на сервер", "node", Row("WireGuard", "Системный интерфейс Linux", () => NewWire(Engine.WireGuard), "wg"), Line(),
-            Row("AmneziaWG 3.1", "Ядро amneziawg-go", () => NewWire(Engine.AmneziaWG), "awg"), Line(),
-            Row("olcRTC", "Яндекс Телемост, Jitsi Meet или WB Stream", () => NewRtc(), "rtc"));
+            Row("AmneziaWG 3.1", "Ядро amneziawg-go", () => NewWire(Engine.AmneziaWG), "awg"),
+            DeveloperMode ? Line() : null,
+            DeveloperMode ? Row("olcRTC", "Яндекс Телемост, Jitsi Meet или WB Stream", () => NewRtc(), "rtc") : null);
         return new AdaptiveGrid(324).AddViews(group, install);
     }
     private FrameworkElement SafetySettings()
@@ -528,7 +531,7 @@ internal sealed partial class MainWindow
             Option("Свернуть после запуска подключения", Pref.MinimizeOnConnect, on => Pref.MinimizeOnConnect = on), Line(),
             Option("Показывать избранное первым", Pref.ShowFavoritesFirst, on => Pref.ShowFavoritesFirst = on),
             StartupOptions(), Gap(9), Caption("Соединение"), ReconnectOptions(), Gap(9),
-            Note("Ctrl+1…4 — вкладки   ·   Ctrl+M — размер окна\nCtrl+N — добавить   ·   Ctrl+O — открыть файл\nEsc — назад   ·   Ctrl+Q — выход", "monitor"),
+            Note($"Ctrl+1…{ProtocolCount + 1} — вкладки   ·   Ctrl+M — размер окна\nCtrl+N — добавить   ·   Ctrl+O — открыть файл\nEsc — назад   ·   Ctrl+Q — выход", "monitor"),
             Gap(15), Btn(Detail($"{ClientProduct.Title}  ·  {ClientProduct.Version}  ·  Windows x64"),
                 VersionTap, "bare", "Версия приложения"),
             DeveloperMode ? Row("skre4karta", demo ? "Офлайн-демо" : "Режим разработчика", DeveloperPanel, "code") : null);
@@ -536,9 +539,8 @@ internal sealed partial class MainWindow
     private FrameworkElement ComponentsSettings()
     {
         var list = V(Caption("Ядра подключения"));
-        foreach (var (file, name, version) in ComponentInfo.All)
+        foreach (var (file, name, version) in ComponentInfo.Visible(DeveloperMode))
         {
-            if (!DeveloperMode && (file == CoreKit.Guest || file == CoreKit.GuestServer)) continue;
             bool exists = File.Exists(kit.Location(file));
             list.AddViews(Between(V(Txt(name, 14, "Ink", true), Detail(version)), Badge(exists ? "На диске" : "Отсутствует", exists ? "Muted" : "Warn", exists ? "Soft" : "WarnTint")).MarginOf(0, 9), Line());
         }
