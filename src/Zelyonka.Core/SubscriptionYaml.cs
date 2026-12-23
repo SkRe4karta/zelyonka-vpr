@@ -10,6 +10,14 @@ internal static class SubscriptionYaml
 {
     internal static JsonObject Read(string text)
     {
+        var doc = ReadDocument(text);
+        if (doc["proxies"] is not JsonArray)
+            throw new ClientException("В YAML не найден список proxies.");
+        return doc;
+    }
+
+    internal static JsonObject ReadDocument(string text)
+    {
         try
         {
             using var input = new StringReader(text);
@@ -52,9 +60,7 @@ internal static class SubscriptionYaml
             var root = ReadNode(0);
             events.Consume<DocumentEnd>();
             events.Consume<StreamEnd>();
-            if (root is not JsonObject doc || doc["proxies"] is not JsonArray)
-                throw new ClientException("В YAML не найден список proxies.");
-            return doc;
+            return root as JsonObject ?? throw new ClientException("В YAML ожидается набор полей.");
         }
         catch (Exception ex) when (ex is YamlException or ArgumentException or FormatException or InvalidOperationException or OverflowException)
         {

@@ -17,9 +17,27 @@ done
 sha256sum -c "$folder/unit.sha256" >/dev/null 2>&1 || exit 25
 test ! -L "/etc/systemd/system/$unit.service" && test -f "/etc/systemd/system/$unit.service" || exit 25
 cmp -s "$folder/unit" "/etc/systemd/system/$unit.service" || exit 25
+# Serialize operator changes with meter-driven restarts. A stop must not race
+# the last per-key accounting tick and bring the meeting back online.
+case "$action" in
+    start|restart|stop|meeting)
+        if grep -Fqx "LoadCredential=config:$folder/config" "$folder/unit"; then
+            test ! -L "$folder/access.lock" || exit 25
+            exec 9>"$folder/access.lock"
+            flock -w 15 9 || exit 21
+        fi
+        ;;
+esac
 fragment=$(systemctl show -p FragmentPath --value "$unit.service") || exit 25
 overrides=$(systemctl show -p DropInPaths --value "$unit.service") || exit 25
-test "$fragment" = "/etc/systemd/system/$unit.service" && test -z "$overrides" || exit 25
+test "$fragment" = "/etc/systemd/system/$unit.service" || exit 25
+dropin="/run/systemd/system/$unit.service.d/55-zv-members.conf"
+if [ -n "$overrides" ]; then
+    test "$overrides" = "$dropin" && test ! -L "$dropin" && test -f "$dropin" || exit 25
+    test ! -L "/run/systemd/system/$unit.service.d" && test "$(stat -c '%u:%a' "$dropin")" = "0:600" || exit 25
+    grep -Fqx "LoadCredential=config:$folder/config" "$folder/unit" || exit 25
+    printf '[Service]\nLoadCredential=\nLoadCredential=config:%s/room.json\n' "$folder" | cmp -s - "$dropin" || exit 25
+fi
 digest() {
     sha256sum "$folder/config" | awk '{print $1}'
 }
@@ -290,6 +308,29 @@ PY
         trap 'if [ -f "$tmp" ]; then unlink "$tmp"; fi' EXIT
         cat > "$tmp"
         printf '%s  %s\n' "$4" "$tmp" | sha256sum -c - >/dev/null || exit 22
+        # A second admin PC may not yet have refreshed its local member list.
+        # A room change must never strand issued users or reuse a member key.
+        if [ -f "$folder/members.json" ]; then
+            /usr/bin/python3 -I - "$folder" "$tmp" <<'PY' || exit 42
+import json, sys
+from pathlib import Path
+root = Path(sys.argv[1])
+before = json.loads((root / "config").read_bytes())
+after = json.loads(Path(sys.argv[2]).read_bytes())
+users = json.loads((root / "members.json").read_bytes())
+for u in users:
+    if (after["auth"]["provider"] != "telemost" or "protocol" in after or
+            (u["room"] == before["room"]["id"]) != (u["room"] == after["room"]["id"]) or
+            u["key"] == after["crypto"]["key"].lower()):
+        raise SystemExit(42)
+PY
+        fi
+        # Let the watcher rebuild the overlay from the newly verified config.
+        # The owner-only base file remains the rollback point for both modes.
+        if [ -n "$overrides" ]; then
+            unlink "$dropin"
+            systemctl daemon-reload || exit 25
+        fi
         [ ! -L "$folder/config.previous" ] || exit 25
         install -m 600 "$folder/config" "$folder/config.previous"
         # A dropped SSH session between rename and restart is recoverable.

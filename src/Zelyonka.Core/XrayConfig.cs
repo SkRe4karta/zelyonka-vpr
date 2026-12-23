@@ -19,6 +19,8 @@ public static class XrayConfig
     {
         if (p.Archived)
             throw new ClientException("Сервер архивирован. Восстановите профиль.");
+        p = DnsPlan.ForLaunch(p, settings);
+        bool globalDns = !string.IsNullOrWhiteSpace(settings.GlobalDns);
         if (!Enum.IsDefined(p.Access) || !Enum.IsDefined(p.Driver) || !Enum.IsDefined(policy.Mode) || !Enum.IsDefined(policy.OnFailure))
             throw new ClientException("Проверьте режим подключения и защиты.");
         if (p.DomainStrategy is not ("AsIs" or "IPIfNonMatch" or "IPOnDemand") ||
@@ -53,6 +55,18 @@ public static class XrayConfig
             {
             }
         });
+        if (globalDns || !adapter && DnsPlan.Intercept(p))
+        {
+            // SOCKS/HTTP clients can pass a domain without ever making a port-53 request.
+            var strategy = resolution["queryStrategy"]!.ToString() switch
+            {
+                "UseIPv4" => "ForceIPv4",
+                "UseIPv6" => "ForceIPv6",
+                _ => "ForceIP"
+            };
+            outbound["targetStrategy"] = strategy;
+            direct["streamSettings"] = Node(new { sockopt = new { domainStrategy = strategy } });
+        }
         var block = Node(new
         {
             protocol = "blackhole",
@@ -152,7 +166,7 @@ public static class XrayConfig
                 ip = new[] { "::/0" },
                 outboundTag = "block"
             }));
-        if (adapter)
+        if (adapter || DnsPlan.Intercept(p))
         {
             bool redirect = v4Web || DnsPlan.Intercept(p);
             if (redirect)
@@ -332,6 +346,20 @@ public static class XrayConfig
                 var node = JsonNode.Parse(parsed.Profiles[0].Payload)!.AsObject();
                 if (parsed.Profiles[0].Protocol == "hysteria" && (p.Mux || p.TcpKeepAlive > 0))
                     throw new ClientException("Отключите TCP Keepalive и Mux для Hysteria 2.");
+                if (p.FragmentTls)
+                {
+                    if (node["streamSettings"] is not JsonObject stream ||
+                        stream["security"]?.ToString() is not ("tls" or "reality") ||
+                        stream["network"]?.ToString() is not ("tcp" or "raw" or "ws" or "grpc" or "httpupgrade" or "xhttp") ||
+                        stream["tlsSettings"]?["alpn"] is JsonArray protocols && protocols.Any(x => x?.ToString() == "h3"))
+                        throw new ClientException("Фрагментация доступна для TLS и REALITY по TCP без HTTP/3.");
+                    int length = Validate.Number(p.FragmentBytes.ToString(), "Размер фрагмента", 16, 4096);
+                    int delay = Validate.Number(p.FragmentDelayMs.ToString(), "Пауза", 0, 50);
+                    stream["finalmask"] = Node(new
+                    {
+                        tcp = new[] { new { type = "fragment", settings = new { packets = "tlshello", length, delay } } }
+                    });
+                }
                 if (p.Mux)
                 {
                     if (!string.IsNullOrEmpty(node["settings"]?["flow"]?.ToString()))

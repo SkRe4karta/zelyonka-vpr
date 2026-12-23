@@ -1,33 +1,52 @@
 using Forms = System.Windows.Forms;
-using DrawingColor = System.Drawing.Color;
 
 namespace Zelyonka.Windows;
 
 internal sealed partial class MainWindow
 {
-    private int trayLastTab = 0;
-
-    private Forms.ContextMenuStrip BuildTrayMenu()
-    {
-        var menu = new Forms.ContextMenuStrip { ShowItemToolTips = false };
-        if (!Forms.SystemInformation.HighContrast)
-            menu.Renderer = new TrayRenderer();
-        menu.Opening += (_, e) =>
-        {
-            if (lifetime.IsCancellationRequested) { e.Cancel = true; return; }
-            PopulateTrayMenu(menu);
-            // WinForms initially sets Cancel on an empty, dynamically populated menu.
-            e.Cancel = menu.Items.Count == 0;
-        };
-        return menu;
-    }
-
+    private int trayLastTab;
+    private Window? trayWindow;
     private bool TrayEditing => operation != null || pages.Count != 0 || modal.Visibility == Visibility.Visible;
 
-    private void PopulateTrayMenu(Forms.ContextMenuStrip menu)
+    private sealed record TrayAction(string Title, string Glyph, Action? Execute = null, bool Enabled = true,
+        bool Chosen = false, Func<IEnumerable<TrayAction>>? Children = null);
+
+    // Share commands and stale-state guards between the WPF flyout and the
+    // system's native, high-contrast menu. No alternate connection path.
+    private sealed record TraySnapshot(ClientState Data, SessionStatus Session, bool Developer, bool Editing,
+        Profile? Profile, int Tab, TrayAction Power, List<TrayAction> Actions, TrayAction Show, TrayAction Exit)
     {
-        foreach (var old in menu.Items.Cast<Forms.ToolStripItem>().ToArray()) old.Dispose();
-        menu.Items.Clear();
+        public string Status => Session.Stage == ConnectionStage.Running ? "Подключено" : Session.Caption;
+    }
+
+    private void AttachTrayMenu(Forms.NotifyIcon icon)
+    {
+        if (Forms.SystemInformation.HighContrast)
+        {
+            icon.ContextMenuStrip = BuildTrayMenu();
+            return;
+        }
+        icon.MouseClick += (_, e) =>
+        {
+            if (e.Button != Forms.MouseButtons.Right || lifetime.IsCancellationRequested) return;
+            var point = Forms.Control.MousePosition;
+            Dispatcher.BeginInvoke(() =>
+            {
+                if (lifetime.IsCancellationRequested) return;
+                try { OpenTrayWindow(point); }
+                catch (Exception ex) when (ex is not OutOfMemoryException)
+                {
+                    trayWindow?.Close();
+                    Reveal();
+                    Toast(Feedback.Explain(ex), true);
+                }
+            });
+        };
+        icon.Disposed += (_, _) => trayWindow?.Close();
+    }
+
+    private TraySnapshot CaptureTray()
+    {
         var snapshot = Data;
         var developerMenu = DeveloperMode;
         var state = session.Status;
@@ -35,14 +54,11 @@ internal sealed partial class MainWindow
         var selected = state.Busy ? Data.Profiles.FirstOrDefault(p => p.Id == state.ProfileId) : CurrentProfile(trayLastTab);
         int index = selected?.Tab ?? trayLastTab;
         bool canEdit = !TrayEditing && !state.Busy;
-        var root = menu.Items;
-        var ink = Forms.SystemInformation.HighContrast ? System.Drawing.SystemColors.MenuText : TrayColor("Ink");
 
-        // A refresh, a connection or a pending dialog can outlive an open menu.
-        // Never start a different profile or discard edits with a stale command.
         void Change(Action action, bool reveal = false)
         {
-            if (TrayEditing || session.Busy || !ReferenceEquals(snapshot, Data) || developerMenu != DeveloperMode)
+            if (TrayEditing || session.Busy || !ReferenceEquals(snapshot, Data) || developerMenu != DeveloperMode ||
+                !ReferenceEquals(state, session.Status))
             {
                 Reveal();
                 Toast("Состояние клиента изменилось. Откройте меню заново.");
@@ -52,25 +68,9 @@ internal sealed partial class MainWindow
             action();
         }
 
-        Forms.ToolStripMenuItem Item(Forms.ToolStripItemCollection items, string title,
-            Action? action = null, bool enabled = true, bool chosen = false)
-        {
-            var item = new Forms.ToolStripMenuItem(title)
-            {
-                Enabled = enabled, Checked = chosen, ForeColor = ink
-            };
-            if (action != null)
-                item.Click += (_, _) => Dispatcher.BeginInvoke(() =>
-                {
-                    if (!lifetime.IsCancellationRequested) Safe(action);
-                });
-            items.Add(item);
-            return item;
-        }
-
         void Choose(Profile p)
         {
-            if (p.Archived || !Data.Profiles.Contains(p)) return;
+            if (p.Archived || !snapshot.Profiles.Contains(p) || !VisibleProfile(p)) return;
             backgroundSync?.Cancel();
             Data.Selected[p.Tab] = p.Id;
             if (p.Tab == 0) filterSource = p.SubscriptionId ?? Guid.Empty;
@@ -78,151 +78,142 @@ internal sealed partial class MainWindow
             Go(p.Tab);
         }
 
-        void Servers(Forms.ToolStripMenuItem parent, Profile[] profiles)
+        IEnumerable<TrayAction> Servers(Profile[] profiles)
         {
             if (profiles.Length == 0)
-            {
-                Item(parent.DropDownItems, "Нет профилей", enabled: false);
-                return;
-            }
+                return [new("Нет профилей", "info", Enabled: false)];
+
+            // Materialise only the selected page, including for large remote feeds.
             const int pageSize = 20;
-            void Fill(Forms.ToolStripMenuItem target, Profile[] group)
-            {
-                foreach (var p in group)
-                {
-                    var prefix = p.Managed ? "VPS  ·  " : p.Favorite ? "★  " : "";
-                    var title = prefix + TrayLabel(Friendly(p), p.TypeLabel);
-                    Item(target.DropDownItems, title, () => Change(() => Choose(p)), chosen: p.Id == selected?.Id);
-                }
-            }
-            if (profiles.Length <= pageSize) { Fill(parent, profiles); return; }
-            // Some feeds contain thousands of nodes. Allocate each page only on first hover.
-            int offset = 0;
-            foreach (var group in profiles.Chunk(pageSize))
-            {
-                var page = Item(parent.DropDownItems, $"{offset + 1}–{offset + group.Length}",
-                    chosen: group.Any(p => p.Id == selected?.Id));
-                offset += group.Length;
-                var placeholder = Item(page.DropDownItems, "Серверы", enabled: false);
-                page.DropDownOpening += (_, _) =>
-                {
-                    if (page.DropDownItems.Contains(placeholder))
-                    {
-                        placeholder.Dispose();
-                        Fill(page, group);
-                    }
-                };
-            }
+            if (profiles.Length > pageSize)
+                return profiles.Chunk(pageSize).Select((group, i) => new TrayAction(
+                    $"{i * pageSize + 1}–{i * pageSize + group.Length}", "folder",
+                    Chosen: group.Any(p => p.Id == selected?.Id), Children: () => Servers(group)));
+
+            return profiles.Select(p => new TrayAction(
+                (p.Managed ? "VPS  ·  " : p.Favorite ? "★  " : "") + TrayLabel(Friendly(p), p.TypeLabel),
+                TabIcons[p.Tab], () => Change(() => Choose(p)), Chosen: p.Id == selected?.Id));
         }
 
-        var status = state.Stage == ConnectionStage.Running ? "Подключено" : state.Caption;
-        var headerItem = Item(root, selected == null ? status : status + "  ·  " + TrayLabel(Friendly(selected), selected.TypeLabel), Reveal);
-        if (!Forms.SystemInformation.HighContrast)
-            headerItem.ForeColor = TrayColor(state.Stage == ConnectionStage.Running ? "Accent" : "Muted");
-        root.Add(new Forms.ToolStripSeparator());
-        if (state.Busy)
-            Item(root, state.Stage == ConnectionStage.Starting ? "Отменить подключение" : "Отключиться",
-                () => { if (session.ProfileId == state.ProfileId) Disconnect(); }, state.Stage != ConnectionStage.Stopping);
-        else
-            Item(root, selected == null ? AddNames[index] : "Подключиться",
+        var power = state.Busy
+            ? new TrayAction(state.Stage == ConnectionStage.Starting ? "Отменить подключение" : "Отключиться", "power",
+                () => { if (ReferenceEquals(state, session.Status)) Disconnect(); }, state.Stage != ConnectionStage.Stopping)
+            : new TrayAction(selected == null ? AddNames[index] : "Подключиться", selected == null ? "plus" : "power",
                 () => Change(() => Power(index, selected), reveal: true), canEdit);
-        root.Add(new Forms.ToolStripSeparator());
 
-        var protocol = Item(root, "Протокол  ·  " + (selected?.Tab == 1 ? selected.TypeLabel : TabNames[index]), enabled: canEdit);
-        for (int i = 0; i < 3; i++)
+        var actions = new List<TrayAction>
         {
-            int destination = i;
-            Item(protocol.DropDownItems, TabNames[i], () => Change(() => Go(destination),
-                reveal: CurrentProfile(destination) == null), chosen: index == destination);
-        }
-
-        var all = Data.Profiles.Where(p => !p.Archived && p.Tab == index && VisibleProfile(p))
+            new("Протокол  ·  " + (selected?.Tab == 1 ? selected.TypeLabel : TabNames[index]), TabIcons[index],
+                Enabled: canEdit, Children: () => Enumerable.Range(0, 3).Select(i => new TrayAction(TabNames[i],
+                    TabIcons[i], () => Change(() => Go(i), reveal: CurrentProfile(i) == null), Chosen: index == i)))
+        };
+        var all = snapshot.Profiles.Where(p => !p.Archived && p.Tab == index && VisibleProfile(p))
             .OrderByDescending(p => p.Managed).ThenByDescending(p => Pref.ShowFavoritesFirst && p.Favorite).ToArray();
         if (index == 0)
         {
             var groups = all.ToLookup(p => p.SubscriptionId);
-            var subscriptions = Item(root, "Подписка Xray", enabled: canEdit);
-            void Source(string text, Guid? id)
+            TrayAction Source(string title, Guid? id) => new(title, id == null ? "file" : "link",
+                Chosen: selected?.SubscriptionId == id, Children: () => Servers(groups[id].ToArray()));
+            IEnumerable<TrayAction> Sources()
             {
-                var source = Item(subscriptions.DropDownItems, text, chosen: selected?.SubscriptionId == id);
-                Servers(source, groups[id].ToArray());
+                yield return Source("Конфигурации", null);
+                foreach (var source in snapshot.Subscriptions.OrderByDescending(s => s.Favorite))
+                    yield return Source((source.Favorite ? "★  " : "") + TrayLabel(source.Name, "Подписка"), source.Id);
             }
-            Source("Конфигурации", null);
-            foreach (var source in Data.Subscriptions.OrderByDescending(s => s.Favorite))
-                Source((source.Favorite ? "★  " : "") + TrayLabel(source.Name, "Подписка"), source.Id);
+            actions.Add(new("Подписка Xray", "link", Enabled: canEdit, Children: Sources));
             all = groups[selected?.SubscriptionId].ToArray();
         }
 
-        var servers = Item(root, "Сменить сервер", enabled: canEdit && all.Length != 0);
-        if (index == 1)
+        IEnumerable<TrayAction> ServerGroups()
         {
-            foreach (var kind in new[] { Engine.WireGuard, Engine.AmneziaWG })
-            {
-                var section = Item(servers.DropDownItems, kind == Engine.WireGuard ? "WireGuard" : "AmneziaWG 3.1",
-                    chosen: selected?.Engine == kind);
-                Servers(section, all.Where(p => p.Engine == kind).ToArray());
-            }
+            if (index != 1) return Servers(all);
+            return new[] { Engine.AmneziaWG, Engine.WireGuard }.Select(kind => new TrayAction(
+                kind == Engine.WireGuard ? "WireGuard" : "AmneziaWG", kind == Engine.WireGuard ? "wg" : "awg",
+                Chosen: selected?.Engine == kind, Children: () => Servers(all.Where(p => p.Engine == kind).ToArray())));
         }
-        else Servers(servers, all);
-
+        actions.Add(new("Сменить сервер", "node", Enabled: canEdit && all.Length != 0, Children: ServerGroups));
         if (selected is { Engine: not Engine.OlcRtc })
-            Item(root, "Режим  ·  " + ConnectionLabel(selected), () => Change(() => PickTunnel(selected), reveal: true), canEdit);
-        var routes = Item(root, "Маршрутизация", enabled: canEdit);
-        Item(routes.DropDownItems, "Общие правила", () => Change(() => OpenRules(), reveal: true),
-            chosen: selected?.CustomRules == null);
-        if (selected != null)
-            Item(routes.DropDownItems, "Правила профиля", () => Change(() => OpenRules(selected.Id), reveal: true),
-                chosen: selected.CustomRules != null);
-        root.Add(new Forms.ToolStripSeparator());
-        Item(root, "Показать окно", Reveal);
-        Item(root, "Выход", () =>
+            actions.Add(new("Режим  ·  " + ConnectionLabel(selected), "monitor",
+                () => Change(() => PickTunnel(selected), reveal: true), canEdit));
+
+        IEnumerable<TrayAction> Routes()
         {
-            if (TrayEditing || session.Busy) Reveal();
-            if (TrayEditing) Toast("Сначала завершите действие в окне клиента.");
-            else ClosingViaShortcut();
-        });
+            yield return new("Общие правила", "routes", () => Change(() => OpenRules(), reveal: true),
+                Chosen: selected?.CustomRules == null);
+            if (selected != null)
+                yield return new("Правила профиля", "file", () => Change(() => OpenRules(selected.Id), reveal: true),
+                    Chosen: selected.CustomRules != null);
+        }
+        actions.Add(new("Маршрутизация", "routes", Enabled: canEdit, Children: Routes));
+        return new(snapshot, state, developerMenu, TrayEditing, selected, index, power, actions,
+            new("Показать окно", "arrow", Reveal), new("Выход", "cross", () =>
+            {
+                if (TrayEditing || session.Busy) Reveal();
+                if (TrayEditing) Toast("Сначала завершите действие в окне клиента.");
+                else ClosingViaShortcut();
+            }));
     }
 
     // Subscription and profile titles can originate in remote metadata.
-    // Avoid displaying full URLs, shortcuts created by '&', or bidi control characters.
+    // Native menu mnemonic escaping happens at the WinForms boundary only.
     private static string TrayLabel(string value, string fallback)
     {
         if (string.IsNullOrWhiteSpace(value) || value.Contains("://", StringComparison.Ordinal)) return fallback;
         var clean = new string(value.Where(c => !char.IsControl(c) &&
             char.GetUnicodeCategory(c) != System.Globalization.UnicodeCategory.Format).Take(49).ToArray()).Trim();
         if (clean.Length > 48) clean = clean[..(char.IsHighSurrogate(clean[47]) ? 47 : 48)] + "…";
-        return clean.Length == 0 ? fallback : clean.Replace("&", "&&");
+        return clean.Length == 0 ? fallback : clean;
     }
 
-    private static DrawingColor TrayColor(string key)
+    private Forms.ContextMenuStrip BuildTrayMenu()
     {
-        var c = Ink(key).Color;
-        return DrawingColor.FromArgb(c.R, c.G, c.B);
-    }
-
-    private sealed class TrayPalette : Forms.ProfessionalColorTable
-    {
-        public override DrawingColor ToolStripDropDownBackground => TrayColor("Surface");
-        public override DrawingColor MenuBorder => TrayColor("Line");
-        public override DrawingColor ImageMarginGradientBegin => TrayColor("Surface");
-        public override DrawingColor ImageMarginGradientMiddle => TrayColor("Surface");
-        public override DrawingColor ImageMarginGradientEnd => TrayColor("Surface");
-        public override DrawingColor MenuItemSelected => TrayColor("Tint");
-        public override DrawingColor MenuItemBorder => TrayColor("Ring");
-        public override DrawingColor CheckBackground => TrayColor("Tint");
-        public override DrawingColor CheckSelectedBackground => TrayColor("Tint");
-        public override DrawingColor SeparatorDark => TrayColor("Line");
-        public override DrawingColor SeparatorLight => TrayColor("Surface");
-    }
-
-    private sealed class TrayRenderer : Forms.ToolStripProfessionalRenderer
-    {
-        public TrayRenderer() : base(new TrayPalette()) => RoundedEdges = false;
-
-        protected override void OnRenderArrow(Forms.ToolStripArrowRenderEventArgs e)
+        var menu = new Forms.ContextMenuStrip { ShowItemToolTips = false };
+        menu.Opening += (_, e) =>
         {
-            e.ArrowColor = TrayColor(e.Item?.Enabled == true ? "Ink" : "Hint");
-            base.OnRenderArrow(e);
+            if (lifetime.IsCancellationRequested) { e.Cancel = true; return; }
+            PopulateTrayMenu(menu);
+            e.Cancel = menu.Items.Count == 0;
+        };
+        return menu;
+    }
+
+    private void PopulateTrayMenu(Forms.ContextMenuStrip menu)
+    {
+        foreach (var old in menu.Items.Cast<Forms.ToolStripItem>().ToArray()) old.Dispose();
+        menu.Items.Clear();
+        var model = CaptureTray();
+        void Add(Forms.ToolStripItemCollection items, TrayAction row)
+        {
+            var item = new Forms.ToolStripMenuItem(row.Title.Replace("&", "&&"))
+                { Enabled = row.Enabled, Checked = row.Chosen };
+            if (row.Execute != null)
+                item.Click += (_, _) => Dispatcher.BeginInvoke(() =>
+                {
+                    if (!lifetime.IsCancellationRequested) Safe(row.Execute);
+                });
+            if (row.Children != null)
+            {
+                var placeholder = new Forms.ToolStripMenuItem("…") { Enabled = false };
+                item.DropDownItems.Add(placeholder);
+                item.DropDownOpening += (_, _) =>
+                {
+                    if (!item.DropDownItems.Contains(placeholder)) return;
+                    placeholder.Dispose();
+                    foreach (var child in row.Children()) Add(item.DropDownItems, child);
+                };
+            }
+            items.Add(item);
         }
+
+        var title = model.Profile == null ? model.Status : model.Status + "  ·  " +
+            TrayLabel(Friendly(model.Profile), model.Profile.TypeLabel);
+        Add(menu.Items, new(title, "logo", Reveal));
+        menu.Items.Add(new Forms.ToolStripSeparator());
+        Add(menu.Items, model.Power);
+        menu.Items.Add(new Forms.ToolStripSeparator());
+        foreach (var action in model.Actions) Add(menu.Items, action);
+        menu.Items.Add(new Forms.ToolStripSeparator());
+        Add(menu.Items, model.Show);
+        Add(menu.Items, model.Exit);
     }
 }

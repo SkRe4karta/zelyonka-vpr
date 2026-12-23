@@ -120,9 +120,35 @@ static partial class Checks
             Reject(() => XrayConfig.CheckProxyLogin("user", "sample 12345"));
         });
         Additional(args);
+        BetaDnsChecks();
+        Check("Fragment only TLS and validate limits before starting the core", () =>
+        {
+            var p = XrayImport.Parse(Vless).Profiles.Single();
+            p.FragmentTls = p.Mux = true;
+            var root = JsonNode.Parse(XrayConfig.Build(p, new(), new()))!;
+            var vpn = root["outbounds"]!.AsArray().Single(n => n!["tag"]!.ToString() == "vpn")!;
+            Expect(vpn["streamSettings"]!["finalmask"]!["tcp"]![0]!["settings"]!["packets"]!.ToString() == "tlshello");
+            Expect(vpn["mux"]!["enabled"]!.GetValue<bool>());
+            p.FragmentBytes = 0;
+            Reject(() => XrayConfig.Build(p, new(), new()));
+        });
         if (args.Length < 2 || args[0] != "--cores")
             return;
         var kit = new CoreKit(args[1]);
+        Check("Core -test TLS fragmentation and mux", () =>
+        {
+            var node = XrayImport.Parse(Vless).Profiles.Single();
+            node.Mux = node.FragmentTls = true;
+            kit.ValidateAsync(Engine.Xray, XrayConfig.Build(node, new(), new()), CancellationToken.None).GetAwaiter().GetResult();
+        });
+        foreach (var mode in Enum.GetValues<AccessMode>())
+            Check("Core -test global DNS " + mode, () =>
+            {
+                var test = XrayImport.Parse(Vless).Profiles.Single();
+                test.Access = mode;
+                var json = XrayConfig.Build(test, new Preferences { GlobalDns = "dns.adguard.com" }, new());
+                kit.ValidateAsync(Engine.Xray, json, CancellationToken.None).GetAwaiter().GetResult();
+            });
         Check("Core -test authenticated SOCKS/HTTP", () => kit.ValidateAsync(Engine.Xray, authenticated, CancellationToken.None).GetAwaiter().GetResult());
         Check("Pinned binary digests", () => { foreach (var file in CoreKit.Names) using (kit.OpenVerified(file)) { } });
         var cases = new[]{first,XrayImport.Parse(Trojan).Profiles[0],WireConfig.Parse(WireText()).CreateProfile("wg"),

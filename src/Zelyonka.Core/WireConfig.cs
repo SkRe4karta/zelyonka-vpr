@@ -8,8 +8,12 @@ namespace Zelyonka.Core;
 public sealed class WireConfig
 {
     private static readonly string[] Standard = ["PrivateKey", "Address", "ListenPort", "DNS", "MTU", "Table"];
-    private static readonly string[] Extension = ["Jc", "Jmin", "Jmax", "S1", "S2", "S3", "S4", "H1", "H2", "H3", "H4",
-        "I1", "I2", "I3", "I4", "I5", "RekeyAfterTime", "RekeyTimeout", "RejectAfterTime", "KeepaliveTimeout",
+    public const string Awg20Protocol = "awg2";
+    // The 2.0 UAPI has these fields and a scalar peer keepalive. Only an
+    // explicit deployment selects this profile. A .conf has no version tag.
+    private static readonly string[] Awg20Required = ["Jc", "Jmin", "Jmax", "S1", "S2", "S3", "S4", "H1", "H2", "H3", "H4"];
+    private static readonly string[] Awg20Extensions = [.. Awg20Required, "I1", "I2", "I3", "I4", "I5"];
+    private static readonly string[] Extension = [.. Awg20Extensions, "RekeyAfterTime", "RekeyTimeout", "RejectAfterTime", "KeepaliveTimeout",
         "MaxHandshakeAttempts", "RandomTrailers", "ContentPaddingAddition", "HeaderProtectionKey", "DisableCookies"];
     private static readonly string[] PeerKeys = ["PublicKey", "PresharedKey", "AllowedIPs", "Endpoint", "PersistentKeepalive"];
     public Dictionary<string, string> Interface { get; } = new(StringComparer.OrdinalIgnoreCase);
@@ -163,6 +167,31 @@ public sealed class WireConfig
             if (peer.TryGetValue("PersistentKeepalive", out var keep) && keep != "off")
                 _ = Range(keep, "PersistentKeepalive", 65535);
         }
+    }
+
+    public static bool Awg20Field(string key) => Awg20Extensions.Contains(key, StringComparer.OrdinalIgnoreCase);
+
+    public void RequireAwg20()
+    {
+        // Check the whole deployment instead of silently dropping a 3.1
+        // setting on one end, which would produce incompatible peers.
+        foreach (var key in Interface.Keys.Except(Standard, StringComparer.OrdinalIgnoreCase))
+            if (!Awg20Field(key))
+                throw new ClientException($"Параметр {key} не поддерживается в формате AmneziaWG 2.0.");
+        if (Peers.Any(p => p.GetValueOrDefault("PersistentKeepalive")?.Contains('-') == true))
+            throw new ClientException("Для AmneziaWG 2.0 задайте PersistentKeepalive одним числом.");
+        foreach (var key in Awg20Required)
+            _ = Required(Interface, key);
+        bool ranged = false;
+        foreach (var key in new[] { "H1", "H2", "H3", "H4" })
+        {
+            var (low, high) = Range(Interface[key], key, uint.MaxValue);
+            if (low <= 4)
+                throw new ClientException("Для установки AmneziaWG 2.0 выберите значения H1–H4 больше 4.");
+            ranged |= low != high;
+        }
+        if (!ranged && int.Parse(Interface["S4"]) == 0 && int.Parse(Interface["S3"]) == 0)
+            throw new ClientException("Для профиля 2.0 задайте S3, S4 или диапазон заголовков.");
     }
 
     public string[] AmneziaOptions()

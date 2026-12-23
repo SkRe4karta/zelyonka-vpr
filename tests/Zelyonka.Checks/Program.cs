@@ -87,6 +87,7 @@ static partial class Checks
         CheckRefresh();
         CheckState();
         Wire();
+        CheckAwg20();
         Routing();
         CheckRoutePreview();
         More(args);
@@ -169,7 +170,7 @@ static partial class Checks
             profile.Favorite = true;
             Expect(sub.PendingPolicy != null && profile.Dns == "");
             Subscriptions.Review(state, sub, first.Proposals.Single(), true, true, true);
-            Expect(profile.Dns == "1.1.1.1" && profile.CustomRules!.Effective().Count() == 1 && state.Rules.Items.Count == 0);
+            Expect(state.EffectiveProfile(profile).Dns == "1.1.1.1" && state.Policy(profile).Effective().Count() == 1 && state.Rules.Items.Count == 0);
             Subscriptions.Merge(state, sub, XrayImport.Parse(SubscriptionJson.Replace("12345678", "12345679")));
             Expect(sub.PendingPolicy == null && state.Profiles.Single().Alias == "Local" && profile.Favorite);
             Expect(Subscriptions.Merge(state, sub, XrayImport.Parse(Trojan)).Archived == 1);

@@ -91,8 +91,7 @@ internal sealed partial class MainWindow
         raw.TextChanged += (_, _) => options.ShowIf(Url());
         var fields = V(Field("Ссылка подписки или конфигурация", ProtectedImport(raw), "HTTPS, JSON Xray, Base64, VLESS, VMess, Trojan, Shadowsocks, Hysteria 2. Совместимые узлы sing-box и Clash/Mihomo."),
             Pair(paste, open), options, Gap(12),
-            Row("Hysteria 2", "Настроить вручную · TLS и Salamander", () => Keep(HysteriaForm), "plus", "line"),
-            Gap(12), Note("Серверы обновляются отдельно. DNS и маршруты из подписки появятся в списке предложений и потребуют подтверждения.", "lock"));
+            Note("DNS и маршруты подписки применяются после подтверждения.", "lock"));
         void Proceed()
         {
             if (!Url())
@@ -121,27 +120,7 @@ internal sealed partial class MainWindow
         return Editor("Добавить Xray", fields, ActionButton("Продолжить", () => Safe(Proceed), "next"),
             "Подписки 3x-ui и Remnawave, отдельные узлы и файлы.");
     }
-    private FrameworkElement HysteriaForm()
-    {
-        var name = Box("Hysteria 2");
-        var host = Box();
-        var port = Box("443", 5);
-        var auth = Secret();
-        var sni = Box();
-        var mask = Secret();
-        var fields = V(Field("Название", name),
-            Columns(Field("Сервер", host).MarginOf(0, 0, 10, 0), Field("UDP-порт", port), 0, 95),
-            Field("Пароль Hysteria 2", auth, "Если сервер использует логин, введите логин и пароль через двоеточие."),
-            Field("Имя сервера TLS (SNI)", sni, "При подключении по IP укажите домен из сертификата."),
-            Field("Пароль Salamander", mask, "Оставьте пустым, если сервер не использует Salamander."),
-            Note("Проверка сертификата включена. Для Hysteria 2 нужен доступ к UDP на порту сервера.", "lock"));
-        void Continue()
-        {
-            var profile = XrayImport.CreateHysteria(name.Text, host.Text, Validate.Port(port.Text), auth.Password, sni.Text, mask.Password);
-            Push(() => ReviewProfiles([profile]));
-        }
-        return Editor("Hysteria 2", fields, ActionButton("Продолжить", () => Safe(Continue), "next"), "Xray  /  Конфигурации");
-    }
+
     private StackPanel Advanced(FrameworkElement content, string label = "Дополнительные параметры")
     {
         bool open = Pref.Advanced;
@@ -242,10 +221,11 @@ internal sealed partial class MainWindow
     }
     private FrameworkElement WireInput()
     {
-        var fields = V(Caption("Установить на свой VPS"),
-            Row("WireGuard", "Стандартная установка на Linux", "wg", Engine.WireGuard),
-            Gap(8), Row("AmneziaWG 3.1", "Расширенные параметры туннеля", "awg", Engine.AmneziaWG),
-            Gap(16), Caption("Уже есть конфигурация"),
+        var fields = V(Caption("Установить на VPS"),
+            Row("AmneziaWG 3.1", "Расширенные параметры туннеля", "awg", Engine.AmneziaWG),
+            Awg20InstallRow(),
+            Gap(8), Row("WireGuard", "Стандартная установка на Linux", "wg", Engine.WireGuard),
+            Gap(16), Caption("Конфигурация"),
             Ui.Row("Открыть файл", ".conf или ZIP с несколькими профилями", () => ImportFile(1), "file", "line"), Gap(8),
             Ui.Row("Вставить текст", "Секции [Interface] и [Peer]", () => Push(WireTextInput), "clipboard", "line"),
             Gap(16), Note("Пароль SSH и парольная фраза ключа используются только для сеанса установки.", "lock"));
@@ -367,6 +347,9 @@ internal sealed partial class MainWindow
             auto, Gap(13), Field("Период обновления, ч", delay, "Обновляется, когда открыт клиент и нет активного сеанса." +
                 (sub.SuggestedRefreshHours is { } h ? $" Провайдер рекомендует интервал {h} ч." : "")),
             Field("Фильтр названий", filter), AgentChoice(agent),
+            sub.Policy == null ? null : Row(sub.Policy.Title ?? "Маршрутизация подписки",
+                sub.PolicyEnabled ? "Правила и DNS · включено" : "Правила и DNS · выключено",
+                () => Push(() => SourcePolicy(id)), "routes", "line"),
             sub.PendingPolicy == null ? null : Row("Рассмотреть изменения", "DNS и правила от поставщика", () => Push(() => ReviewPolicy(id)), "routes", "selected"),
             Row("История обновлений", "Последние попытки и изменения узлов", () => Push(() => RefreshLog(id)), "refresh", "line"),
             Caption("Управление"), ActionButton("Удалить подписку", () => RemoveSource(id), "remove", "danger"));
@@ -380,6 +363,9 @@ internal sealed partial class MainWindow
             {
                 sub.ReviewedDigest = null;
                 sub.PendingPolicy = null;
+                sub.Policy = null;
+                sub.PolicyEnabled = true;
+                sub.PolicyAccepted = null;
                 sub.UsedBytes = null;
                 sub.TotalBytes = null;
                 sub.Expires = null;
@@ -428,12 +414,52 @@ internal sealed partial class MainWindow
                 OpenSettings(2);
             }, style: "danger"))));
     }
+    private FrameworkElement SourcePolicy(Guid id)
+    {
+        var source = Data.Subscriptions.Single(s => s.Id == id);
+        if (source.Policy is not { } policy)
+            return ReviewPolicy(id);
+        bool enabled = source.PolicyEnabled;
+        var fields = V(Caption(policy.Title ?? "Маршрутизация подписки"),
+            Detail(source.Name + (enabled ? " · Включено" : " · Выключено") +
+                (source.PolicyAccepted is { } time ? $" · Принято {time.ToLocalTime():dd.MM.yyyy HH:mm}" : "")),
+            Gap(12), Note("Для всех узлов этой подписки. Личные правила и DNS профиля имеют приоритет.", "lock"),
+            source.PendingPolicy == null ? null : Row("Рассмотреть изменения", "Есть обновление от поставщика",
+                () => Push(() => ReviewPolicy(id)), "routes", "selected"),
+            Gap(12), Card(Detail(policy.Summary())));
+        void SetPolicy(bool remove)
+        {
+            if (Data.Profiles.Any(p => p.SubscriptionId == id && p.Id == session.ProfileId))
+                throw new ClientException("Сначала отключите профиль этой подписки.");
+            Commit(state =>
+            {
+                var stored = state.Subscriptions.Single(x => x.Id == id);
+                if (!remove)
+                {
+                    SubscriptionPolicy.SetEnabled(state, stored, !enabled);
+                    return;
+                }
+                stored.PolicyEnabled = true;
+                stored.Policy = null;
+                stored.PolicyAccepted = null;
+                stored.ReviewedDigest = null;
+            });
+            Back();
+        }
+        void Remove() => PopUp(V(Caption("Удалить правила и DNS подписки?"),
+            Detail("Личные настройки и серверы сохранятся. При обновлении поставщик может предложить правила снова."),
+            Gap(16), Pair(ActionButton("Отмена", Dismiss, style: "soft"),
+                ActionButton("Удалить", () => { Dismiss(); Safe(() => SetPolicy(true)); }, style: "danger"))));
+        return Editor("Правила и DNS", fields, Pair(ActionButton("Удалить", Remove, style: "soft"),
+            ActionButton(enabled ? "Выключить" : "Включить", () => Safe(() => SetPolicy(false)))));
+    }
+
     private sealed record PolicySelection(PolicyProposal Proposal, bool Dns, bool Routes, bool Direct);
     private sealed record ApprovalPane(Func<PolicySelection> Read, Action Refresh);
 
-    private ApprovalPane PolicyChoices(StackPanel form, List<PolicyProposal> offers, Func<IEnumerable<Profile>> targets)
+    private ApprovalPane PolicyChoices(StackPanel form, List<PolicyProposal> offers, Func<IEnumerable<Profile>> targets, bool subscription = false)
     {
-        var option = Select(0, offers.Select((_, i) => "Предложение " + (i + 1)).ToArray());
+        var option = Select(0, offers.Select((item, i) => item.Title ?? "Предложение " + (i + 1)).ToArray());
         var summary = Detail("");
         var changes = Detail("", "Ink");
         var dns = Switch("Изменить обычные DNS-серверы", false);
@@ -443,7 +469,7 @@ internal sealed partial class MainWindow
         PolicyProposal Chosen() => offers[option.SelectedIndex];
         void Describe()
         {
-            changes.Text = PolicyReview.Describe(Data, targets(), Chosen());
+            changes.Text = PolicyReview.Describe(Data, targets(), Chosen(), subscription);
         }
         void Changed()
         {
@@ -460,8 +486,10 @@ internal sealed partial class MainWindow
         }
         option.SelectionChanged += (_, _) => Changed();
         Changed();
-        form.AddViews(Gap(14), Caption("Предложенные настройки"), offers.Count > 1 ? option : null, Gap(8), Card(summary), Gap(12),
-            Caption("Что изменится"), changes, Gap(10), Detail("Новые правила добавляются в конец списка профиля. Приоритет ваших правил сохраняется."), Gap(10),
+        form.AddViews(Gap(14), Caption(offers.Count == 1 && offers[0].Title is { } title ? title : "Предложенные настройки"),
+            offers.Count > 1 ? option : null, Gap(8), Card(summary), Gap(12),
+            Caption("Что изменится"), changes, Gap(10),
+            Detail(subscription ? "Личные правила и DNS профиля имеют приоритет." : "Правила добавляются в конец списка профиля."), Gap(10),
             dns, routes, direct, Gap(9), warning);
         return new(() => new(Chosen(), dns.IsChecked == true, routes.IsChecked == true, direct.IsChecked == true), Describe);
     }
@@ -473,8 +501,9 @@ internal sealed partial class MainWindow
             return Editor("Проверка изменений", Note("Все предложения рассмотрены."));
         var offers = JsonSerializer.Deserialize<List<PolicyProposal>>(source.PendingPolicy)!;
         var affected = Data.Profiles.Where(x => x.SubscriptionId == id && !x.Archived).ToArray();
-        var form = V(Note($"Серверы обновлены. Профилей в этой подписке — {affected.Length}. Общие правила останутся прежними.", "lock", "Accent", "Tint"));
-        var pane = PolicyChoices(form, offers, () => affected);
+        var form = V(Note($"{source.Name} · Узлов — {affected.Length}. Только для этой подписки, включая новые узлы.", "lock", "Accent", "Tint"),
+            source.Policy == null ? null : Detail("При одобрении новый набор заменит прежние правила и DNS подписки."));
+        var pane = PolicyChoices(form, offers, () => affected, subscription: true);
         void Apply(bool yes)
         {
             if (yes && affected.Any(p => p.Id == session.ProfileId))
@@ -483,7 +512,7 @@ internal sealed partial class MainWindow
                 return;
             }
             var selected = pane.Read();
-            if (yes && !selected.Routes && !selected.Dns && !selected.Direct)
+            if (yes && !selected.Proposal.Disable && !selected.Routes && !selected.Dns && !selected.Direct)
             {
                 Toast("Отметьте изменения или отклоните их.", true);
                 return;

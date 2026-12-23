@@ -25,7 +25,7 @@ internal sealed partial class MainWindow : Window
     private CancellationTokenSource? operation;
     private readonly CancellationTokenSource lifetime = new();
     private bool exiting, started;
-    private int tab, settingsIndex = 0;
+    private int tab, settingsIndex = 1;
     private bool Wide => Width >= 700 || WindowState == WindowState.Maximized && SystemParameters.WorkArea.Width >= 700;
     private bool Previewing => vault == null;
     private Forms.NotifyIcon? tray;
@@ -46,8 +46,9 @@ internal sealed partial class MainWindow : Window
         vault = store;
         demo = demoMode;
         tab = Pref.LastTab;
+        trayLastTab = Pref.LastProtocolTab is >= 0 and < 3 ? Pref.LastProtocolTab : 0;
         ApplyTheme(Pref.Theme);
-        Title = demo ? "zelyonka vpr · Демо" : store?.IsLab == true ? "zelyonka vpr · Стенд" : "zelyonka vpr";
+        Title = demo ? "zelenoglasska · Демо" : store?.IsLab == true ? "zelenoglasska · Стенд" : "zelenoglasska";
         FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI");
         FontSize = 14;
         Foreground = Ink();
@@ -136,12 +137,12 @@ internal sealed partial class MainWindow : Window
     {
         tray = new Forms.NotifyIcon
         {
-            Text = "zelyonka vpr",
+            Text = "zelenoglasska",
             Visible = true,
             Icon = System.Drawing.Icon.ExtractAssociatedIcon(Environment.ProcessPath!) ?? System.Drawing.SystemIcons.Application
         };
         tray.MouseClick += (_, e) => { if (e.Button == Forms.MouseButtons.Left) Dispatcher.BeginInvoke(Reveal); };
-        tray.ContextMenuStrip = BuildTrayMenu();
+        AttachTrayMenu(tray);
     }
     internal void Reveal()
     {
@@ -168,7 +169,7 @@ internal sealed partial class MainWindow : Window
             if (Pref.ShowNotifications && !trayTipShown)
             {
                 trayTipShown = true;
-                tray.ShowBalloonTip(2000, "zelyonka vpr", "Клиент остался в трее. Для завершения выберите «Выход».", Forms.ToolTipIcon.Info);
+                tray.ShowBalloonTip(2000, "zelenoglasska", "Клиент остался в трее. Для завершения выберите «Выход».", Forms.ToolTipIcon.Info);
             }
             return;
         }
@@ -335,7 +336,7 @@ internal sealed partial class MainWindow : Window
     }
     private void RenderChrome()
     {
-        var title = H(Icon("logo", 23, "Accent"), Gap(11), Txt(vault?.IsLab == true ? "zelyonka vpr · Стенд" : "zelyonka vpr",
+        var title = H(Icon("logo", 23, "Accent"), Gap(11), Txt(vault?.IsLab == true ? "zelenoglasska · Стенд" : "zelenoglasska",
             vault?.IsLab == true && !Wide ? 15 : 19.5).MarginOf(0, 0, 0, 2));
         if (DeveloperMode)
         {
@@ -406,7 +407,7 @@ internal sealed partial class MainWindow : Window
             return;
         Safe(() =>
         {
-            var start = new System.Diagnostics.ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, "Zelyonka.exe")) { UseShellExecute = false };
+            var start = new System.Diagnostics.ProcessStartInfo(Path.Combine(AppContext.BaseDirectory, "zelenoglasska.exe")) { UseShellExecute = false };
             start.ArgumentList.Add("--demo");
             using var child = System.Diagnostics.Process.Start(start);
         });
@@ -430,6 +431,7 @@ internal sealed partial class MainWindow : Window
     private static Grid Pair(UIElement a, UIElement b) => Columns(new Border { Child = a, Margin = new Thickness(0, 0, 5, 0) }, new Border { Child = b, Margin = new Thickness(5, 0, 0, 0) });
     private void Save()
     {
+        if (tab < 3) trayLastTab = Pref.LastProtocolTab = tab;
         vault?.Save(Data);
     }
     private void Commit(Action<ClientState> edit)

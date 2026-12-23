@@ -5,10 +5,20 @@ namespace Zelyonka.Windows;
 internal sealed partial class MainWindow
 {
     private void NewWire(Engine engine) => Keep(() => WireDeployForm(engine));
-    private FrameworkElement WireDeployForm(Engine engine, Server? host = null)
+    private FrameworkElement WireDeployForm(Engine engine, Server? host = null, bool awg20 = false)
     {
+        CheckAwgMode(awg20);
         bool awg = engine == Engine.AmneziaWG;
-        var name = Box(awg ? "AmneziaWG 3.1" : "WireGuard");
+        var format = awg && DeveloperMode ? Select(awg20 ? 1 : 0, "3.1", "2.0 · совместимость") : null;
+        bool Compatibility() => format?.SelectedIndex == 1;
+        string DefaultName() => !awg ? "WireGuard" : Compatibility() ? "AmneziaWG 2.0" : "AmneziaWG 3.1";
+        var name = Box(DefaultName());
+        if (format != null)
+            format.SelectionChanged += (_, _) =>
+            {
+                if (name.Text is "AmneziaWG 2.0" or "AmneziaWG 3.1")
+                    name.Text = DefaultName();
+            };
         int free = Enumerable.Range(77, 160).FirstOrDefault(n => !Data.Profiles.Any(x => x.Network == $"10.{n}.0.0/24"), 77);
         int nextPort = Enumerable.Range(51820, 999).FirstOrDefault(n => !Data.Profiles.Any(x => x.Managed && x.Port == n), 51820);
         var port = Box(nextPort.ToString(), 5);
@@ -19,17 +29,21 @@ internal sealed partial class MainWindow
         var psk = Switch("Использовать отдельный PSK", Pref.DefaultPsk);
         var extra = Box("", 16384, true);
         extra.Height = 147;
-        var form = V(Field("Название профиля", name), Pair(Field("UDP-порт", port), Field("MTU", mtu)),
+        var form = V(format == null ? null : Field("Формат AmneziaWG", format, "Обе версии используют ядро amneziawg-go 3.1."),
+            Field("Название профиля", name), Pair(Field("UDP-порт", port), Field("MTU", mtu)),
             Field("Приватная подсеть IPv4", subnet, "Новая сеть /24. Перед установкой проверим пересечения на VPS."),
             Field("DNS для клиента", dns), Advanced(V(Field("PersistentKeepalive, с", keep, "0 — отключить."), psk, Gap(8),
                 awg ? Field("Дополнительные поля AmneziaWG", extra,
-                    "Пустое поле создаст согласованный набор настроек 3.1 на клиенте и сервере. Для ручного задания укажите расширенные параметры в формате .conf.") : null)),
+                    format == null ? "Оставьте пустым для автоматической настройки 3.1 или укажите поля из .conf." :
+                        "Оставьте пустым для автоматической настройки. Для 2.0 допустимы Jc, Jmin, Jmax, S1–S4, H1–H4 и необязательные I1–I5.") : null)),
             Gap(12), Note("VPS получит серверную конфигурацию и открытый ключ устройства. Закрытый ключ устройства хранится на этом компьютере под защитой Windows.", "lock", "Accent", "Tint"));
         void Continue()
         {
+            CheckAwgMode(Compatibility());
             var choice = new DeployChoice
             {
                 Engine = engine,
+                Awg20 = Compatibility(),
                 Name = Validate.Text(name.Text, "Название"),
                 Port = Validate.Port(port.Text),
                 Mtu = Validate.Number(mtu.Text, "MTU", 1280, 1500),
@@ -74,8 +88,12 @@ internal sealed partial class MainWindow
             throw new ClientException("Служба не привязана к этому профилю.");
         if (action == HostAction.ReplaceMeeting && (p.PendingInstall || p.PendingMeeting != null))
             throw new ClientException("Проверьте статус службы перед сменой встречи.");
-        if (action == HostAction.ReplaceMeeting && Data.Users.Any(u => u.Parent == p.Id && u.Room == p.Rtc?.Room))
-            throw new ClientException("Эта комната уже отведена пользователям VPS.");
+        if (action == HostAction.ReplaceMeeting && p.Rtc is { } next)
+        {
+            var originalRoom = Data.Profiles.Single(item => item.Id == p.Id).Rtc!.Room;
+            if (Data.Users.Any(u => u.Parent == p.Id && u.ConflictsWithMeeting(originalRoom, next)))
+                throw new ClientException("Сохраните общую встречу и отдельный ключ владельца. Для другой комнаты установите новую службу.");
+        }
         var host = Data.Servers.SingleOrDefault(x => x.Id == p.ServerId) ?? throw new ClientException("Не найден выбранный VPS.");
         Keep(() => HostForm(host, null, p, action));
     }
@@ -157,6 +175,7 @@ internal sealed partial class MainWindow
         var proceed = ActionButton(demo ? deploy != null ? "Посмотреть план" : "О деморежиме" : auth ? manage ? "Продолжить" : "Проверить VPS" : "Сверить отпечаток", () => Safe(Verify), "lock");
         void Verify()
         {
+            CheckAwgMode(deploy?.Awg20 == true);
             var host = Data.Copy(original);
             host.Name = string.IsNullOrWhiteSpace(label.Text) ? "Мой VPS" : label.Text;
             host.Address = address.Text;

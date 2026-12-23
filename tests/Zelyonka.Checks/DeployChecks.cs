@@ -13,6 +13,7 @@ static partial class Checks
             Login = LoginKind.Password
         };
         const string output = "platform=debian 12\nforward=0\nroute=10.10.1.4/24\npackages=wireguard-tools iptables\nzv=checked";
+        CheckRtcSharing(host);
         Check("VPS accounts isolate owner keys, survive refresh and block expired exports", () =>
         {
             foreach (var engine in new[] { Engine.WireGuard, Engine.AmneziaWG, Engine.OlcRtc })

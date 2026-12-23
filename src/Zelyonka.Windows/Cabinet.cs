@@ -10,7 +10,7 @@ internal sealed partial class MainWindow
     private static string AccessName(Engine engine) => engine switch
     {
         Engine.WireGuard => "WireGuard",
-        Engine.AmneziaWG => "AmneziaWG 3.1",
+        Engine.AmneziaWG => "AmneziaWG",
         _ => "olcRTC · Телемост"
     };
 
@@ -62,7 +62,7 @@ internal sealed partial class MainWindow
                 var u = AccessUser.Issue(profile, engine switch
                 {
                     Engine.WireGuard => "Алексей", Engine.AmneziaWG => "Мария", _ => "Гостевой доступ"
-                }, "demo-members");
+                });
                 u.Used = engine == Engine.WireGuard ? 12 * GiB : awg ? 37 * GiB : GiB / 4;
                 u.Limit = engine == Engine.WireGuard ? 50 * GiB : awg ? 40 * GiB : 5 * GiB;
                 u.Enabled = profile.Rtc == null;
@@ -116,7 +116,7 @@ internal sealed partial class MainWindow
                     foreach (var p in group)
                     {
                         string detail = p.PendingInstall || p.PendingMeeting != null ? "Требуется сверка по SSH" :
-                            (p.Rtc == null ? $"UDP {p.Port} · {p.Network}" : "Отдельная встреча Яндекс Телемоста");
+                            (p.Rtc == null ? $"UDP {p.Port} · {p.Network}" : "Яндекс Телемост · личные ключи");
                         rows.AddViews(Gap(5), Line(), Row(p.Title, detail, () => EditProfile(p), style: "bare"));
                     }
                     if (group.Length == 0) rows.AddViews(Gap(7), ActionButton("Установить по SSH", Deploy, "plus", "line"));
@@ -179,31 +179,27 @@ internal sealed partial class MainWindow
         });
     }
 
-    internal void OpenMember(Guid serverId, AccessUser? current = null) => Keep(() =>
+    internal void OpenMember(Guid serverId, AccessUser? current = null, Guid? serviceId = null) => Keep(() =>
     {
         var host = Data.Servers.Single(s => s.Id == serverId);
         var profiles = Services(serverId);
         var name = Box(current?.Name ?? "", 64);
-        var choose = Select(current == null ? 0 : Array.FindIndex(profiles, p => p.Id == current.Parent),
+        var choose = Select((current?.Parent ?? serviceId) is { } service ? Array.FindIndex(profiles, p => p.Id == service) : 0,
             profiles.Select(p => AccessName(p.Engine) + (profiles.Count(q => q.Engine == p.Engine) > 1 ? " · " + p.Title : "")).ToArray());
         choose.IsEnabled = current == null;
         var limit = Box(current == null || current.Limit == 0 ? "" : ((decimal)current.Limit / GiB).ToString("0.############"), 20);
         var until = Box(current == null ? "" : Until(current), 10);
         var enabled = Switch("Разрешить доступ", current?.Enabled ?? true);
-        var room = Box("", 1024);
-        var roomView = V(Field("Встреча для пользователей", ProtectedImport(room),
-            "Создайте отдельную встречу Телемоста и вставьте ссылку или ID. Комната владельца останется без изменений."),
-            demo ? null : ActionButton("Создать встречу в браузере", OpenTelemost, "arrow", "soft").MarginOf(0, 0, 0, 10));
         var help = Detail("");
         Profile Selected() => profiles[choose.SelectedIndex];
-        string? MembersRoom() => Data.Users.FirstOrDefault(u => u.Parent == Selected().Id && !u.Pending)?.Room;
+        string MembersRoom() => Data.Users.FirstOrDefault(u => u.Parent == Selected().Id && !u.Pending)?.Room ?? Selected().Rtc?.Room ?? "";
         void ShowOptions()
         {
             if (choose.SelectedIndex < 0) return;
             bool rtc = Selected().Rtc != null;
-            roomView.Visibility = rtc && MembersRoom() == null && current == null ? Visibility.Visible : Visibility.Collapsed;
             help.Text = rtc ?
-                "olcRTC учитывает байты завершённых потоков. Лимит может быть превышен до их завершения. Изменение набора ключей переподключит участников пользовательской встречи." :
+                (MembersRoom() == Selected().Rtc!.Room ? "Общая встреча, отдельный ключ для каждого. " : "Используется ранее созданная встреча пользователей. ") +
+                "Расход учитывается после завершения потоков. Возможен перерасход лимита." :
                 "Каждому ключу назначается отдельный адрес. Расход включает приём и передачу. Проверка лимита выполняется на VPS каждые 5 секунд.";
         }
         choose.SelectionChanged += (_, _) => ShowOptions();
@@ -220,7 +216,7 @@ internal sealed partial class MainWindow
                 fields.AddViews(ActionButton("Выдать конфигурацию", () => ShowAccessKey(Selected(), current), "file", "soft"), Gap(12));
         }
         fields.AddViews(Field("Имя пользователя", name), Field("Протокол", choose, current == null ? null :
-                "Для другого протокола выдайте новый ключ."), roomView,
+                "Для другого протокола выдайте новый ключ."),
             Pair(Field("Лимит, ГиБ", limit, "Пусто — без лимита."),
                 Field("Действует по", until, "ДД.ММ.ГГГГ или пусто.")),
             enabled, Gap(11), help);
@@ -240,7 +236,7 @@ internal sealed partial class MainWindow
                 expires = new DateTimeOffset(end.AddDays(1)).ToUnixTimeSeconds();
             }
             var p = Selected();
-            var u = current == null ? AccessUser.Issue(p, name.Text, MembersRoom() ?? room.Text) : Data.Copy(current);
+            var u = current == null ? AccessUser.Issue(p, name.Text, MembersRoom()) : Data.Copy(current);
             u.Name = Validate.Text(name.Text, "Имя", 64);
             u.Limit = (long)decimal.Round(cap * GiB);
             u.Enabled = enabled.IsChecked == true;
@@ -257,28 +253,23 @@ internal sealed partial class MainWindow
 
     private void ShowAccessKey(Profile p, AccessUser u)
     {
+        if (p.Rtc != null)
+        {
+            ShareMeeting(p, u);
+            return;
+        }
         void Reveal()
         {
-            bool rtc = p.Rtc != null;
             var config = u.Configuration(p);
             var view = Box(config, Math.Max(config.Length, 16384), true);
             view.IsReadOnly = true;
             view.Height = 216;
             var info = V(Txt(u.Name, 18, "Ink", true), Gap(6), Detail(AccessName(p.Engine)), Gap(12));
-            if (rtc)
-            {
-                var link = Box("https://telemost.yandex.ru/j/" + u.Room);
-                link.IsReadOnly = true;
-                var key = Box(u.Secret);
-                key.IsReadOnly = true;
-                info.AddViews(Field("Ссылка участника", link), Field("Ключ olcRTC", key));
-            }
-            info.AddViews(Field(rtc ? "Конфигурация клиента olcRTC" : "Конфигурация туннеля", view),
+            info.AddViews(Field("Конфигурация туннеля", view),
                 Previewing ? Note("Демонстрационный ключ. Экспорт и подключение отключены.") : null, Gap(8));
             var close = ActionButton("Закрыть", Dismiss, style: "soft");
             info.AddViews(Previewing ? close : Pair(close, ActionButton("Сохранить", () => Safe(() =>
-                WriteConfig("zv-" + u.Id.ToString("N")[..10] + (rtc ? ".yaml" : ".conf"),
-                    rtc ? "olcRTC|*.yaml" : "WireGuard|*.conf", config)), "file")));
+                WriteConfig("zv-" + u.Id.ToString("N")[..10] + ".conf", "WireGuard|*.conf", config)), "file")));
             PopUp(info, 540);
         }
         if (Previewing) { Safe(Reveal); return; }
@@ -309,7 +300,7 @@ internal sealed partial class MainWindow
             if (change == null) RenderBody();
             else Back();
             Toast(change == null ? "Данные обновлены." : Previewing ? "Изменения внесены в демо." :
-                "VPS подтвердил настройки. Откройте пользователя для выдачи файла.");
+                "VPS подтвердил настройки. Откройте пользователя для выдачи конфигурации.");
         }
         if (Previewing)
         {
@@ -349,7 +340,7 @@ internal sealed partial class MainWindow
         var info = change == null ? "Загрузка списка пользователей и расхода. Настройки VPS останутся прежними." :
             change.Name + " · " + AccessName(profiles[0].Engine) + (change.Enabled ? " · разрешить доступ" : " · отключить доступ") +
             "\nПри первой выдаче на VPS будет установлена служба учёта с автозапуском." +
-            (profiles[0].Rtc == null ? "" : " Состав ключей применяется в отдельной службе Телемоста.");
+            (profiles[0].Rtc == null ? "" : " При изменении набора ключей участники встречи переподключатся.");
         PopUp(V(Txt(host.Name + " · SSH", 18, "Ink", true), Gap(10), Detail(info), Gap(14),
             Field(host.Login == LoginKind.Password ? "Пароль SSH" : "Парольная фраза ключа, если есть", pass,
                 "Только для этой операции. Проверяется сохранённый ключ хоста."),

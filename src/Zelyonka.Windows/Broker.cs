@@ -16,7 +16,7 @@ internal sealed record SessionRequest(Profile Profile, Preferences Settings, Rou
     // selection of profiles. Never send local proxy credentials to a TUN.
     internal static SessionRequest Capture(ClientState state, Profile source)
     {
-        var profile = state.Copy(source);
+        var profile = state.EffectiveProfile(source);
         var settings = state.Copy(state.Settings);
         if (profile.Access != AccessMode.LocalProxy || !settings.ProxyAuthentication)
             settings.ProxyPassword = "";
@@ -49,7 +49,7 @@ internal static class ChannelIdentity
         string? path = owner.MainModule?.FileName;
         return path != null && Environment.ProcessPath != null && owner.SessionId == Process.GetCurrentProcess().SessionId &&
             string.Equals(path, Environment.ProcessPath, StringComparison.OrdinalIgnoreCase) &&
-            Path.GetFileName(path).Equals("Zelyonka.exe", StringComparison.OrdinalIgnoreCase);
+            Path.GetFileName(path).Equals("zelenoglasska.exe", StringComparison.OrdinalIgnoreCase);
     }
     [DllImport("kernel32.dll")] private static extern bool GetNamedPipeClientProcessId(SafePipeHandle file, out uint process);
     [DllImport("kernel32.dll")] private static extern bool GetNamedPipeServerProcessId(SafePipeHandle file, out uint process);

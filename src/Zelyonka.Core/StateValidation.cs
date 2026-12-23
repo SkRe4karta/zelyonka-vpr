@@ -15,7 +15,7 @@ public static class StateValidation
             state.Selected == null || state.Settings == null || state.Rules == null)
             throw Invalid();
         var value = state.Settings;
-        if (value.LastTab is < 0 or > 3 || !Enum.IsDefined(value.DefaultService) ||
+        if (value.LastTab is < 0 or > 3 || value.LastProtocolTab is < 0 or > 2 || !Enum.IsDefined(value.DefaultService) ||
             !Enum.IsDefined(value.Theme) || !Enum.IsDefined(value.DefaultAccess) ||
             value.DefaultStrategy is not ("AsIs" or "IPIfNonMatch" or "IPOnDemand") ||
             value.LocalPort is < 1024 or > 65535 || value.SubscriptionHours is < 1 or > 168)
@@ -23,6 +23,8 @@ public static class StateValidation
         if (value.ProxyAuthentication)
             XrayConfig.CheckProxyLogin(value.ProxyUser, value.ProxyPassword);
         Validate.Dns(value.DefaultDns);
+        if (value.GlobalDns == null) throw Invalid();
+        DnsPlan.NormalizeGlobal(value.GlobalDns, value.UseIPv6);
         CheckRules(state.Rules);
         var hosts = new HashSet<Guid>();
         var providers = new HashSet<Guid>();
@@ -40,6 +42,8 @@ public static class StateValidation
                 source.History.Any(e => e == null || !Enum.IsDefined(e.Status)))
                 throw Invalid();
             Subscriptions.CheckUrl(source.Url);
+            if (source.Policy != null)
+                SubscriptionPolicy.ValidateOffer(source.Policy, active: true);
             if (source.PendingPolicy == null)
                 continue;
             var proposals = JsonSerializer.Deserialize<List<PolicyProposal>>(source.PendingPolicy,
@@ -47,20 +51,7 @@ public static class StateValidation
             if (proposals == null || proposals.Count is < 1 or > 8)
                 throw Invalid();
             foreach (var offer in proposals)
-            {
-                if (offer == null || offer.Items.Count > 256 || offer.Dns.Length > 8 || offer.Dns.Any(d => d == null))
-                    throw Invalid();
-                if (offer.Dns.Length != 0)
-                    Validate.Dns(string.Join(",", offer.Dns));
-                if (offer.DnsHttps != null)
-                    _ = DnsPlan.HttpsEndpoint(offer.DnsHttps, true);
-                foreach (var rule in offer.Items)
-                {
-                    if (rule == null || !Enum.IsDefined(rule.Action) || rule.Kind == RuleKind.Application)
-                        throw Invalid();
-                    rule.Normalize();
-                }
-            }
+                SubscriptionPolicy.ValidateOffer(offer, active: false);
         }
         foreach (var profile in state.Profiles)
         {
@@ -99,6 +90,7 @@ public static class StateValidation
                     break;
                 default:
                     var config = WireConfig.Parse(profile.Payload);
+                    if (profile.Protocol == WireConfig.Awg20Protocol) config.RequireAwg20();
                     if (config.Amnezia && profile.Engine != Engine.AmneziaWG)
                         throw Invalid();
                     break;
@@ -123,7 +115,7 @@ public static class StateValidation
     private static void CheckRules(RoutingPolicy rules)
     {
         if (!Enum.IsDefined(rules.Mode) || !Enum.IsDefined(rules.OnFailure) ||
-            rules.Items == null || rules.Items.Count > 1024)
+            rules.Items == null || rules.Items.Count > 1024 || rules.SubscriptionRuleCount != 0)
             throw Invalid();
         rules.NormalizeLists();
         var ids = new HashSet<Guid>();

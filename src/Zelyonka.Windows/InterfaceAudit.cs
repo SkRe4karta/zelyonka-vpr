@@ -198,16 +198,16 @@ internal sealed partial class MainWindow
         Find<CheckBox>(v => AutomationProperties.GetName(v) == "Добавить правила VPN и блокировки").IsChecked = true;
         Click("Применить");
         var checkedProfile = app.Data.Profiles.Single(p => p.SubscriptionId == pending.Id);
-        Expect("approve protected rules only", checkedProfile.CustomRules?.Items.Last().Action == PathChoice.Block &&
-            checkedProfile.CustomRules.Items.All(x => x.Value != "office.example.net") && app.Data.Rules.Items.Count == 2);
+        Expect("approve protected rules only", app.Data.Policy(checkedProfile).Items.Last().Action == PathChoice.Block &&
+            app.Data.Policy(checkedProfile).Items.All(x => x.Value != "office.example.net") && app.Data.Rules.Items.Count == 2);
         for (int i = 1; i <= 2048; i++)
             app.Data.Profiles.Add(new Profile { Engine = Engine.Xray, Protocol = "vless", Name = $"Node {i:0000}" });
         app.ToggleWindow();
         app.Go(0);
-        var sources = Find<ComboBox>(v => AutomationProperties.GetName(v) == "Источник профилей");
-        sources.SelectedIndex = 1;
+        var sources = Find<ScrollViewer>(v => AutomationProperties.GetName(v) == "Источники Xray");
+        Click("Источник · " + ProviderName(pending));
         Arrange();
-        Expect("filter Xray by subscription without changing the selection", sources.Items.Count == 2 &&
+        Expect("filter Xray by chip without changing the selection", sources.Content is StackPanel { Children.Count: 2 } &&
             app.Data.Pick(0)?.Favorite == true && Walk<Button>(app.body).Any(b => AutomationProperties.GetName(b) == checkedProfile.Title));
         List<Profile> Batch(int index) => app.FilteredProfiles(index, app.ProfilesOnTab(index));
         Expect("both probe actions use the displayed subscription instead of the selected server",
@@ -224,12 +224,29 @@ internal sealed partial class MainWindow
             Expect("tray exposes sources and routes without clipboard imports", labels.Contains("Подписка Xray") &&
                 labels.Contains("Маршрутизация") && !labels.Any(s => s?.Contains("буфер") == true));
         }
+        var trayPanel = app.TrayOverview(app.CaptureTray(), _ => { }, CancellationToken.None, () => true, out var tick);
+        tick();
+        Expect("tray overview with separate adapter rates",
+            trayPanel != null && new TraySample("tun", 2000, 5096, 3048).Rate(new TraySample("tun", 1000, 1000, 1000)) == (4096L, 2048L) &&
+            new TraySample("tun", 2000, 5096, 3048).Rate(new TraySample("other", 1000, 1000, 1000)) == null);
+        var launch = new ClientState();
+        var launchProfile = new Profile { Engine = Engine.Xray };
+        launch.Profiles.Add(launchProfile);
+        launch.Selected[0] = launchProfile.Id;
+        Expect("startup is opt in", StartupProfile(launch) == null);
+        launch.Settings.ConnectAtLaunch = true;
+        Expect("startup uses quoted path and the exact selected profile",
+            StartupProfile(launch) == launchProfile &&
+            StartupCommand(@"C:\Program Files\zelenoglasska\zelenoglasska.exe", true) ==
+                "\"C:\\Program Files\\zelenoglasska\\zelenoglasska.exe\" --startup --stand");
+        launchProfile.Archived = true;
+        Expect("no auto substitution for an archived profile", StartupProfile(launch) == null);
         Expect("source actions and network probes on dashboard",
             new[] { "Обновить подписку", "Скопировать ссылку HTTPS", "Пинг", "Проверить" }.All(label =>
                 Walk<Button>(app.body).Any(b => AutomationProperties.GetName(b) == label)));
         Expect("subscription star is separate from profile favorites", app.Data.Subscriptions.Single().Favorite &&
             app.Data.Pick(0)?.Favorite == true && !Walk<TextBox>(app.body).Any(b => AutomationProperties.GetName(b) == "Поиск по профилям"));
-        Find<ComboBox>(v => AutomationProperties.GetName(v) == "Источник профилей").SelectedIndex = 0;
+        Click("Источник · Конфигурации");
         Click("Следующая страница");
         Expect("batch scope spans every page of the selected source and no subscription rows",
             Batch(0).Count == 2049 && Batch(0).All(p => p.SubscriptionId == null));

@@ -5,7 +5,7 @@
     <UseWPF>true</UseWPF>
     <UseWindowsForms>true</UseWindowsForms>
     <ApplicationIcon Condition="Exists('Assets/zelyonka.ico')">Assets/zelyonka.ico</ApplicationIcon>
-    <AssemblyName>Zelyonka</AssemblyName>
+    <AssemblyName>zelenoglasska</AssemblyName>
     <RootNamespace>Zelyonka.Windows</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <SatelliteResourceLanguages>ru;en</SatelliteResourceLanguages>

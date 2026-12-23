@@ -106,6 +106,10 @@ public static class Subscriptions
             }
             catch (DecoderFallbackException) { throw new ClientException("Содержимое подписки должно быть в кодировке UTF-8."); }
             finally { System.Security.Cryptography.CryptographicOperations.ZeroMemory(buffer.AsSpan(0, read)); }
+            if (response.Headers.TryGetValues("routing", out var headers))
+                foreach (var header in headers.Take(8))
+                    if (!FeedRouting.Read(header.Trim(), result, fromHeader: true))
+                        result.Warn("Неподдерживаемый заголовок маршрутизации. Другие параметры подписки сохранены.");
             ParseInfo(source, response.Headers.TryGetValues("subscription-userinfo", out var values) ? string.Join(";", values) : "");
             source.SuggestedRefreshHours = response.Headers.TryGetValues("profile-update-interval", out var hours) &&
                 int.TryParse(hours.FirstOrDefault(), out var h) && h is >= 1 and <= 168 ? h : null;
@@ -229,9 +233,12 @@ public static class Subscriptions
             var current = JsonSerializer.Deserialize<List<PolicyProposal>>(source.PendingPolicy)!;
             if (!current.Any(x => JsonSerializer.Serialize(x) == JsonSerializer.Serialize(choice)))
                 throw new ClientException("Состав предложений изменился. Откройте проверку заново.");
-            PolicyReview.Apply(state, state.Profiles.Where(x => x.SubscriptionId == source.Id && !x.Archived), choice, dns, routes, direct);
+            SubscriptionPolicy.Approve(state, source, choice, dns, routes, direct);
         }
         source.ReviewedDigest = XrayImport.Digest(source.PendingPolicy);
         source.PendingPolicy = null;
     }
+
+    public static IEnumerable<(string Label, string[] Domains)> DomainSources(Subscription source) =>
+        SubscriptionPolicy.DomainSources(source);
 }

@@ -69,7 +69,7 @@ public sealed class ClientState
         Profiles.Add(profile);
         Selected[profile.Tab] = profile.Id;
     }
-    public RoutingPolicy Policy(Profile p) => p.CustomRules ?? Rules;
+    public RoutingPolicy Policy(Profile p) => SubscriptionPolicy.Resolve(this, p);
     public T Copy<T>(T obj)
     {
         var buffer = JsonSerializer.SerializeToUtf8Bytes(obj);
@@ -96,6 +96,8 @@ public sealed class Preferences
         get; set;
     }
     public bool TrayOnClose { get; set; } = true;
+    public bool ConnectAtLaunch { get; set; }
+    public int LastProtocolTab { get; set; }
     public bool SkipConnectPrompt { get; set; }
     public bool ShowNotifications { get; set; } = true;
     public bool AutoReconnect { get; set; } = true;
@@ -116,6 +118,7 @@ public sealed class Preferences
     public string ProxyUser { get; set; } = "zelyonka";
     public string ProxyPassword { get; set; } = "";
     public string DefaultDns { get; set; } = "1.1.1.1, 1.0.0.1";
+    public string GlobalDns { get; set; } = "";
     public string UpstreamInterface { get; set; } = "auto";
     public string YandexClientId { get; set; } = "";
     public AccessMode DefaultAccess
@@ -257,6 +260,9 @@ public sealed class Profile
         get; set;
     }
     public int MuxConcurrency { get; set; } = 8;
+    public bool FragmentTls { get; set; }
+    public int FragmentBytes { get; set; } = 128;
+    public int FragmentDelayMs { get; set; } = 1;
     public int TcpKeepAlive
     {
         get; set;
@@ -305,13 +311,18 @@ public sealed class Profile
     {
         Engine.Xray => Protocol == "hysteria" ? "Hysteria 2" : Protocol.ToUpperInvariant(),
         Engine.OlcRtc => Rtc?.ProviderLabel ?? "olcRTC",
-        Engine.AmneziaWG => "AmneziaWG 3.1",
+        Engine.AmneziaWG => Protocol == WireConfig.Awg20Protocol ? "AmneziaWG 2.0" : "AmneziaWG 3.1",
         _ => "WireGuard"
     };
 }
 
 public sealed class Subscription
 {
+    // Keep approval on the feed. A rotated or newly added node inherits it
+    // without modifying the user's per-profile DNS and rule overrides.
+    public PolicyProposal? Policy { get; set; }
+    public bool PolicyEnabled { get; set; } = true;
+    public DateTimeOffset? PolicyAccepted { get; set; }
     public bool Favorite { get; set; }
     public Guid Id { get; set; } = Guid.NewGuid();
     public string Name { get; set; } = "";

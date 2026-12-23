@@ -39,14 +39,15 @@ internal sealed partial class MainWindow
         {
             menu.Children.Clear();
             var matches = SearchMatcher(query);
-            for (int i = 0; i < Sections.Length; i++)
+            // Keep the stable section IDs used by deep links and the search index.
+            foreach (int i in new[] { 1, 2, 4, 3, 0, 5, 6, 7, 8, 9, 10 })
             {
                 var info = Sections[i];
                 int idx = i;
                 if (!matches(info.Name + " " + info.Keys))
                     continue;
-                if (query.Length == 0 && (i == 0 || i == 5))
-                    menu.Children.Add(Txt(i == 0 ? "Подключения" : "Общие настройки", 12, "Muted", true).MarginOf(10, i == 0 ? 4 : 15, 0, 6));
+                if (query.Length == 0 && (i == 1 || i == 5))
+                    menu.Children.Add(Txt(i == 1 ? "Подключения" : "Общие настройки", 12, "Muted", true).MarginOf(10, i == 1 ? 4 : 15, 0, 6));
                 var active = Wide && i == settingsIndex;
                 var text = Txt(info.Name, Wide ? 13.5 : 14.5, active ? "Accent" : "Ink", active);
                 var tone = active ? "Accent" : "Muted";
@@ -179,7 +180,7 @@ internal sealed partial class MainWindow
                 view.AddViews(Caption("Новые профили"), Field("Стратегия доменов", strategy),
                     Option("Распознавать HTTP, TLS и QUIC", Pref.DefaultSniff, on => Pref.DefaultSniff = on),
                     Line(), Option("Блокировать UDP на порту 443", Pref.DefaultBlockQuic, on => Pref.DefaultBlockQuic = on),
-                    Note("TLS и REALITY, SNI, ALPN, WS, XHTTP, gRPC, Mux и Keepalive зависят от типа узла и доступны в его параметрах."));
+                    Note("Фрагментация TLS и мультиплексор Mux настраиваются отдельно в параметрах узла Xray."));
                 ListProfiles(view, "Параметры узлов", p => Push(() => XrayPage(p.Id)));
             }
             else if (index == 1)
@@ -230,11 +231,14 @@ internal sealed partial class MainWindow
                 stats += $"\n{(sub.UsedBytes ?? 0) / 1073741824d:F1} из {total / 1073741824d:F1} ГБ";
             if (sub.Expires is DateTimeOffset expires)
                 stats += "  ·  до " + expires.LocalDateTime.ToString("dd.MM.yyyy");
+            var history = sub.History.FirstOrDefault();
+            bool alert = history != null && (history.Status != RefreshStatus.Success || history.Rejected > 0 || history.Warnings > 0);
             group.AddViews(Between(Row(sub.Name, stats, () => Push(() => EditSource(sub.Id)), "link"),
-                IconButton("refresh", "Обновить источник", () => Fetch(sub), "Accent", 18)));
-            if (sub.History.FirstOrDefault() is { } last && (last.Status != RefreshStatus.Success || last.Rejected > 0 || last.Archived > 0))
-                group.AddViews(Row(last.Status != RefreshStatus.Success ? "Не удалось обновить" : "Изменился состав подписки",
-                    RefreshDescription(last), () => Push(() => RefreshLog(sub.Id)), "info", "line").MarginOf(0, 0, 0, 8));
+                H(history == null ? null : IconButton("info", "История обновлений", () => Push(() => RefreshLog(sub.Id)),
+                    alert ? "Warn" : "Muted", 17).Tip(RefreshDescription(history)),
+                    IconButton("refresh", "Обновить источник", () => Fetch(sub), "Accent", 18))));
+            if (sub.Policy != null)
+                group.AddViews(Row("Маршрутизация", sub.Policy?.Title ?? "DNS и правила источника", () => Push(() => SourcePolicy(sub.Id)), "routes", "line"));
             if (sub.PendingPolicy != null)
                 group.AddViews(Row("Рассмотреть изменения", "Предложения DNS и маршрутов", () => Push(() => ReviewPolicy(sub.Id)), "routes", "selected"));
             group.AddViews(Line());
@@ -294,6 +298,10 @@ internal sealed partial class MainWindow
         var mode = Select((int)Pref.DefaultAccess, AccessNames);
         mode.SelectionChanged += (_, _) => { Pref.DefaultAccess = (AccessMode)mode.SelectedIndex; Save(); };
         var group = V(Field("Режим новых подключений", mode, "Профили с собственными настройками сохранят выбранный режим."),
+            Setting("DNS для всех подключений", Pref.GlobalDns.Length == 0 ? "Из профиля или подписки" : Pref.GlobalDns,
+                () => Prompt("Общий DNS", Pref.GlobalDns,
+                    "Имя сервера DoH, например dns.adguard.com, полный адрес HTTPS или IP. Действует в туннеле и прокси после переподключения. Оставьте пустым для возврата к настройкам профиля.",
+                    v => Pref.GlobalDns = DnsPlan.NormalizeGlobal(v, Pref.UseIPv6))), Line(),
             Setting("DNS по умолчанию", Pref.DefaultDns, () => Prompt("Серверы DNS", Pref.DefaultDns, "От одного до восьми IP через запятую.",
                 v => Pref.DefaultDns = string.Join(", ", Validate.Dns(v)))), Line(),
             Option("Поддержка IPv6", Pref.UseIPv6, on => Pref.UseIPv6 = on), Line(),
@@ -464,6 +472,7 @@ internal sealed partial class MainWindow
         {
             foreach (var sub in loaded.Subscriptions)
                 sub.AutoUpdate = false;
+            loaded.Settings.ConnectAtLaunch = false;
             vault?.Save(loaded);
             Data = loaded;
             ApplyTheme(Pref.Theme);
@@ -489,9 +498,9 @@ internal sealed partial class MainWindow
             Option("Уведомления Windows", Pref.ShowNotifications, on => Pref.ShowNotifications = on), Line(),
             Option("Свернуть после запуска подключения", Pref.MinimizeOnConnect, on => Pref.MinimizeOnConnect = on), Line(),
             Option("Показывать избранное первым", Pref.ShowFavoritesFirst, on => Pref.ShowFavoritesFirst = on),
-            Caption("Соединение"), ReconnectOptions(), Gap(9),
+            StartupOptions(), Gap(9), Caption("Соединение"), ReconnectOptions(), Gap(9),
             Note("Ctrl+1…4 — вкладки   ·   Ctrl+M — размер окна\nCtrl+N — добавить   ·   Ctrl+O — открыть файл\nEsc — назад   ·   Ctrl+Q — выход", "monitor"),
-            Gap(15), Btn(Detail($"zelyonka vpr  ·  {typeof(App).Assembly.GetName().Version!.ToString(3)}  ·  Windows x64"),
+            Gap(15), Btn(Detail($"zelenoglasska  ·  {typeof(App).Assembly.GetName().Version!.ToString(3)}  ·  Windows x64"),
                 VersionTap, "bare", "Версия приложения"),
             DeveloperMode ? Row("skre4karta", demo ? "Офлайн-демо" : "Режим разработчика", DeveloperPanel, "code") : null);
     }

@@ -5,6 +5,16 @@ static partial class Checks
 {
     static void CheckSplitLists()
     {
+        Check("Domain list UTF-8 roundtrip, comments, normalization and corrupt files", () =>
+        {
+            using var file = new MemoryStream(System.Text.Encoding.UTF8.GetBytes("\uFEFF# comment\ndomain:Example.ORG\r\nexample.org\ncdn.example.net # static"));
+            var domains = DomainListFile.Read(file);
+            Expect(domains.SequenceEqual(new[] { "example.org", "cdn.example.net" }));
+            Expect(DomainListFile.Read(new MemoryStream(DomainListFile.Export(domains))).SequenceEqual(domains));
+            Reject(() => DomainListFile.Read(new MemoryStream([0xff, 0xfe])));
+            Reject(() => DomainListFile.Read(new MemoryStream(new byte[1024 * 1024 + 1])));
+            Reject(() => DomainListFile.Read(new MemoryStream("https://bad.example/path"u8.ToArray())));
+        });
         const string app = @"C:\Program Files\Example\Browser.exe";
         const string other = @"C:\Tools\Other.exe";
         const string host = "a.example.org";

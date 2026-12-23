@@ -20,6 +20,7 @@ public sealed class DeployChoice
     public int Mtu { get; set; } = 1380;
     public int Keepalive { get; set; } = 25;
     public bool UsePsk { get; set; } = true;
+    public bool Awg20 { get; set; }
     public string AwgExtras { get; set; } = "";
     public Profile? GuestWire { get; set; }
     public RtcOptions? Meeting
@@ -43,6 +44,7 @@ public sealed class HostReport
         return string.Join("\n", new[]{
             Platform+" · x86-64  /  systemd",
             $"Новая служба {plan.Profile.TunnelName}.service",
+            plan.Profile.Protocol == WireConfig.Awg20Protocol ? "Формат AmneziaWG 2.0 · ядро amneziawg-go 3.1" : null,
             plan.Profile.Rtc is { Guest: true } g ? $"Гость Телемоста передаёт пакеты локальному WireGuard на 127.0.0.1:{g.WirePort}. Новый внешний порт не открывается." : null,
             "/etc/zelyonka-vpr/"+plan.Profile.TunnelName,
             wire?$"UDP {plan.Profile.Port} · {plan.Profile.Network}":$"Сервис — {plan.Profile.TypeLabel}. Убедитесь, что обе стороны могут войти во встречу.",
@@ -94,9 +96,25 @@ public sealed class ProvisionPlan
         return "Jc = 4\nJmin = 40\nJmax = 100\nS1 = 32\nS2 = 48\nS3 = 16\nS4 = 20\n" +
             string.Join("\n", headers) + "\nRandomTrailers = true\nHeaderProtectionKey = " + NextKey();
     }
+
+    public static string Awg20Extras()
+    {
+        // The pinned client and server accept the older UAPI subset. Give
+        // every message type a non-overlapping interval, with no 3.x fields.
+        var result = new StringBuilder("Jc = 4\nJmin = 40\nJmax = 100\nS1 = 16\nS2 = 16\nS3 = 16\nS4 = 16");
+        for (int i = 1; i <= 4; i++)
+        {
+            int lo = RandomNumberGenerator.GetInt32(i * 10_000_000, (i + 1) * 10_000_000 - 1023);
+            result.Append($"\nH{i} = {lo}-{lo + 1023}");
+        }
+        return result.ToString();
+    }
+
     public static ProvisionPlan Prepare(Server server, DeployChoice input)
     {
         Validate.Text(input.Name, "Название");
+        if (input.Awg20 && input.Engine != Engine.AmneziaWG)
+            throw new ClientException("Формат 2.0 доступен только для AmneziaWG.");
         if (input.Engine == Engine.OlcRtc)
         {
             if (input.Meeting == null)
@@ -123,7 +141,9 @@ public sealed class ProvisionPlan
         var host = MakePair();
         var local = MakePair();
         var psk = input.UsePsk ? NextKey() : "";
-        string extras = awg ? (string.IsNullOrWhiteSpace(input.AwgExtras) ? DefaultExtras() : input.AwgExtras.Trim()) : "";
+        string extras = awg ? input.AwgExtras?.Trim() ?? "" : "";
+        if (awg && extras.Length == 0)
+            extras = input.Awg20 ? Awg20Extras() : DefaultExtras();
         if (extras.Contains('[') || extras.Contains(']') || extras.Contains('\0'))
             throw new ClientException("В блок дополнительных полей вставьте только параметры AmneziaWG.");
         string client = $"""
@@ -147,6 +167,11 @@ public sealed class ProvisionPlan
             (awg && !config.Amnezia))
             throw new ClientException("Проверьте дополнительные поля AmneziaWG.");
         var profile = config.CreateProfile(input.Name, awg);
+        if (input.Awg20)
+        {
+            config.RequireAwg20();
+            profile.Protocol = WireConfig.Awg20Protocol;
+        }
         profile.ServerId = server.Id;
         profile.UseServerAddress = true;
         profile.Network = network.ToString();
