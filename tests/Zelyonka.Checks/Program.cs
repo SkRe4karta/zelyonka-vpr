@@ -95,6 +95,7 @@ static partial class Checks
         }
         Imports();
         CheckSplitLists();
+        CheckReleases();
         WfpChecks();
         CheckForeignFormats(args);
         CheckHysteria(args);
