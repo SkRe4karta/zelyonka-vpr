@@ -1,4 +1,6 @@
 using System.Formats.Tar;
+using System.IO.Compression;
+using System.Security.Cryptography;
 using System.Text;
 using Zelyonka.Core;
 
@@ -212,6 +214,54 @@ static partial class Checks
         if (args.Length < 2 || args[0] != "--cores")
             return;
         var kit = new CoreKit(args[1]);
+        Check("Packaged Linux image validates before TAR upload and never falls back to a damaged copy", () =>
+        {
+            var dir = Directory.CreateTempSubdirectory("zv-image-");
+            string path = Path.Combine(dir.FullName, CoreKit.AwgServer);
+            try
+            {
+                var packed = new CoreKit(dir.FullName);
+                var image = File.ReadAllBytes(kit.Location(CoreKit.AwgServer));
+                File.WriteAllBytes(path, image);
+                void Pack(byte[] bytes)
+                {
+                    using var target = File.Create(path + ".br");
+                    using var encoder = new BrotliStream(target, CompressionLevel.Fastest);
+                    encoder.Write(bytes);
+                }
+                Pack(image);
+                using (var verified = packed.OpenVerified(CoreKit.AwgServer))
+                    Expect(verified.CanSeek && verified.Position == 0 &&
+                        Convert.ToHexString(SHA256.HashData(verified)) == CoreKit.Digest(CoreKit.AwgServer));
+                using (var archive = new DeployArchive())
+                {
+                    archive.AddText("config", "example");
+                    archive.AddImage(packed, CoreKit.AwgServer);
+                    using var tar = new TarReader(new MemoryStream(archive.Build()));
+                    Expect(tar.GetNextEntry()?.Name == "config");
+                    var entry = tar.GetNextEntry()!;
+                    Expect(entry.Name == "engine" && Convert.ToHexString(SHA256.HashData(entry.DataStream!)) == CoreKit.Digest(CoreKit.AwgServer));
+                    Expect(tar.GetNextEntry() == null);
+                }
+                image[0] ^= 1;
+                Pack(image);
+                Reject(() => packed.OpenVerified(CoreKit.AwgServer));
+                Pack(new byte[image.Length + 1]);
+                Reject(() => packed.OpenVerified(CoreKit.AwgServer));
+                Pack([1, 2, 3]);
+                Reject(() => packed.OpenVerified(CoreKit.AwgServer));
+                File.WriteAllBytes(path + ".br", [0xff]);
+                Reject(() => packed.OpenVerified(CoreKit.AwgServer));
+                Reject(() => packed.StartInfo(CoreKit.AwgServer));
+                Expect(packed.Location(CoreKit.Xray).EndsWith(CoreKit.Xray, StringComparison.Ordinal));
+            }
+            finally
+            {
+                File.Delete(path);
+                File.Delete(path + ".br");
+                dir.Delete();
+            }
+        });
         foreach (var engine in new[] { Engine.WireGuard, Engine.AmneziaWG, Engine.OlcRtc })
             Check($"Isolated VPS archive and matching client – {engine}", () =>
             {
@@ -228,6 +278,8 @@ static partial class Checks
                     Expect(!e.Name.Contains('/') && e.EntryType == TarEntryType.RegularFile);
                     if (e.Name == "engine")
                     {
+                        var name = engine == Engine.OlcRtc ? CoreKit.RtcServer : CoreKit.AwgServer;
+                        Expect(Convert.ToHexString(SHA256.HashData(e.DataStream!)) == CoreKit.Digest(name));
                         files.Add("engine", "binary");
                         continue;
                     }

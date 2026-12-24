@@ -68,11 +68,13 @@ try {
         if (!(Get-ChildItem -LiteralPath $notices -File -Filter $pattern)) { throw "Missing $pattern" }
     }
 
+    . "$PSScriptRoot/ServerImages.ps1"
+    Compress-ServerImages $repo "$folder/cores"
     & "$PSScriptRoot/Check-Desktop.ps1" -Executable "$folder/zelenoglasska.exe" -Render -Loopback:$Loopback
     $hashes = [ordered]@{}
     foreach ($file in (Get-ChildItem -LiteralPath $folder -Recurse -File | Sort-Object FullName)) {
         $relative = [IO.Path]::GetRelativePath($folder, $file.FullName).Replace('\','/')
-        if ($relative -cnotmatch '^(zelenoglasska\.exe|README\.md|THIRD-PARTY\.md|scripts/(?:xray-awg|olcrtc-telemost)\.patch|licenses/[\w.-]+|cores/(?:LICENSE[\w.-]*|NOTICE[\w.-]*|xray\.exe|sing-box\.exe|tun2proxy\.dll|zv-awg\.exe|olcrtc\.exe|wintun\.dll|olcrtc-linux-amd64|zv-telemost\.exe|zv-telemost-linux-amd64|amneziawg-go))$') {
+        if ($relative -cnotmatch '^(zelenoglasska\.exe|README\.md|THIRD-PARTY\.md|scripts/(?:xray-awg|olcrtc-telemost)\.patch|licenses/[\w.-]+|cores/(?:LICENSE[\w.-]*|NOTICE[\w.-]*|xray\.exe|sing-box\.exe|tun2proxy\.dll|zv-awg\.exe|olcrtc\.exe|wintun\.dll|zv-telemost\.exe|(?:olcrtc-linux-amd64|zv-telemost-linux-amd64|amneziawg-go)\.br))$') {
             throw "Unexpected file $relative in output"
         }
         $hashes[$relative] = (Get-FileHash -LiteralPath $file.FullName).Hash.ToLowerInvariant()
@@ -83,7 +85,7 @@ try {
     $manifest = Join-Path $folder 'SHA256SUMS.txt'
     @($hashes.GetEnumerator() | ForEach-Object { $_.Value + '  ' + $_.Key }) | Set-Content -LiteralPath $manifest -Encoding ascii
     $hashes['SHA256SUMS.txt'] = (Get-FileHash -LiteralPath $manifest).Hash.ToLowerInvariant()
-    [IO.Compression.ZipFile]::CreateFromDirectory($folder, $archive, [IO.Compression.CompressionLevel]::Optimal, $true)
+    [IO.Compression.ZipFile]::CreateFromDirectory($folder, $archive, [IO.Compression.CompressionLevel]::SmallestSize, $true)
     $zip = [IO.Compression.ZipFile]::OpenRead($archive)
     try {
         $prefix = [IO.Path]::GetFileName($folder) + '/'

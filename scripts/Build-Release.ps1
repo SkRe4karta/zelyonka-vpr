@@ -25,7 +25,7 @@ $hashes = [Collections.Generic.SortedDictionary[string,string]]::new([StringComp
 $names = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
 function Get-Digest([string]$Path) { (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash }
 function Add-Checked([string]$Source,[string]$Relative,[string]$Digest) {
-    if ($Relative -cnotmatch '^(?:zelenoglasska\.exe|(?:README|THIRD-PARTY|CHANGELOG|RELEASE_NOTES|TEST_REPORT|PROTOCOLS_REPORT|PERFORMANCE_REPORT|COMMITS)\.md|scripts/(?:xray-awg|olcrtc-telemost)\.patch|licenses/[a-zA-Z0-9._-]+\.(?:txt|TXT|md)|licenses/microsoft.windowsdesktop.app.runtime.win-x64-LICENSE|cores/(?:LICENSE(?:-(?:Wintun|Telemost|olcRTC|tun2proxy|sing-box|amneziawg-go))?|NOTICE-(?:olcRTC|Go\.txt)|xray\.exe|sing-box\.exe|tun2proxy\.dll|zv-awg\.exe|olcrtc\.exe|wintun\.dll|olcrtc-linux-amd64|zv-telemost\.exe|zv-telemost-linux-amd64|amneziawg-go))$' -or
+    if ($Relative -cnotmatch '^(?:zelenoglasska\.exe|(?:README|THIRD-PARTY|CHANGELOG|RELEASE_NOTES|TEST_REPORT|PROTOCOLS_REPORT|PERFORMANCE_REPORT|COMMITS)\.md|scripts/(?:xray-awg|olcrtc-telemost)\.patch|licenses/[a-zA-Z0-9._-]+\.(?:txt|TXT|md)|licenses/microsoft.windowsdesktop.app.runtime.win-x64-LICENSE|cores/(?:LICENSE(?:-(?:Wintun|Telemost|olcRTC|tun2proxy|sing-box|amneziawg-go))?|NOTICE-(?:olcRTC|Go\.txt)|xray\.exe|sing-box\.exe|tun2proxy\.dll|zv-awg\.exe|olcrtc\.exe|wintun\.dll|zv-telemost\.exe|(?:olcrtc-linux-amd64|zv-telemost-linux-amd64|amneziawg-go)\.br))$' -or
         $Relative.Contains('..') -or !$names.Add($Relative)) { throw "Unexpected or duplicate entry $Relative" }
     $sourceFile = Get-Item -LiteralPath $Source
     if ($sourceFile.LinkType -or $sourceFile.PSIsContainer -or $sourceFile.Length -eq 0 -or
@@ -56,11 +56,12 @@ foreach ($line in Get-Content -LiteralPath (Join-Path $portable 'SHA256SUMS.txt'
     if ($key -eq 'README.md') { continue }
     Add-Checked (Join-Path $portable $key) $key $digest
 }
-$pins = [IO.File]::ReadAllText("$repo/src/Zelyonka.Core/CoreKit.cs")
-foreach ($match in [regex]::Matches($pins, '\[(\w+)\] = "([0-9A-F]{64})"')) {
-    $id = $match.Groups[1].Value
-    if ($pins -cnotmatch ("\b" + $id + ' = "([a-z0-9.-]+)"')) { throw 'Missing core name' }
-    if ($hashes["cores/"+$Matches[1]] -cne $match.Groups[2].Value) { throw "Mismatched or missing $id" }
+. "$PSScriptRoot/ServerImages.ps1"
+$pins = Get-PinnedCores $repo
+foreach ($name in $pins.Keys) {
+    if ($pins[$name].ImageSize) {
+        Assert-ServerImage "$stage/cores/$name.br" $pins[$name]
+    } elseif ($hashes["cores/$name"] -cne $pins[$name].Hash) { throw "Mismatched or missing $name" }
 }
 if ($hashes.Keys.Where({$_ -like 'cores/*' -and $_ -notmatch 'cores/(LICENSE|NOTICE)'}).Count -ne 10) { throw 'Incomplete cores' }
 foreach ($doc in 'README.md','CHANGELOG.md','RELEASE_NOTES.md','TEST_REPORT.md','docs/PROTOCOLS_REPORT.md','docs/PERFORMANCE_REPORT.md','COMMITS.md') {
@@ -73,7 +74,7 @@ if ($info.ProductName -cne 'zelenoglasska' -or $info.FileVersion -cne "$v.0" -or
 }
 # Only the explicit release documentation, pinned engines and notices can enter the package.
 foreach ($path in $hashes.Keys) {
-    if ($path -match '^(?:.*\.(?:exe|dll)|cores/(?:amneziawg-go|olcrtc-linux-amd64|zv-telemost-linux-amd64))$') { continue }
+    if ($path -match '\.(?:exe|dll|br)$') { continue }
     $contents = [IO.File]::ReadAllText((Join-Path $stage $path))
     if ($contents -match '(?i)([a-z]:[\\/]Users[\\/]|BEGIN [A-Z ]*PRIVATE KEY|(?:vless|vmess|olcrtc|hysteria2|hy2|trojan|ss)://\S+|https?://telemost\.yandex\.ru/j/[0-9]+|\b(?:access_token|token|secret|password)\s*[:=]\s*[a-z0-9+/=_-]{8,})') {
         throw "Sensitive text detected in $path"
@@ -83,7 +84,7 @@ Write-Manifest "$stage/SHA256SUMS.txt"
 $hashes.Add('SHA256SUMS.txt',(Get-Digest "$stage/SHA256SUMS.txt"))
 Confirm-Tree $stage
 $archive = Join-Path $work $zip
-[IO.Compression.ZipFile]::CreateFromDirectory($stage,$archive,[IO.Compression.CompressionLevel]::Optimal,$true)
+[IO.Compression.ZipFile]::CreateFromDirectory($stage,$archive,[IO.Compression.CompressionLevel]::SmallestSize,$true)
 $zipHash = Get-Digest $archive
 $unpack = Join-Path $work 'unpacked'
 [IO.Compression.ZipFile]::ExtractToDirectory($archive,$unpack)

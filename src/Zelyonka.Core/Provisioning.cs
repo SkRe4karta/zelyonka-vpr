@@ -1,4 +1,3 @@
-using System.Formats.Tar;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
@@ -336,40 +335,24 @@ public sealed class ProvisionPlan
 
     internal byte[] Package(CoreKit kit, HostReport report)
     {
-        string id = Profile.TunnelName;
-        using var result = new MemoryStream();
-        using (var archive = new TarWriter(result, TarEntryFormat.Ustar, true))
+        using var archive = new DeployArchive();
+        archive.AddText("config", serverConfig);
+        archive.AddText("owner", Profile.Id.ToString("N") + "\n");
+        archive.AddText("unit", Unit());
+        if (Kind == "rtc")
+            archive.AddImage(kit, Profile.Rtc?.Guest == true ? CoreKit.GuestServer : CoreKit.RtcServer);
+        if (Kind == "awg")
         {
-            void Entry(string name, Stream content)
-            {
-                archive.WriteEntry(new UstarTarEntry(TarEntryType.RegularFile, name) { DataStream = content });
-            }
-            void TextEntry(string name, string text)
-            {
-                using var buffer = new MemoryStream(Encoding.UTF8.GetBytes(text.Replace("\r\n", "\n")));
-                Entry(name, buffer);
-            }
-            TextEntry("config", serverConfig);
-            TextEntry("owner", Profile.Id.ToString("N") + "\n");
-            TextEntry("unit", Unit());
-            if (Kind is "rtc" or "awg")
-            {
-                var serverCore = Profile.Rtc?.Guest == true ? CoreKit.GuestServer : CoreKit.RtcServer;
-                using var binary = kit.OpenVerified(Kind == "rtc" ? serverCore : CoreKit.AwgServer);
-                Entry("engine", binary);
-            }
-            if (Kind == "awg")
-                TextEntry("apply.py", Resource("apply.py"));
-            if (Kind != "rtc")
-            {
-                if (report.Ingress is { } target)
-                    TextEntry("ingress.py", RemoteHost.IngressScript(target.Table, target.Chain));
-                TextEntry("network", NetworkScript(Profile, report.Forwarding, report.Ingress != null));
-            }
+            archive.AddImage(kit, CoreKit.AwgServer);
+            archive.AddText("apply.py", Resource("apply.py"));
         }
-        var payload = result.ToArray();
-        CryptographicOperations.ZeroMemory(result.GetBuffer());
-        return payload;
+        if (Kind != "rtc")
+        {
+            if (report.Ingress is { } target)
+                archive.AddText("ingress.py", RemoteHost.IngressScript(target.Table, target.Chain));
+            archive.AddText("network", NetworkScript(Profile, report.Forwarding, report.Ingress != null));
+        }
+        return archive.Build();
     }
 
     internal string CheckCommand()

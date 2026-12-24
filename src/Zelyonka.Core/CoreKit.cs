@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text;
 
@@ -41,23 +42,62 @@ public sealed class CoreKit(string root)
     };
     public static IEnumerable<string> Names => Pinned.Keys;
     public static string Digest(string file) => Pinned[file];
-    public string Location(string file) => Path.GetFullPath(Path.Combine(root, file));
-    public FileStream OpenVerified(string file)
+    // Release packages compress only Linux images. Local builds still use the
+    // original files from Prepare-Cores. Never resolve a Windows executable to a bundle.
+    private static int ServerBytes(string file) => file switch
+    {
+        RtcServer => 34910368,
+        GuestServer => 11358368,
+        AwgServer => 3440800,
+        _ => 0
+    };
+
+    public string Location(string file)
+    {
+        var path = Path.GetFullPath(Path.Combine(root, file));
+        return ServerBytes(file) > 0 && File.Exists(path + ".br") ? path + ".br" : path;
+    }
+
+    public Stream OpenVerified(string file)
     {
         if (!Pinned.TryGetValue(file, out var expected))
             throw new ClientException("Неизвестный компонент.");
         var path = Location(file);
         if (!File.Exists(path))
             throw new ClientException($"Компонент {file} не найден. Восстановите папку cores из сборки.");
-        var handle = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        Stream handle = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
         try
         {
+            if (path.EndsWith(".br", StringComparison.Ordinal))
+                handle = UnpackImage(handle, ServerBytes(file));
             if (handle.Length > 128 * 1024 * 1024 || Convert.ToHexString(SHA256.HashData(handle)) != expected)
                 throw new ClientException($"Контрольная сумма {file} не совпадает. Запуск запрещён.");
             handle.Position = 0;
             return handle;
         }
         catch { handle.Dispose(); throw; }
+    }
+
+    // The deploy path needs a seekable input. Bound both compressed and expanded
+    // lengths before hashing the original bytes. No unpacked image is left on disk.
+    private static MemoryStream UnpackImage(Stream source, int length)
+    {
+        using (source)
+        {
+            try
+            {
+                if (source.Length == 0 || source.Length > length) throw new InvalidDataException();
+                using var decoder = new BrotliStream(source, CompressionMode.Decompress, leaveOpen: true);
+                var bytes = GC.AllocateUninitializedArray<byte>(length);
+                decoder.ReadExactly(bytes);
+                if (decoder.ReadByte() != -1) throw new InvalidDataException();
+                return new MemoryStream(bytes, writable: false);
+            }
+            catch (Exception ex) when (ex is InvalidDataException or EndOfStreamException or InvalidOperationException)
+            {
+                throw new ClientException("Серверный компонент повреждён. Восстановите папку cores из сборки.");
+            }
+        }
     }
 
     public ProcessStartInfo StartInfo(string file, params string[] args)

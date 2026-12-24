@@ -16,7 +16,7 @@ internal sealed class TransportHost : IAsyncDisposable
 {
     private readonly SafeFileHandle job;
     private readonly List<Process> children = [];
-    private readonly List<FileStream> locks = [];
+    private readonly List<Stream> locks = [];
     private Process? meeting;
     private NativeTun? nativeTun;
     private readonly MeetingSignals signals = new();
