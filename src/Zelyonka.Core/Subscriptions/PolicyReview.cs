@@ -10,9 +10,7 @@ public sealed record PolicyEdit(IReadOnlyList<RouteRule> NewRules, int Conflicts
     {
         int conflicts = 0, duplicates = 0;
         var added = new List<RouteRule>();
-        var domainList = current.DomainMode == SplitListMode.Off ? [] :
-            current.Domains.Select(value => new RouteRule { Kind = RuleKind.DomainTree, Value = value,
-                Action = current.DomainMode == SplitListMode.Only ? PathChoice.Tunnel : PathChoice.Direct }).ToArray();
+        var domainList = current.DomainRules().ToArray();
         foreach (var route in choice.Items)
         {
             if (route.Action == PathChoice.Direct ? !allowDirect : !allowProtected)
@@ -51,7 +49,7 @@ public sealed record PolicyEdit(IReadOnlyList<RouteRule> NewRules, int Conflicts
         if (NewRules.Count == 0)
             return;
         var policy = target.CustomRules ??= state.Copy(state.Rules);
-        if (policy.Items.Count + policy.Applications.Count + policy.Domains.Count + NewRules.Count > 1024)
+        if (policy.Items.Count + policy.Applications.Count + policy.DomainCount + NewRules.Count > 1024)
             throw new ClientException("Будет превышен лимит 1024 правил на профиль. Уменьшите число правил.");
         if (EnableExceptions)
         {

@@ -25,9 +25,14 @@ public sealed class RoutingPolicy
     // client vault and never looked up by an already running broker.
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public Guid? DomainListId { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DomainGroups? Groups { get; set; }
+    // Kept for single-action lists saved by 1.0.2 and earlier.
     public List<string> Domains { get; set; } = [];
     public bool ApplicationsFirst { get; set; }
-    [JsonIgnore] public bool HasLists => ApplicationMode != SplitListMode.Off || DomainMode != SplitListMode.Off;
+    [JsonIgnore] public int DomainCount => Groups?.Count ?? Domains.Count;
+    [JsonIgnore] public bool HasDomains => Groups != null || DomainMode != SplitListMode.Off;
+    [JsonIgnore] public bool HasLists => ApplicationMode != SplitListMode.Off || HasDomains;
     [JsonIgnore] public string ListSummary
     {
         get
@@ -35,7 +40,9 @@ public sealed class RoutingPolicy
             var parts = new List<string>();
             if (ApplicationMode != SplitListMode.Off)
                 parts.Add((ApplicationMode == SplitListMode.Only ? "Только приложения" : "Кроме приложений") + $" ({Applications.Count})");
-            if (DomainMode != SplitListMode.Off)
+            if (Groups != null)
+                parts.Add($"Домены ({Groups.Count})");
+            else if (DomainMode != SplitListMode.Off)
                 parts.Add((DomainMode == SplitListMode.Only ? "Только домены" : "Кроме доменов") + $" ({Domains.Count})");
             return string.Join(" · ", parts);
         }
@@ -43,9 +50,16 @@ public sealed class RoutingPolicy
 
     // Both positive lists form a union. An explicit exclusion can override
     // a positive match according to the user's choice of the first list.
-    public PathChoice Default =>
-        (HasLists ? ApplicationMode == SplitListMode.Only || DomainMode == SplitListMode.Only : Mode == TrafficMode.Only)
-            ? PathChoice.Direct : PathChoice.Tunnel;
+    public PathChoice Default
+    {
+        get
+        {
+            if (ApplicationMode == SplitListMode.Only || DomainMode == SplitListMode.Only) return PathChoice.Direct;
+            if (Groups?.ProxyByDefault is bool proxy) return proxy ? PathChoice.Tunnel : PathChoice.Direct;
+            if (ApplicationMode == SplitListMode.Except || DomainMode == SplitListMode.Except) return PathChoice.Tunnel;
+            return Mode == TrafficMode.Only ? PathChoice.Direct : PathChoice.Tunnel;
+        }
+    }
     public bool Active(RouteRule rule) => rule.Enabled && (Mode != TrafficMode.All || rule.Action != PathChoice.Direct);
 
     public static List<string> NormalizeList(IEnumerable<string> source, bool applications)
@@ -68,12 +82,29 @@ public sealed class RoutingPolicy
             throw new ClientException("Проверьте списки маршрутизации.");
         Applications = NormalizeList(Applications, true);
         Domains = NormalizeList(Domains, false);
+        if (Groups != null)
+        {
+            if (DomainMode != SplitListMode.Off || Domains.Count != 0)
+                throw new ClientException("Нельзя одновременно применить набор и старый список доменов.");
+            Groups = Groups.Normalized();
+        }
         if (ApplicationMode != SplitListMode.Off && Applications.Count == 0)
             throw new ClientException("Добавьте приложение или выключите список приложений.");
         if (DomainMode != SplitListMode.Off && Domains.Count == 0)
             throw new ClientException("Добавьте домен или выключите список доменов.");
-        if (Items.Count + Applications.Count + Domains.Count > 1024)
+        if (Items.Count + Applications.Count + DomainCount > 1024)
             throw new ClientException("Суммарный предел для списков и расширенных правил — 1024.");
+    }
+
+    internal IEnumerable<RouteRule> DomainRules()
+    {
+        if (Groups != null) return Groups.Rules();
+        if (DomainMode == SplitListMode.Off) return [];
+        return Domains.Select(value => new RouteRule
+        {
+            Kind = RuleKind.DomainTree, Value = value,
+            Action = DomainMode == SplitListMode.Only ? PathChoice.Tunnel : PathChoice.Direct
+        });
     }
 
     // Compile once in the same order for Xray, the WFP proof and the preview.
@@ -90,13 +121,17 @@ public sealed class RoutingPolicy
         {
             foreach (bool apps in new[] { ApplicationsFirst, !ApplicationsFirst })
             {
-                var listMode = apps ? ApplicationMode : DomainMode;
-                if (listMode == SplitListMode.Off) continue;
-                foreach (var value in apps ? Applications : Domains)
+                if (!apps)
+                {
+                    foreach (var rule in DomainRules()) yield return (rule, null);
+                    continue;
+                }
+                if (ApplicationMode == SplitListMode.Off) continue;
+                foreach (var value in Applications)
                     yield return (new RouteRule
                     {
-                        Kind = apps ? RuleKind.Application : RuleKind.DomainTree,
-                        Action = listMode == SplitListMode.Only ? PathChoice.Tunnel : PathChoice.Direct,
+                        Kind = RuleKind.Application,
+                        Action = ApplicationMode == SplitListMode.Only ? PathChoice.Tunnel : PathChoice.Direct,
                         Value = value
                     }, null);
             }

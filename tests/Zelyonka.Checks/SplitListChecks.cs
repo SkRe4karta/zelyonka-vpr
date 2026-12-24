@@ -5,6 +5,7 @@ static partial class Checks
 {
     static void CheckSplitLists()
     {
+        CheckDomainGroups();
         Check("Legacy domain lists migrate independently without changing profile overrides", () =>
         {
             var old = new ClientState { Rules = new() { DomainMode = SplitListMode.Only, Domains = ["Example.ORG"] } };

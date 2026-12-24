@@ -1,10 +1,29 @@
+using System.Text.Json.Serialization;
+
 namespace Zelyonka.Core;
 
 public sealed class NamedDomainList
 {
     public Guid Id { get; set; }
     public string Name { get; set; } = "";
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DomainGroups? Groups { get; set; }
     public List<string> Domains { get; set; } = [];
+    [JsonIgnore] public int Count => Groups?.Count ?? Domains.Count;
+
+    internal bool Matches(RoutingPolicy policy) => Groups != null ? Groups.SameAs(policy.Groups) :
+        policy.Groups == null && Domains.SequenceEqual(policy.Domains);
+
+    internal bool SameRoutes(NamedDomainList other) => Groups != null ? Groups.SameAs(other.Groups) :
+        other.Groups == null && Domains.SequenceEqual(other.Domains);
+
+    internal void Bind(RoutingPolicy policy)
+    {
+        policy.DomainListId = Id;
+        policy.Groups = Groups?.Copy();
+        policy.Domains = [.. Domains];
+        if (Groups != null) policy.DomainMode = SplitListMode.Off;
+    }
 }
 
 // A routing editor owns a draft of the library. Only saving the whole routing
@@ -46,9 +65,14 @@ public sealed class DomainLibrary(ClientState original)
         {
             if (list == null || list.Id == Guid.Empty || !index.TryAdd(list.Id, list) || list.Domains == null)
                 throw Invalid();
-            list.Name = Validate.Text(list.Name, "Название списка", NameLimit);
+            list.Name = Validate.Text(list.Name, "Название набора", NameLimit);
             list.Domains = RoutingPolicy.NormalizeList(list.Domains, false);
-            if (!names.Add(list.Name) || list.Domains.Count == 0) throw Invalid();
+            if (list.Groups != null)
+            {
+                if (list.Domains.Count != 0) throw Invalid();
+                list.Groups = list.Groups.Normalized();
+            }
+            if (!names.Add(list.Name) || list.Count == 0) throw Invalid();
         }
 
         // Old profiles could contain identical but independent rules. Do not
@@ -58,13 +82,14 @@ public sealed class DomainLibrary(ClientState original)
         {
             if (policy.DomainListId is { } id)
             {
-                if (!index.TryGetValue(id, out var saved) || !policy.Domains.SequenceEqual(saved.Domains))
+                if (!index.TryGetValue(id, out var saved) || !saved.Matches(policy))
                     throw Invalid();
                 continue;
             }
-            if (policy.Domains.Count == 0) continue;
+            if (policy.DomainCount == 0) continue;
             string name = UniqueName(names, owner == null ? "Общие домены" : $"Домены профиля {++number}");
-            var migrated = new NamedDomainList { Id = Guid.NewGuid(), Name = name, Domains = [.. policy.Domains] };
+            var migrated = new NamedDomainList
+                { Id = Guid.NewGuid(), Name = name, Domains = [.. policy.Domains], Groups = policy.Groups?.Copy() };
             policy.DomainListId = migrated.Id;
             state.DomainLists.Add(migrated);
             index.Add(migrated.Id, migrated);
@@ -80,32 +105,72 @@ public sealed class DomainLibrary(ClientState original)
         var changed = new HashSet<Guid>();
         var staged = lists.ToDictionary(x => x.Id);
         foreach (var before in original.DomainLists)
-            if (staged.TryGetValue(before.Id, out var after) && !before.Domains.SequenceEqual(after.Domains))
+            if (staged.TryGetValue(before.Id, out var after) && !before.SameRoutes(after))
                 changed.Add(before.Id);
         return Policies(original).Count(p => p.Owner != owner && p.Policy.DomainListId is { } id && changed.Contains(id));
     }
 
-    public void Save(RoutingPolicy draft, Guid? id, string name, IEnumerable<string> values)
+    // A legacy list could be linked in opposite modes. Keep these bindings
+    // intact until the owner explicitly converts an independent copy.
+    private SplitListMode LegacyMode(NamedDomainList list, RoutingPolicy policy)
     {
-        var validName = Validate.Text(name, "Название списка", NameLimit);
-        if (lists.Any(x => x.Id != id && x.Name.Equals(validName, StringComparison.OrdinalIgnoreCase)))
-            throw new ClientException("Список с таким названием уже есть.");
-        var domains = RoutingPolicy.NormalizeList(values, false);
-        if (domains.Count == 0) throw new ClientException("Добавьте хотя бы один домен.");
-        if (domains.Count + draft.Items.Count + draft.Applications.Count > 1024)
+        if (policy.DomainListId == list.Id && policy.DomainMode != SplitListMode.Off) return policy.DomainMode;
+        return Policies(original).Select(p => p.Policy).FirstOrDefault(p =>
+            p.DomainListId == list.Id && p.DomainMode != SplitListMode.Off)?.DomainMode ?? SplitListMode.Only;
+    }
+
+    public DomainGroups ForEdit(NamedDomainList list, RoutingPolicy policy)
+    {
+        if (list.Groups != null) return list.Groups.Copy();
+        return LegacyMode(list, policy) == SplitListMode.Except
+            ? new DomainGroups { Direct = [.. list.Domains], ProxyByDefault = true }
+            : new DomainGroups { Proxy = [.. list.Domains], ProxyByDefault = false };
+    }
+
+    public void Select(RoutingPolicy draft, Guid id)
+    {
+        var entry = Find(id) ?? throw new ClientException("Набор не найден.");
+        CheckLimit(draft, entry.Count);
+        if (entry.Groups == null) draft.DomainMode = LegacyMode(entry, draft);
+        entry.Bind(draft);
+    }
+
+    private static void CheckLimit(RoutingPolicy draft, int count)
+    {
+        if (count + draft.Items.Count + draft.Applications.Count > 1024)
             throw new ClientException("Суммарный предел для списков и расширенных правил — 1024.");
+    }
+
+    public void SaveGroups(RoutingPolicy draft, Guid? id, string name, DomainGroups groups)
+    {
+        var valid = groups.Normalized();
+        Store(draft, id, name, [], valid);
+    }
+
+    public void Save(RoutingPolicy draft, Guid? id, string name, IEnumerable<string> values) =>
+        Store(draft, id, name, RoutingPolicy.NormalizeList(values, false), null);
+
+    private void Store(RoutingPolicy draft, Guid? id, string name, List<string> domains, DomainGroups? groups)
+    {
+        var validName = Validate.Text(name, "Название набора", NameLimit);
+        if (lists.Any(x => x.Id != id && x.Name.Equals(validName, StringComparison.OrdinalIgnoreCase)))
+            throw new ClientException("Набор с таким названием уже есть.");
+        if (groups == null && domains.Count == 0) throw new ClientException("Добавьте хотя бы один домен.");
+        CheckLimit(draft, groups?.Count ?? domains.Count);
         var entry = id == null ? new NamedDomainList { Id = Guid.NewGuid() } :
-            Find(id) ?? throw new ClientException("Список не найден. Выберите другой.");
+            Find(id) ?? throw new ClientException("Набор не найден. Выберите другой.");
+        if (entry.Groups != null && groups == null) throw new ClientException("Сохраните все разделы набора.");
         entry.Name = validName;
+        entry.Groups = groups;
         entry.Domains = domains;
         if (id == null) lists.Add(entry);
-        draft.DomainListId = entry.Id;
-        draft.Domains = [.. domains];
+        entry.Bind(draft);
     }
 
     public static void Detach(RoutingPolicy draft)
     {
         draft.DomainListId = null;
+        draft.Groups = null;
         draft.Domains = [];
         draft.DomainMode = SplitListMode.Off;
     }
@@ -131,13 +196,15 @@ public sealed class DomainLibrary(ClientState original)
             {
                 if (!index.TryGetValue(id, out var linked))
                     throw new ClientException("Список используется в других правилах.");
-                next.Domains = [.. linked.Domains];
+                if (current != draft && current.Groups == null && linked.Groups != null)
+                    throw new ClientException("Старый список связан с другими профилями. Создайте копию набора.");
+                linked.Bind(next);
             }
             next.NormalizeLists();
             return next;
         }
         bool Affected(RoutingPolicy policy) => policy.DomainListId is { } id &&
-            (!index.TryGetValue(id, out var list) || !policy.Domains.SequenceEqual(list.Domains));
+            (!index.TryGetValue(id, out var list) || !list.Matches(policy));
 
         // Validate every affected profile before touching any saved rule.
         var common = owner == null ? Prepare(draft) : Affected(state.Rules) ? Prepare(state.Rules) : state.Rules;
