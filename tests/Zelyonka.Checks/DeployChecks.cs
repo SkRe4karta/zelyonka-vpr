@@ -221,7 +221,9 @@ static partial class Checks
             try
             {
                 var packed = new CoreKit(dir.FullName);
-                var image = File.ReadAllBytes(kit.Location(CoreKit.AwgServer));
+                using var original = kit.OpenVerified(CoreKit.AwgServer);
+                var image = new byte[checked((int)original.Length)];
+                original.ReadExactly(image);
                 File.WriteAllBytes(path, image);
                 void Pack(byte[] bytes)
                 {
