@@ -163,4 +163,16 @@ Write-Manifest "$stage/SHA256SUMS.txt"
 $hashes.Add('SHA256SUMS.txt',(Get-Digest "$stage/SHA256SUMS.txt"))
 Confirm-Tree $stage
 [IO.Directory]::Move($stage,$out)
+# Only discard the isolated test copies after both deliverables have passed
+# verification and have left the scratch tree. Keep failed runs for inspection.
+$scratch = Get-Item -LiteralPath $work
+$artifacts = Get-Item -LiteralPath "$repo/artifacts"
+if ($artifacts.LinkType -or $scratch.LinkType -or $scratch.Parent.FullName -ne $artifacts.FullName -or
+    $scratch.Name -cnotmatch '^package-[0-9a-f]{32}$' -or
+    (Get-ChildItem -LiteralPath $work -Force | Where-Object Name -NotIn 'Package.cs','runtime','install-test','install-refusal','unpacked') -or
+    (Get-ChildItem -LiteralPath $work -Recurse -Force -Attributes ReparsePoint)) {
+    Write-Warning "Unexpected content in $work. Skipping cleanup."
+} else {
+    Remove-Item -LiteralPath $scratch.FullName -Recurse -Force
+}
 Write-Output "PASS  $display at $out"
