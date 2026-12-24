@@ -23,7 +23,8 @@ internal static class Setup
     static int Main(string[] args)
     {
         bool verify = args.Length == 2 && args[0] == "--verify-package";
-        if (!verify && args.Length != 0) return 64;
+        bool update = args.Length == 1 && args[0] == "--stage-update";
+        if (!verify && !update && args.Length != 0) return 64;
         try
         {
             AppContext.SetSwitch("Switch.System.IO.UseLegacyPathHandling", false);
@@ -31,7 +32,7 @@ internal static class Setup
             var root = verify ? Path.GetFullPath(args[1]) :
                 Path.Combine(LocalFolder(Environment.SpecialFolder.LocalApplicationData), "Programs");
             string destination = Path.Combine(root, Product, Package.Version);
-            if (!verify)
+            if (!verify && !update)
             {
                 Application.EnableVisualStyles();
                 if (MessageBox.Show("Установить " + Title + " для текущего пользователя?\n\n" + destination +
@@ -40,6 +41,9 @@ internal static class Setup
                     Title, MessageBoxButtons.OKCancel, MessageBoxIcon.Information) != DialogResult.OK) return 0;
             }
             Install(destination);
+            // The running client already obtained consent. Its existing
+            // shortcuts are switched only after this process succeeds.
+            if (update) { Shortcut(destination); return 0; }
             if (verify)
             {
                 // Use exactly the same install and validation paths without
@@ -61,7 +65,7 @@ internal static class Setup
         }
         catch (Exception ex)
         {
-            if (verify) return ex is InvalidDataException ? 11 : ex is PathTooLongException ? 12 :
+            if (verify || update) return ex is InvalidDataException ? 11 : ex is PathTooLongException ? 12 :
                 ex is UnauthorizedAccessException ? 13 : ex is IOException ? 14 : 1;
             if (!verify)
                 MessageBox.Show(ex is InvalidDataException ?

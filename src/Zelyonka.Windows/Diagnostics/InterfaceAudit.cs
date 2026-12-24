@@ -362,6 +362,17 @@ internal sealed partial class MainWindow
         launch.Profiles.Add(launchProfile);
         launch.Selected[0] = launchProfile.Id;
         Expect("startup is opt in", StartupProfile(launch) == null);
+        var clock = DateTimeOffset.UtcNow;
+        Expect("daily app checks handle a fresh install and clock rollback", CheckDue(null, clock) &&
+            !CheckDue(clock.AddHours(-23), clock) && CheckDue(clock.AddDays(-1), clock) && CheckDue(clock.AddHours(2), clock));
+        const string oldExe = @"C:\Tools\1.0.4\zelenoglasska.exe", newExe = @"C:\Tools\1.0.5\zelenoglasska.exe";
+        Expect("updates preserve startup mode without hijacking other installations",
+            MigratedCommand(StartupCommand(oldExe, true), oldExe, newExe) == StartupCommand(newExe, true) &&
+            MigratedCommand(StartupCommand(oldExe, false), oldExe, newExe) == StartupCommand(newExe, false) &&
+            MigratedCommand(null, oldExe, newExe) == null && MigratedCommand(StartupCommand(newExe, true), oldExe, newExe) == null);
+        Expect("update restarts accept just the supported vault selectors",
+            App.ValidLaunch(["--updated"]) && App.ValidLaunch(["--updated", "--lab", "192.0.2.1"]) &&
+            !App.ValidLaunch(["--updated", "--broker", "test"]) && !App.ValidLaunch(["--updated", "other"]));
         Expect("invalid switches cannot open the normal vault",
             App.ValidLaunch([]) && App.ValidLaunch(["--startup", "--stand"]) && App.ValidLaunch(["--demo-vps"]) &&
             !App.ValidLaunch(["--broker"]) && !App.ValidLaunch(["--audit"]) && !App.ValidLaunch(["--startup", "unknown"]));
@@ -743,6 +754,9 @@ internal sealed partial class MainWindow
         var selectedBeforeLayout = app.Data.Pick(2)!.Id;
         Expect("panorama is the default layout", !app.Pref.TableLayout && Walk<WaveField>(app.body).Any());
         app.OpenSettings(9);
+        Expect("release control is present and offline previews cannot access GitHub",
+            !Find<Button>(v => AutomationProperties.GetName(v) == "Проверить обновления").IsEnabled &&
+            !Find<CheckBox>(v => AutomationProperties.GetName(v) == "Проверять раз в сутки").IsEnabled);
         Click("Таблица");
         app.Go(2);
         Dispatch();

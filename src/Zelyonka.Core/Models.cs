@@ -125,6 +125,8 @@ public sealed class Preferences
         get; set;
     }
     public bool TrayOnClose { get; set; } = true;
+    public bool CheckAppUpdates { get; set; } = true;
+    public DateTimeOffset? LastAppCheck { get; set; }
     public bool ConnectAtLaunch { get; set; }
     public int LastProtocolTab { get; set; }
     public bool SkipConnectPrompt { get; set; }

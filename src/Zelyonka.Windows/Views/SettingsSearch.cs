@@ -21,6 +21,7 @@ internal sealed partial class MainWindow
     {
         bool quick = false;
         Link("Главный экран", 9, "панорама таблица волны режим вид", () => OpenSettings(9));
+        Link("Обновления приложения", 9, "версия обновить проверить обновления github релиз", () => OpenSettings(9));
         void Link(string title, int section, string extra, Action open)
         {
             if (!VisibleSection(section)) return;

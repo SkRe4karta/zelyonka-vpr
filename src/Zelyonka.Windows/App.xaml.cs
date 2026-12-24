@@ -10,6 +10,7 @@ public partial class App : Application
     private RegisteredWaitHandle? registration;
     private bool ownsMutex;
     internal static bool ValidLaunch(string[] args) => args is [] or ["--startup"] or ["--stand"]
+        or ["--updated"] or ["--updated", "--stand"] or ["--updated", "--lab", _]
         or ["--startup", "--stand"] or ["--lab", _] or ["--demo"] or ["--demo-vps"];
     protected override void OnStartup(StartupEventArgs e)
     {
@@ -62,12 +63,19 @@ public partial class App : Application
                 if (e.Args[0] == "--demo-vps") demo.OpenDemoCabinet();
                 return;
             }
-            bool startup = e.Args is ["--startup"] or ["--startup", "--stand"];
-            bool stand = e.Args is ["--stand"] or ["--startup", "--stand"];
-            bool lab = stand || e.Args is ["--lab", _];
+            bool updated = e.Args is ["--updated", ..];
+            var args = updated ? e.Args[1..] : e.Args;
+            bool startup = args is ["--startup"] or ["--startup", "--stand"];
+            bool stand = args is ["--stand"] or ["--startup", "--stand"];
+            bool lab = stand || args is ["--lab", _];
             using var identity = WindowsIdentity.GetCurrent();
             var suffix = identity.User!.Value;
             mutex = new Mutex(true, @"Local\zelyonka-vpr-" + suffix, out ownsMutex);
+            if (updated && !ownsMutex)
+            {
+                try { ownsMutex = mutex.WaitOne(TimeSpan.FromSeconds(30)); }
+                catch (AbandonedMutexException) { ownsMutex = true; }
+            }
             activate = new EventWaitHandle(false, EventResetMode.AutoReset, @"Local\zelyonka-open-" + suffix);
             if (!ownsMutex)
             {
@@ -83,7 +91,7 @@ public partial class App : Application
                 return;
             }
             var store = stand ? ProfileVault.SingleStand() :
-                lab ? ProfileVault.Lab(e.Args[1]) : new ProfileVault(ProfileVault.Root);
+                lab ? ProfileVault.Lab(args[1]) : new ProfileVault(ProfileVault.Root);
             ClientState state;
             try
             {
@@ -107,11 +115,12 @@ public partial class App : Application
                 state = store.Load();
             }
             var window = new MainWindow(state, store);
-            if (startup || lab || e.Args.Length == 0) window.PrepareLaunch(startup);
+            if (!updated) window.PrepareLaunch(startup);
             MainWindow = window;
             DispatcherUnhandledException += HandleError;
             registration = ThreadPool.RegisterWaitForSingleObject(activate, (_, _) => Dispatcher.BeginInvoke(window.Reveal), null, Timeout.Infinite, false);
             window.Show();
+            if (updated) window.Toast("Установлена версия " + ClientProduct.Version + ".");
         }
         catch (Exception ex)
         {

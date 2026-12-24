@@ -196,6 +196,7 @@ internal sealed partial class MainWindow
         SchedulePulse();
         RemoveExpiredProbes(Environment.TickCount64);
         MaybeUpdate();
+        MaybeCheckRelease();
         var state = session.Status;
         if (!IsVisible || WindowState == WindowState.Minimized || state.Stage != ConnectionStage.Running ||
             state.Since is not { } since || counters == null || !counters.IsVisible)

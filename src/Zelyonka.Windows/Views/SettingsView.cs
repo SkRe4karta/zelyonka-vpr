@@ -25,7 +25,7 @@ internal sealed partial class MainWindow
         ("DNS и сеть","globe","адаптер wintun tun прокси ipv6 порт socks5 http доступ локальная сеть lan"),
         ("VPS и SSH","node","впс кабинет пользователи доступ лимит трафик срок сервер пароль логин ключ хост смена адреса порт отпечаток установка linux"),
         ("Безопасность","lock","архив защита обрыв dpapi резервная копия восстановление скрыть адреса"),
-        ("Приложение","monitor","версия тема светлая темная панорама таблица волны режим вид главный экран трей окно уведомления горячие клавиши запуск переподключение"),
+        ("Приложение","monitor","версия обновление обновить github релиз тема светлая темная панорама таблица волны режим вид главный экран трей окно уведомления горячие клавиши запуск переподключение"),
         ("Ядра и журнал","code","версии проверка sha256 безопасность журнал логи события компоненты диагностика")
     ];
     private void OpenSettings(int index, int segment = 0)
@@ -523,7 +523,7 @@ internal sealed partial class MainWindow
         });
         var look = V(Caption("Главный экран"), layout, Gap(12), Caption("Тема"), theme, Gap(6),
             Setting("Размер окна", Wide ? "Расширенный" : "Компактный", ToggleWindow));
-        return V(Card(look, "Raised", 14, 14, "Line"), Gap(12), Caption("Поведение"),
+        return V(UpdateCard(), Gap(12), Card(look, "Raised", 14, 14, "Line"), Gap(12), Caption("Поведение"),
             Option("Подтверждать подключение", !Pref.SkipConnectPrompt, on => Pref.SkipConnectPrompt = !on), Line(),
             Option("Сворачивать в трей при закрытии", Pref.TrayOnClose, on => Pref.TrayOnClose = on), Line(),
             Option("Уведомления Windows", Pref.ShowNotifications, on => Pref.ShowNotifications = on), Line(),
