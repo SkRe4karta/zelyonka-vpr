@@ -33,12 +33,14 @@ internal static class Program
         if (!ok) throw new InvalidOperationException(step);
     }
 
+    private static string Feed(int count) => string.Join('\n', Enumerable.Range(0, count)
+        .Select(i => $"trojan://synthetic@node{i}.invalid:443?security=tls#Node{i}"));
+
     private static ClientState Fixture(int count)
     {
         var state = new ClientState { Settings = new Preferences { Expanded = true, Theme = Theme.Dark } };
         var sub = new Subscription { Name = "Example", AutoUpdate = false, Url = "https://example.org/sub" };
-        var result = XrayImport.Parse(string.Join('\n', Enumerable.Range(0, count)
-            .Select(i => $"trojan://synthetic@node{i}.invalid:443?security=tls#Node{i}")));
+        var result = XrayImport.Parse(Feed(count));
         Require(result.Profiles.Count == count, "fixture");
         Subscriptions.Merge(state, sub, result);
         StateValidation.Check(state);
@@ -116,6 +118,25 @@ internal static class Program
         return result;
     }
 
+    // Keep UI, parsing and matching measurements independent of network timings.
+    private static object MeasureProfiles()
+    {
+        const int count = 2048;
+        var text = Feed(count);
+        var data = Fixture(count);
+        var sub = data.Subscriptions.Single();
+        var incoming = XrayImport.Parse(text);
+        incoming.Profiles.Reverse();
+        var parse = Measure(() => Require(XrayImport.Parse(text).Profiles.Count == count, "parse"), 10);
+        var merge = Measure(() => Require(Subscriptions.Merge(data, sub, incoming) is
+            { Added: 0, Archived: 0, Updated: 0 }, "merge"), 50);
+        var window = (Window)Construct(Desktop("MainWindow"), data, null, false);
+        var capture = Method<Func<object>>(window, "CaptureTray");
+        var tray = Measure(() => GC.KeepAlive(capture()), 100);
+        Require(!window.IsVisible && new WindowInteropHelper(window).Handle == 0, "offscreen");
+        return new { count, parse, merge, tray };
+    }
+
     [STAThread]
     public static int Main(string[] args)
     {
@@ -181,11 +202,13 @@ internal static class Program
             var tests = Regression.Check(window);
             if (idleSeconds >= 3)
                 Require(ticks is > 0 && ticks <= 1 + idleSeconds / 60, "excess idle ticks");
+            stage = "profiles";
+            var profiles = MeasureProfiles();
             app.Shutdown();
             var summary = new
             {
                 source = typeof(App).Assembly.GetName().Version!.ToString(), coldMs, firstRenderMs,
-                idle, transfer, known, chunked, clone, validate, refresh, tests
+                idle, transfer, known, chunked, clone, validate, refresh, tests, profiles
             };
             File.WriteAllText(Path.Combine(folder, "results.json"),
                 JsonSerializer.Serialize(summary, new JsonSerializerOptions { WriteIndented = true }));
