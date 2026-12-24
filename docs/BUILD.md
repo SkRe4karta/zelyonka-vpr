@@ -37,7 +37,7 @@
 
 ```powershell
 dotnet restore Zelyonka.slnx --locked-mode
-dotnet run --project src/Zelyonka.Windows -- --demo
+dotnet build src/Zelyonka.Windows --no-restore
 ```
 
 ## Полная локальная поставка
