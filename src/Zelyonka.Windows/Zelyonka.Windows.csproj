@@ -25,12 +25,25 @@
     <ProjectReference Include="../Zelyonka.Core/Zelyonka.Core.csproj"/>
     <PackageReference Include="ZXing.Net" Version="0.16.11" />
     <PackageReference Include="FlashCap" Version="1.14.0" />
-    <Content Include="../../artifacts/cores/sing-box.exe;../../artifacts/cores/tun2proxy.dll"
-             Condition="Exists('../../artifacts/cores/sing-box.exe')" Link="cores/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true"/>
-    <Content Include="../../artifacts/cores/xray.exe;../../artifacts/cores/wintun.dll;../../artifacts/cores/zv-awg.exe;../../artifacts/cores/olcrtc.exe;../../artifacts/cores/olcrtc-linux-amd64;../../artifacts/cores/zv-telemost.exe;../../artifacts/cores/zv-telemost-linux-amd64;../../artifacts/cores/amneziawg-go;../../artifacts/cores/LICENSE*;../../artifacts/cores/NOTICE*"
-             Condition="Exists('../../artifacts/cores/xray.exe')" Link="cores/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true"/>
+    <TransportFile Include="../../artifacts/cores/sing-box.exe;../../artifacts/cores/tun2proxy.dll"
+                   Condition="Exists('../../artifacts/cores/sing-box.exe')" />
+    <TransportFile Condition="Exists('../../artifacts/cores/xray.exe')"
+                   Include="../../artifacts/cores/xray.exe;../../artifacts/cores/wintun.dll;../../artifacts/cores/zv-awg.exe;
+                            ../../artifacts/cores/olcrtc.exe;../../artifacts/cores/olcrtc-linux-amd64;../../artifacts/cores/zv-telemost.exe;
+                            ../../artifacts/cores/zv-telemost-linux-amd64;../../artifacts/cores/amneziawg-go;
+                            ../../artifacts/cores/LICENSE*;../../artifacts/cores/NOTICE*" />
+    <Content Include="@(TransportFile)" Link="cores/%(Filename)%(Extension)"
+             CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
     <Content Include="../../THIRD-PARTY.md" Link="THIRD-PARTY.md" CopyToOutputDirectory="PreserveNewest" ExcludeFromSingleFile="true"/>
     <Content Include="../../scripts/olcrtc-telemost.patch" Link="scripts/olcrtc-telemost.patch" CopyToOutputDirectory="PreserveNewest" ExcludeFromSingleFile="true"/>
     <Content Include="../../scripts/xray-awg.patch" Link="scripts/xray-awg.patch" CopyToOutputDirectory="PreserveNewest" ExcludeFromSingleFile="true"/>
   </ItemGroup>
+  <!-- The UI checks and benchmark reference the app, but don't ship their own
+       transport kit. Only the runnable desktop build needs a local copy. -->
+  <Target Name="StageLocalCores" AfterTargets="CopyFilesToOutputDirectory"
+          Condition="'@(TransportFile)' != '' and '$(PublishSingleFile)' != 'true'">
+    <Copy SourceFiles="@(TransportFile)" DestinationFolder="$(OutDir)cores" SkipUnchangedFiles="true">
+      <Output TaskParameter="CopiedFiles" ItemName="FileWrites" />
+    </Copy>
+  </Target>
 </Project>

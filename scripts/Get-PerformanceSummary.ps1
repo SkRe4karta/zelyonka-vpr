@@ -60,6 +60,15 @@ $summary = [ordered]@{
     refreshBytes = Get-PerfMedian $resultsByRun.refresh.bytesPerCall
     refreshMs = Get-PerfMedian $resultsByRun.refresh.meanMs
 }
+if ($null -ne $resultsByRun[0].profiles) {
+    $nodes = $resultsByRun[0].profiles.count
+    if ($resultsByRun.Where({ $_.profiles.count -ne $nodes }).Count) { throw 'Mixed profile workloads.' }
+    $summary.profileCount = $nodes
+    foreach ($operation in 'parse','merge','tray') {
+        $summary[$operation + 'Ms'] = Get-PerfMedian @($resultsByRun | ForEach-Object { $_.profiles.$operation.meanMs })
+        $summary[$operation + 'Bytes'] = Get-PerfMedian @($resultsByRun | ForEach-Object { $_.profiles.$operation.bytesPerCall })
+    }
+}
 if ($runs.Count -eq 1 -and $null -ne $resultsByRun[0].transfer.retainedBeforeMiB) {
     $traffic = $resultsByRun[0].transfer
     $summary.longSeconds = $traffic.duration
