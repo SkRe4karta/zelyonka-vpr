@@ -193,6 +193,7 @@ static partial class Checks
             var item = Deployed();
             StageMeeting(item);
             var cmd = ManagedService.Command(item, HostAction.ReplaceMeeting);
+            Expect(cmd.Contains(CoreKit.RtcServer100.ToLowerInvariant()) && !cmd.Contains("@RTC100@"));
             Expect(cmd.Contains(CoreKit.RtcServerRc5.ToLowerInvariant()) && !cmd.Contains("@RTCRC5@"));
             Expect(cmd.Contains(CoreKit.RtcServer019.ToLowerInvariant()) && !cmd.Contains("@RTC019@"));
             Expect(cmd.Contains(CoreKit.RtcServer018.ToLowerInvariant()) && !cmd.Contains("@RTC018@"));

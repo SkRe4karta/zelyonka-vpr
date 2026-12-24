@@ -128,6 +128,79 @@ index 56d5d65..1c8584e 100644
  	if err != nil {
  		return
  	}
+diff --git a/internal/transport/vp8channel/lane.go b/internal/transport/vp8channel/lane.go
+index 88a2dfe..f8443fc 100644
+--- a/internal/transport/vp8channel/lane.go
++++ b/internal/transport/vp8channel/lane.go
+@@ -1,3 +1,4 @@
++// Modified for zelenoglasska. Use the actual KCP segment size for pacing.
+ package vp8channel
+ 
+ // ai-generated: the whole file (issue #12: a data lane that goes quiet while
+@@ -169,6 +170,15 @@ func (l *dataLane) sendAcks(p *streamTransport, write func([]byte) bool) bool {
+ 			return false
+ 		}
+ 	}
++	// ai-generated: pack only ACKs that are already waiting. Never hold
++	// back a single ACK to fill a batch, or combine peers' queues.
++	if p.videoMTU > 0 && len(l.acks) > 0 && len(first.data) > epochHdrLen &&
++		len(first.data)+len(kcpBatchMagic)+batchLenLen <= p.videoMTU {
++		sample, pending := packSample(l.acks, first, l.ackBuf[:0], 12, p.videoMTU)
++		l.ackPending, l.ackBuf = pending, sample[:0]
++		_ = write(sample)
++		return true
++	}
+ 	if !p.canBatch(first.data) {
+ 		_ = write(first.data)
+ 		first.release()
+@@ -246,21 +256,26 @@ func (l *dataLane) resize(p *streamTransport) {
+ 	segments := p.sendWindow
+ 	rate := l.pace.rate
+ 	if l.frames.limit > 0 {
+-		frameRate := float64(l.frames.limit*kcpMTU) * float64(time.Second) / float64(p.frameInterval)
++		frameRate := float64(l.frames.limit*p.segmentSize()) * float64(time.Second) / float64(p.frameInterval)
+ 		if rate == 0 || frameRate < rate {
+ 			rate = frameRate
+ 		}
+ 	}
+ 	if rate > 0 {
+-		segments = min(max(int(rate*capQueue.Seconds())/kcpMTU, minCapWindow), segments)
++		segments = min(max(int(rate*capQueue.Seconds())/p.segmentSize(), minCapWindow), segments)
+ 	}
+ 	l.window(segments)
+ }
+ 
++// ai-generated: use the smaller Telemost MTU for rate and queue calculations.
++func (p *streamTransport) segmentSize() int {
++	return cmp.Or(p.videoMTU, kcpMTU)
++}
++
+ // fullRate is the most a data lane writes per second uncapped: a full sample
+ // every frame.
+ func (p *streamTransport) fullRate() float64 {
+-	sample := min(p.batchSize*(epochHdrLen+kcpMTU+wireCRCLen), defaultMaxPayloadSize)
++	sample := min(p.batchSize*(epochHdrLen+p.segmentSize()+wireCRCLen), defaultMaxPayloadSize)
+ 	return float64(sample) * float64(time.Second) / float64(p.frameInterval)
+ }
+ 
+@@ -272,7 +287,7 @@ func (p *streamTransport) fullRate() float64 {
+ // (olcrtc#26) measures the publisher's bucket in; this reads the same number
+ // in packets.
+ func (p *streamTransport) fullPackets() int {
+-	room := (defaultMaxPayloadSize - epochHdrLen - len(kcpBatchMagic)) / (batchLenLen + kcpMTU + wireCRCLen)
++	room := (defaultMaxPayloadSize - epochHdrLen - len(kcpBatchMagic)) / (batchLenLen + p.segmentSize() + wireCRCLen)
+ 	return max(min(p.batchSize, room), 1)
+ }
+ 
+@@ -287,7 +302,7 @@ func (l *dataLane) send(p *streamTransport, now int64, write func([]byte) bool)
+ 			l.pace.held, l.heldBack = l.pace.held || queued, queued
+ 			return false
+ 		}
+-		limit = min(max(allow/kcpMTU, 1), limit)
++		limit = min(max(allow/p.segmentSize(), 1), limit)
+ 	}
+ 	frame := l.takeFresh(now)
+ 	if frame == nil {
 diff --git a/internal/transport/vp8channel/peers.go b/internal/transport/vp8channel/peers.go
 index 1dc2de5..fa1b529 100644
 --- a/internal/transport/vp8channel/peers.go
@@ -163,12 +236,96 @@ index 1dc2de5..fa1b529 100644
  	if err != nil {
  		logger.Warnf("vp8channel: startKCP for peer control 0x%08x failed: %v", epoch, err)
  
+diff --git a/internal/transport/vp8channel/rtp_reader.go b/internal/transport/vp8channel/rtp_reader.go
+index 59a8669..cdc098a 100644
+--- a/internal/transport/vp8channel/rtp_reader.go
++++ b/internal/transport/vp8channel/rtp_reader.go
+@@ -1,3 +1,4 @@
++// Modified for zelenoglasska. Bound Telemost loss recovery latency.
+ package vp8channel
+ 
+ import (
+@@ -68,6 +69,7 @@ func seqLess(a, b uint16) bool {
+ // a live SFU). Buffering by sequence number and draining in order means only
+ // genuine loss produces a gap.
+ type reorderBuffer struct {
++	hold    time.Duration // ai-generated: shorter gap limit for self-contained Telemost frames
+ 	pkts    map[uint16]*rtp.Packet
+ 	free    []*rtp.Packet
+ 	nextSeq uint16
+@@ -78,7 +80,7 @@ type reorderBuffer struct {
+ }
+ 
+ func newReorderBuffer() *reorderBuffer {
+-	return &reorderBuffer{pkts: make(map[uint16]*rtp.Packet, reorderWindow)}
++	return &reorderBuffer{pkts: make(map[uint16]*rtp.Packet, reorderWindow), hold: reorderHold}
+ }
+ 
+ // push adds pkt and synchronously delivers packets now available in strict
+@@ -104,7 +106,7 @@ func (b *reorderBuffer) push(pkt *rtp.Packet, deliver func(*rtp.Packet)) {
+ 	// longer than reorderHold, means the head sequence is genuinely lost:
+ 	// skip forward to the oldest buffered packet.
+ 	now := time.Now()
+-	if len(b.pkts) > reorderWindow || (!b.gapSince.IsZero() && now.Sub(b.gapSince) > reorderHold) {
++	if len(b.pkts) > reorderWindow || (!b.gapSince.IsZero() && now.Sub(b.gapSince) > b.hold) {
+ 		b.skipToOldest()
+ 		b.gapSince = time.Time{}
+ 	}
+@@ -257,6 +259,21 @@ func (p *streamTransport) drainTrack(track *webrtc.TrackRemote) {
+ 	}
+ }
+ 
++// ai-generated: a complete VP8 packet does not depend on the sequence
++// position of an earlier publisher in the same Telemost video slot.
++// Header, destination and payload checks still run in handleIncomingFrame.
++func telemostFrame(pkt *rtp.Packet) []byte {
++	if !pkt.Marker || len(pkt.Payload) == 0 || pkt.Payload[0]&0x1f != 0x10 {
++		return nil
++	}
++	var header codecs.VP8Packet
++	frame, err := header.Unmarshal(pkt.Payload)
++	if err != nil || len(frame) < epochHdrLen || len(frame) > maxAssembledFrameSize {
++		return nil
++	}
++	return frame
++}
++
+ // mimeTypeRED is the RFC 2198 wrapper a track can arrive in; see
+ // common.REDPrimary.
+ const mimeTypeRED = "video/red"
+@@ -265,6 +282,11 @@ func (p *streamTransport) readVP8Track(track *webrtc.TrackRemote) {
+ 	red := strings.EqualFold(track.Codec().MimeType, mimeTypeRED)
+ 	state := p.carrier.assembler()
+ 	reorder := newReorderBuffer()
++	// ai-generated: only Telemost sends one KCP packet per video frame.
++	// Bound the delay to the following independent data and ACK frames.
++	if p.videoMTU != 0 {
++		reorder.hold = 20 * time.Millisecond
++	}
+ 	buf := make([]byte, rtpBufSize)
+ 	var rtpCount, frameCount int
+ 
+@@ -290,6 +312,14 @@ func (p *streamTransport) readVP8Track(track *webrtc.TrackRemote) {
+ 			pkt.Payload = data
+ 		}
+ 
++		// ai-generated: KCP orders and acknowledges standalone packets.
++		if p.videoMTU != 0 {
++			if frame := telemostFrame(pkt); frame != nil {
++				frameCount++
++				p.handleIncomingFrame(frame)
++				continue
++			}
++		}
+ 		// Restore sequence order before assembly so SFU reordering is not
+ 		// mistaken for loss.
+ 		reorder.push(pkt, func(ordered *rtp.Packet) {
 diff --git a/internal/transport/vp8channel/telemost_sample_test.go b/internal/transport/vp8channel/telemost_sample_test.go
 new file mode 100644
-index 0000000..0c70b0e
+index 0000000..9eee023
 --- /dev/null
 +++ b/internal/transport/vp8channel/telemost_sample_test.go
-@@ -0,0 +1,47 @@
+@@ -0,0 +1,110 @@
 +// Tests for the zelenoglasska Telemost delta frame writer.
 +package vp8channel
 +
@@ -176,6 +333,8 @@ index 0000000..0c70b0e
 +	"bytes"
 +	"testing"
 +	"time"
++
++	"github.com/pion/rtp"
 +)
 +
 +func TestTelemostVP8Frames(t *testing.T) {
@@ -203,10 +362,71 @@ index 0000000..0c70b0e
 +	}
 +}
 +
++// ai-generated: independent packets must survive an out-of-order slot
++// change, but fragment and continuation packets still need assembly.
++func TestTelemostCompletePackets(t *testing.T) {
++	h := buildEpochHeaderTo(15, 11, 42)
++	pkt := &rtp.Packet{Header: rtp.Header{Marker: true, SequenceNumber: 6000}, Payload: append([]byte{0x10}, h[:]...)}
++	for _, seq := range []uint16{6000, 100, 99} {
++		pkt.SequenceNumber = seq
++		if !bytes.Equal(telemostFrame(pkt), h[:]) {
++			t.Fatal("lost complete packet")
++		}
++	}
++	pkt.Marker = false
++	if telemostFrame(pkt) != nil {
++		t.Fatal("fragment")
++	}
++	pkt.Marker = true
++	for _, data := range [][]byte{nil, {0x10}, {0x90}, append([]byte{0}, h[:]...), append([]byte{0x11}, h[:]...)} {
++		pkt.Payload = data
++		if telemostFrame(pkt) != nil {
++			t.Fatal("bad continuation")
++		}
++	}
++}
++
++// ai-generated: coalesced ACKs must remain in one packet with the same epoch.
++func TestTelemostBoundedAcknowledgements(t *testing.T) {
++	src := make(chan *packetBuffer, 4)
++	packet := func(id uint32, n int) *packetBuffer {
++		h := buildEpochHeaderTo(15, 11, id)
++		return &packetBuffer{data: append(h[:], bytes.Repeat([]byte{9}, n)...)}
++	}
++	src <- packet(42, 24)
++	src <- packet(42, 24)
++	last := packet(42, 980)
++	src <- last
++	next := packet(43, 24)
++	src <- next
++	p := &streamTransport{videoMTU: 1040, batchSize: 1}
++	l := &dataLane{acks: src}
++	count := 0
++	write := func(b []byte) bool {
++		if len(b) > 1040 {
++			t.Fatal("oversize ACK frame")
++		}
++		splitKCPPayload(b[epochHdrLen:], func(_ []byte) { count++ })
++		return true
++	}
++	if !l.sendAcks(p, write) || count != 2 || l.ackPending != last {
++		t.Fatal("ACK size limit")
++	}
++	if !l.sendAcks(p, write) || count != 3 || l.ackPending != next {
++		t.Fatal("crossed epochs")
++	}
++	if !l.sendAcks(p, write) || count != 4 || l.ackPending != nil {
++		t.Fatal("lost pending ACK")
++	}
++	if l.sendAcks(p, write) {
++		t.Fatal("unexpected ACK")
++	}
++}
++
 +// ai-generated: keep MTU protection independent of the rate and bound the queue.
 +func TestTelemostSchedule(t *testing.T) {
 +	for _, tt := range []struct{ batch, slots, window, want int }{
-+		{1, 1, 16, 16}, {3, 3, 4096, 64}, {64, 6, 512, 64}, {256, 6, 4096, 64},
++		{1, 1, 16, 16}, {3, 3, 4096, 64}, {64, 16, 512, 224}, {256, 16, 4096, 224},
 +	} {
 +		p := &streamTransport{frameInterval: time.Second / 60, sendWindow: tt.window, data: newDataPlane(2, nil), control: newKCPPlane(2, nil)}
 +		p.scheduleTelemost(tt.batch)
@@ -217,7 +437,7 @@ index 0000000..0c70b0e
 +	}
 +}
 diff --git a/internal/transport/vp8channel/transport.go b/internal/transport/vp8channel/transport.go
-index 084f476..640159a 100644
+index 084f476..3161c3b 100644
 --- a/internal/transport/vp8channel/transport.go
 +++ b/internal/transport/vp8channel/transport.go
 @@ -1,3 +1,4 @@
@@ -250,7 +470,7 @@ index 084f476..640159a 100644
  	tr.carrier = ride
  	if ride.answersKeyframeRequests() {
  		stream.SetKeyframeRequestHandler(tr.requestKeyframe)
-@@ -569,3 +581,33 @@ func (p *streamTransport) CanSend() bool {
+@@ -569,3 +581,36 @@ func (p *streamTransport) CanSend() bool {
  func (p *streamTransport) Features() transport.Features {
  	return p.shaper.Features(transport.Features{MaxPayloadSize: defaultMaxPayloadSize, Datagram: true})
  }
@@ -277,23 +497,30 @@ index 084f476..640159a 100644
 +// the provider limiter. A 4096 segment KCP window can otherwise queue tens of
 +// seconds of data behind one busy connection before a DNS reply gets a turn.
 +func (p *streamTransport) scheduleTelemost(batch int) {
-+	const maxSlots = 6
-+	const maxOutstanding = 64
-+	p.frameInterval /= time.Duration(min(maxSlots, max(1, batch)))
++	// ai-generated: allow a faster link to fill a 230 ms bandwidth-delay
++	// product. Limit the timer to 1 kHz even on high-FPS profiles.
++	const maxSlots = 16
++	const maxOutstanding = 224
++	slots := min(maxSlots, max(1, batch))
++	p.frameInterval = max(time.Millisecond, p.frameInterval/time.Duration(slots))
 +	p.batchSize = 1
-+	p.sendWindow = min(p.sendWindow, maxOutstanding)
++	p.sendWindow = min(p.sendWindow, maxOutstanding, max(64, int(240*time.Millisecond/p.frameInterval)))
 +	p.data.sndWnd, p.control.sndWnd = p.sendWindow, p.sendWindow
 +}
 diff --git a/internal/transport/vp8channel/writer.go b/internal/transport/vp8channel/writer.go
-index 8d14deb..53abe71 100644
+index 8d14deb..1270634 100644
 --- a/internal/transport/vp8channel/writer.go
 +++ b/internal/transport/vp8channel/writer.go
-@@ -1,3 +1,4 @@
+@@ -1,6 +1,8 @@
 +// Modified for zelenoglasska. Telemost VP8 feedback and single-packet frames.
  package vp8channel
  
  import (
-@@ -86,6 +87,9 @@ func (p *streamTransport) writeLocked(data []byte, keyframe bool) bool {
++	"bytes"
+ 	"encoding/binary"
+ 	"time"
+ 
+@@ -86,6 +88,9 @@ func (p *streamTransport) writeLocked(data []byte, keyframe bool) bool {
  	// its track. The payloader copies the sample before WriteSample returns,
  	// so one buffer serves every write.
  	if p.carrier != nil && p.carrier.dress != nil {
@@ -303,7 +530,7 @@ index 8d14deb..53abe71 100644
  		p.dressBuf = p.carrier.dress(p.dressBuf, data, keyframe)
  		data = p.dressBuf
  	}
-@@ -103,6 +107,7 @@ func (p *streamTransport) writeLocked(data []byte, keyframe bool) bool {
+@@ -103,6 +108,7 @@ func (p *streamTransport) writeLocked(data []byte, keyframe bool) bool {
  		}) == nil
  	}
  	if written {
@@ -311,3 +538,25 @@ index 8d14deb..53abe71 100644
  		p.limiter.Charge(len(data))
  	}
  	return written
+@@ -387,7 +393,11 @@ func (p *streamTransport) batchSampleUpTo(
+ 	if !p.canBatch(first.data) {
+ 		return first.data, nil
+ 	}
++	return packSample(src, first, dst, limit, defaultMaxPayloadSize)
++}
+ 
++// ai-generated: reuse the existing KCP container for bounded ACK batches.
++func packSample(src <-chan *packetBuffer, first *packetBuffer, dst []byte, limit, maxSize int) ([]byte, *packetBuffer) {
+ 	sample := prepareBatchBuffer(dst, src, first.data, limit)
+ 	sample = append(sample, first.data[:epochHdrLen]...)
+ 	sample = append(sample, kcpBatchMagic[:]...)
+@@ -405,7 +415,8 @@ func (p *streamTransport) batchSampleUpTo(
+ 				continue
+ 			}
+ 			payload := frame.data[epochHdrLen:]
+-			if len(sample)+2+len(payload) > defaultMaxPayloadSize {
++			if len(sample)+batchLenLen+len(payload) > maxSize ||
++				(maxSize != defaultMaxPayloadSize && !bytes.Equal(frame.data[:epochHdrLen], sample[:epochHdrLen])) {
+ 				return sample, frame
+ 			}
+ 			sample = appendBatchPacket(sample, payload)

@@ -175,7 +175,8 @@ public static partial class RemoteHost
             throw new ClientException("Некорректный параметр установщика.");
         var script = ProvisionPlan.Resource(resource).Replace("@RTC018@", CoreKit.RtcServer018.ToLowerInvariant())
             .Replace("@RTC019@", CoreKit.RtcServer019.ToLowerInvariant())
-            .Replace("@RTCRC5@", CoreKit.RtcServerRc5.ToLowerInvariant());
+            .Replace("@RTCRC5@", CoreKit.RtcServerRc5.ToLowerInvariant())
+            .Replace("@RTC100@", CoreKit.RtcServer100.ToLowerInvariant());
         if (resource is "check.sh" or "install.sh")
             script = script.Replace("@NFT_PROBE@", ProvisionPlan.Resource("ingress-target.sh").TrimEnd());
         if (resource == "manage.sh")
