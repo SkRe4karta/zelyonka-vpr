@@ -63,7 +63,8 @@ try {
         }
     }
     Copy-Item -LiteralPath 'docs/licenses/SSH.NET.txt','docs/licenses/YamlDotNet.txt' -Destination $notices
-    Copy-Item -LiteralPath 'README.md' -Destination $folder
+    # Ship the offline guide. The repository landing page links to screenshots and source files.
+    Copy-Item -LiteralPath 'docs/START.md' -Destination (Join-Path $folder 'README.md')
     foreach ($pattern in 'microsoft.netcore.app.runtime*LICENSE*','microsoft.windowsdesktop.app.runtime*LICENSE*','BouncyCastle*LICENSE*','Microsoft.Extensions.Logging*LICENSE*') {
         if (!(Get-ChildItem -LiteralPath $notices -File -Filter $pattern)) { throw "Missing $pattern" }
     }

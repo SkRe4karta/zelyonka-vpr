@@ -25,7 +25,7 @@ $hashes = [Collections.Generic.SortedDictionary[string,string]]::new([StringComp
 $names = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
 function Get-Digest([string]$Path) { (Get-FileHash -LiteralPath $Path -Algorithm SHA256).Hash }
 function Add-Checked([string]$Source,[string]$Relative,[string]$Digest) {
-    if ($Relative -cnotmatch '^(?:zelenoglasska\.exe|(?:README|THIRD-PARTY|CHANGELOG|RELEASE_NOTES|TEST_REPORT|PROTOCOLS_REPORT|PERFORMANCE_REPORT|COMMITS)\.md|scripts/(?:xray-awg|olcrtc-telemost)\.patch|licenses/[a-zA-Z0-9._-]+\.(?:txt|TXT|md)|licenses/microsoft.windowsdesktop.app.runtime.win-x64-LICENSE|cores/(?:LICENSE(?:-(?:Wintun|Telemost|olcRTC|tun2proxy|sing-box|amneziawg-go))?|NOTICE-(?:olcRTC|Go\.txt)|xray\.exe|sing-box\.exe|tun2proxy\.dll|zv-awg\.exe|olcrtc\.exe|wintun\.dll|zv-telemost\.exe|(?:olcrtc-linux-amd64|zv-telemost-linux-amd64|amneziawg-go)\.br))$' -or
+    if ($Relative -cnotmatch '^(?:zelenoglasska\.exe|(?:README|THIRD-PARTY|CHANGELOG)\.md|scripts/(?:xray-awg|olcrtc-telemost)\.patch|licenses/[a-zA-Z0-9._-]+\.(?:txt|TXT|md)|licenses/microsoft.windowsdesktop.app.runtime.win-x64-LICENSE|cores/(?:LICENSE(?:-(?:Wintun|Telemost|olcRTC|tun2proxy|sing-box|amneziawg-go))?|NOTICE-(?:olcRTC|Go\.txt)|xray\.exe|sing-box\.exe|tun2proxy\.dll|zv-awg\.exe|olcrtc\.exe|wintun\.dll|zv-telemost\.exe|(?:olcrtc-linux-amd64|zv-telemost-linux-amd64|amneziawg-go)\.br))$' -or
         $Relative.Contains('..') -or !$names.Add($Relative)) { throw "Unexpected or duplicate entry $Relative" }
     $sourceFile = Get-Item -LiteralPath $Source
     if ($sourceFile.LinkType -or $sourceFile.PSIsContainer -or $sourceFile.Length -eq 0 -or
@@ -53,7 +53,6 @@ function Confirm-Tree([string]$Directory) {
 foreach ($line in Get-Content -LiteralPath (Join-Path $portable 'SHA256SUMS.txt')) {
     if ($line -cnotmatch '^([0-9a-f]{64})  (\S+)$') { throw 'Invalid portable manifest' }
     $key=$Matches[2]; $digest=$Matches[1]
-    if ($key -eq 'README.md') { continue }
     Add-Checked (Join-Path $portable $key) $key $digest
 }
 . "$PSScriptRoot/ServerImages.ps1"
@@ -64,10 +63,9 @@ foreach ($name in $pins.Keys) {
     } elseif ($hashes["cores/$name"] -cne $pins[$name].Hash) { throw "Mismatched or missing $name" }
 }
 if ($hashes.Keys.Where({$_ -like 'cores/*' -and $_ -notmatch 'cores/(LICENSE|NOTICE)'}).Count -ne 10) { throw 'Incomplete cores' }
-foreach ($doc in 'README.md','CHANGELOG.md','RELEASE_NOTES.md','TEST_REPORT.md','docs/PROTOCOLS_REPORT.md','docs/PERFORMANCE_REPORT.md','COMMITS.md') {
-    $source = Join-Path $repo $doc
-    Add-Checked $source ([IO.Path]::GetFileName($doc)) (Get-Digest $source)
-}
+# The verified portable README is the offline guide. Keep historical reports on GitHub.
+$changes = Join-Path $repo 'CHANGELOG.md'
+Add-Checked $changes 'CHANGELOG.md' (Get-Digest $changes)
 $info = [Diagnostics.FileVersionInfo]::GetVersionInfo("$stage/$exe")
 if ($info.ProductName -cne 'zelenoglasska' -or $info.FileVersion -cne "$v.0" -or $info.ProductVersion.Split('+')[0] -cne $display) {
     throw 'Wrong application metadata'
