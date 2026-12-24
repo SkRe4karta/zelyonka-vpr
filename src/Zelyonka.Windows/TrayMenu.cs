@@ -107,21 +107,28 @@ internal sealed partial class MainWindow
             Go(p.Tab);
         }
 
-        IEnumerable<TrayAction> Servers(Profile[] profiles)
+        bool favoritesFirst = Pref.ShowFavoritesFirst;
+        IEnumerable<TrayAction> Servers(IEnumerable<Profile> source)
         {
-            if (profiles.Length == 0)
+            var profiles = OrderedProfiles(source, managedFirst: true, favoritesFirst);
+            if (profiles.Count == 0)
                 return [new("Нет профилей", "info", Enabled: false)];
 
-            // Materialise only the selected page, including for large remote feeds.
             const int pageSize = 20;
-            if (profiles.Length > pageSize)
-                return profiles.Chunk(pageSize).Select((group, i) => new TrayAction(
-                    $"{i * pageSize + 1}–{i * pageSize + group.Length}", "folder",
-                    Chosen: group.Any(p => p.Id == selected?.Id), Children: () => Servers(group)));
-
-            return profiles.Select(p => new TrayAction(
+            IEnumerable<TrayAction> Page(int start) => profiles.Skip(start).Take(pageSize).Select(p => new TrayAction(
                 (p.Managed ? "VPS  ·  " : p.Favorite ? "★  " : "") + TrayLabel(Friendly(p), p.TypeLabel),
                 TabIcons[p.Tab], () => Change(() => Choose(p)), Chosen: p.Id == selected?.Id));
+            if (profiles.Count <= pageSize) return Page(0);
+
+            // Each folder captures an offset, not a copy of the profile group.
+            int active = profiles.FindIndex(p => p.Id == selected?.Id);
+            return Enumerable.Range(0, (profiles.Count + pageSize - 1) / pageSize).Select(i =>
+            {
+                int start = i * pageSize;
+                int end = Math.Min(start + pageSize, profiles.Count);
+                return new TrayAction($"{start + 1}–{end}", "folder",
+                    Chosen: active >= start && active < end, Children: () => Page(start));
+            });
         }
 
         var power = state.Busy
@@ -136,13 +143,14 @@ internal sealed partial class MainWindow
                 Enabled: canEdit, Children: () => Enumerable.Range(0, ProtocolCount).Select(i => new TrayAction(TabNames[i],
                     TabIcons[i], () => Change(() => Go(i), reveal: CurrentProfile(i) == null), Chosen: index == i)))
         };
-        var all = snapshot.Profiles.Where(p => !p.Archived && p.Tab == index && VisibleProfile(p))
-            .OrderByDescending(p => p.Managed).ThenByDescending(p => Pref.ShowFavoritesFirst && p.Favorite).ToArray();
+        // Opening the overview needs only an availability check. Materialise
+        // the chosen subscription or tunnel type when its submenu opens.
+        var all = snapshot.Profiles.Where(p => !p.Archived && p.Tab == index && VisibleProfile(p));
+        IEnumerable<Profile> SourceProfiles(Guid? id) => all.Where(p => p.SubscriptionId == id);
         if (index == 0)
         {
-            var groups = all.ToLookup(p => p.SubscriptionId);
             TrayAction Source(string title, Guid? id) => new(title, id == null ? "file" : "link",
-                Chosen: selected?.SubscriptionId == id, Children: () => Servers(groups[id].ToArray()));
+                Chosen: selected?.SubscriptionId == id, Children: () => Servers(SourceProfiles(id)));
             IEnumerable<TrayAction> Sources()
             {
                 foreach (var source in snapshot.Subscriptions.OrderByDescending(s => s.Favorite))
@@ -150,17 +158,17 @@ internal sealed partial class MainWindow
                 yield return Source("Конфигурации", null);
             }
             actions.Add(new("Подписка Xray", "link", Enabled: canEdit, Children: Sources));
-            all = groups[selected?.SubscriptionId].ToArray();
         }
 
+        var current = index == 0 ? SourceProfiles(selected?.SubscriptionId) : all;
         IEnumerable<TrayAction> ServerGroups()
         {
-            if (index != 1) return Servers(all);
+            if (index != 1) return Servers(current);
             return new[] { Engine.AmneziaWG, Engine.WireGuard }.Select(kind => new TrayAction(
                 kind == Engine.WireGuard ? "WireGuard" : "AmneziaWG", kind == Engine.WireGuard ? "wg" : "awg",
-                Chosen: selected?.Engine == kind, Children: () => Servers(all.Where(p => p.Engine == kind).ToArray())));
+                Chosen: selected?.Engine == kind, Children: () => Servers(all.Where(p => p.Engine == kind))));
         }
-        actions.Add(new("Сменить сервер", "node", Enabled: canEdit && all.Length != 0, Children: ServerGroups));
+        actions.Add(new("Сменить сервер", "node", Enabled: canEdit && current.Any(), Children: ServerGroups));
         if (selected is { Engine: not Engine.OlcRtc })
             actions.Add(new((state.Busy ? "Следующий режим  ·  " : "Режим  ·  ") + ConnectionLabel(selected), "monitor",
                 () => Change(() => PickTunnel(selected), reveal: true, configure: true), canConfigure));

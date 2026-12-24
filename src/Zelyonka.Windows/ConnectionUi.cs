@@ -184,7 +184,7 @@ internal sealed partial class MainWindow
     // per-second polling is needed when the dashboard cannot be seen.
     private void SchedulePulse()
     {
-        bool live = IsVisible && WindowState != WindowState.Minimized &&
+        bool live = counters != null && IsVisible && WindowState != WindowState.Minimized &&
             session.Status.Stage == ConnectionStage.Running;
         int seconds = live ? 1 : Data.Subscriptions.Any(source => source.AutoUpdate) ? 15 : 60;
         var interval = TimeSpan.FromSeconds(seconds);

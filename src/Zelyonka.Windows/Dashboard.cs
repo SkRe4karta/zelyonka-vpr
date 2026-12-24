@@ -281,10 +281,29 @@ internal sealed partial class MainWindow
     private Engine? wireFilter;
     private Guid? wireAnchor;
 
+    // At most four priorities. Preserve feed order within each one without
+    // sorting thousands of otherwise equivalent rows for the list and tray.
+    private static List<Profile> OrderedProfiles(IEnumerable<Profile> profiles, bool managedFirst, bool favoritesFirst)
+    {
+        List<Profile>?[] groups = new List<Profile>?[4];
+        foreach (var profile in profiles)
+        {
+            int priority = (managedFirst && profile.Managed ? 2 : 0) + (favoritesFirst && profile.Favorite ? 1 : 0);
+            (groups[priority] ??= []).Add(profile);
+        }
+        List<Profile>? ordered = null;
+        for (int i = groups.Length - 1; i >= 0; i--)
+        {
+            if (groups[i] is not { } group) continue;
+            if (ordered == null) ordered = group;
+            else ordered.AddRange(group);
+        }
+        return ordered ?? [];
+    }
+
     private List<Profile> ProfilesOnTab(int index) =>
-        Data.Profiles.Where(p => p.Tab == index && !p.Archived && VisibleProfile(p))
-            .OrderByDescending(p => index == 1 && p.Managed)
-            .ThenByDescending(p => Pref.ShowFavoritesFirst && p.Favorite).ToList();
+        OrderedProfiles(Data.Profiles.Where(p => p.Tab == index && !p.Archived && VisibleProfile(p)),
+            index == 1, Pref.ShowFavoritesFirst);
 
     // Both the list and the batch commands use this filter BEFORE paging.
     // On the compact home screen it is the displayed profile's source that is visible.
@@ -336,10 +355,10 @@ internal sealed partial class MainWindow
                 sourceAnchor = active;
             }
             var selector = new Border();
+            var feeds = Data.Subscriptions.OrderByDescending(s => s.Favorite).ToArray();
+            var totals = all.CountBy(p => p.SubscriptionId ?? Guid.Empty).ToDictionary();
             void Sources()
             {
-                var feeds = Data.Subscriptions.OrderByDescending(s => s.Favorite).ToArray();
-                var totals = all.GroupBy(p => p.SubscriptionId ?? Guid.Empty).ToDictionary(g => g.Key, g => g.Count());
                 var row = H();
                 var sources = new ScrollViewer
                 {
@@ -441,10 +460,13 @@ internal sealed partial class MainWindow
         void Filter(string query, bool scrollToSelected = false)
         {
             profileSearch[index] = query;
+            ShowPage(FilteredProfiles(index, all), scrollToSelected);
+        }
+        void ShowPage(List<Profile> matches, bool scrollToSelected = false)
+        {
             list.Children.Clear();
             pager.Child = null;
             viewport.ScrollToTop();
-            var matches = FilteredProfiles(index, all);
             count.Child = Badge(matches.Count.ToString(), "Muted", "Soft");
             count.ShowIf(Wide && index != 0);
             if (matches.Count == 0)
@@ -490,7 +512,7 @@ internal sealed partial class MainWindow
             page = Math.Clamp(page, 0, lastPage);
             if (lastPage > 0)
             {
-                void Move(int to) { page = to; Filter(query); }
+                void Move(int to) { page = to; ShowPage(matches); }
                 var previous = IconButton("back", "Предыдущая страница", () => Move(page - 1));
                 var next = IconButton("next", "Следующая страница", () => Move(page + 1));
                 previous.IsEnabled = page > 0;

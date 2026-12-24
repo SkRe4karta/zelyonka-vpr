@@ -468,6 +468,9 @@ internal sealed partial class MainWindow : Window
         var draft = firstImport;
         firstImport = null;
         body.Child = pages.Count > 0 ? pages.Peek()() : tab == 3 ? SettingsView() : Dashboard(tab);
+        // Navigating away from the active dashboard removes its live counters.
+        // Restore the fast interval immediately when returning to the session.
+        if (pulse.IsEnabled) SchedulePulse();
         // Theme and layout rebuilds keep an unsaved import only in the same editor.
         if (draft is { } before && firstImport is { } after && before.Engine == after.Engine)
             after.Input.Text = before.Input.Text;

@@ -133,10 +133,15 @@ internal sealed partial class MainWindow
         }
 
         FrameworkElement? panel = null;
-        panel = TrayOverview(model, Select, closed.Token, Current, out var tick);
+        Action? tick = null;
+        panel = TrayOverview(model, Select, closed.Token, Current, out tick);
         void Draw()
         {
-            if (!path.TryPeek(out var page)) view.Child = panel;
+            if (!path.TryPeek(out var page))
+            {
+                view.Child = panel;
+                tick?.Invoke();
+            }
             else
             {
                 var caption = Btn(Between(Txt(page.Title, 13.5, "Ink", true), Gap(1),
@@ -168,10 +173,9 @@ internal sealed partial class MainWindow
         timer.Tick += (_, _) =>
         {
             if (!Current()) { if (!closing) popup.Close(); return; }
-            tick();
+            if (path.Count == 0) tick();
         };
         Draw();
-        tick();
         popup.Show();
         if (closing) return;
         Position();
@@ -248,11 +252,9 @@ internal sealed partial class MainWindow
         void RefreshLatency()
         {
             if (testing || profile == null) return;
-            latency.Text = "Измерить";
-            if (measurements.TryGetValue((profile.Id, true), out var value) &&
-                value.Revision == ProbeRevision(profile) && Environment.TickCount64 - value.At < 300_000 &&
-                !value.Result.Skipped)
-                latency.Text = value.Result.Label;
+            latency.Text = measurements.TryGetValue((profile.Id, true), out var value) &&
+                !value.Result.Skipped && Environment.TickCount64 - value.At < ProbeLifetimeMs &&
+                value.Revision == ProbeRevision(profile) ? value.Result.Label : "Измерить";
         }
         async void Probe()
         {

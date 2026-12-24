@@ -310,7 +310,21 @@ internal sealed partial class MainWindow
             Expect("tray exposes sources and routes without clipboard imports", labels.Contains("Подписка Xray") &&
                 labels.Contains("Маршрутизация") && !labels.Any(s => s?.Contains("буфер") == true));
         }
-        var trayPanel = app.TrayOverview(app.CaptureTray(), _ => { }, CancellationToken.None, () => true, out var tick);
+        var traySnapshot = app.CaptureTray();
+        var traySources = traySnapshot.Actions.Single(a => a.Glyph == "link").Children!().ToList();
+        var trayPages = traySnapshot.Actions.Single(a => a.Glyph == "node").Children!().ToList();
+        Expect("tray materializes the chosen Xray source and keeps all 2049 standalone profiles in order",
+            traySources.Count == 2 && traySources[0].Children!().Single().Title == app.Friendly(checkedProfile) &&
+            traySources[1].Chosen && trayPages.Count == 103 && trayPages[0].Chosen &&
+            trayPages[0].Children!().First().Chosen && trayPages[1].Children!().First().Title == "Node 0020" &&
+            trayPages[^1].Children!().Count() == 9 && trayPages[^1].Children!().Last().Title == "Node 2048");
+        Profile[] priorities = [new(), new() { Favorite = true }, new() { Managed = true },
+            new() { Favorite = true, Managed = true }, new() { Favorite = true }];
+        Expect("managed and favorite ordering is stable with either preference disabled",
+            OrderedProfiles(priorities, true, true).SequenceEqual([priorities[3], priorities[2], priorities[1], priorities[4], priorities[0]]) &&
+            OrderedProfiles(priorities, true, false).SequenceEqual([priorities[2], priorities[3], priorities[0], priorities[1], priorities[4]]) &&
+            OrderedProfiles(priorities, false, false).SequenceEqual(priorities));
+        var trayPanel = app.TrayOverview(traySnapshot, _ => { }, CancellationToken.None, () => true, out var tick);
         tick();
         Expect("tray overview with separate adapter rates",
             trayPanel != null && new TraySample("tun", 2000, 5096, 3048).Rate(new TraySample("tun", 1000, 1000, 1000)) == (4096L, 2048L) &&
