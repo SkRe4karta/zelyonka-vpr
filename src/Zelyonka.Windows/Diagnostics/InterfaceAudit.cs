@@ -147,17 +147,44 @@ internal sealed partial class MainWindow
         app.Go(3);
         app.OpenSettings(5);
         Click("Приложения и домены");
+        ComboBox DomainPicker() => Find<ComboBox>(v => AutomationProperties.GetName(v) == "Набор доменов");
+        TextBox DomainInput(string action) => Find<TextBox>(v => AutomationProperties.GetName(v) == "Домены " + action);
         Expect("independent app and domain lists are off for older policies",
             Find<ComboBox>(v => AutomationProperties.GetName(v) == "Приложения · режим").SelectedIndex == 0 &&
-            Find<ComboBox>(v => AutomationProperties.GetName(v) == "Домены · режим").SelectedIndex == 0);
-        Click("Список доменов");
-        Find<TextBox>(v => AutomationProperties.GetName(v) == "Доменные имена").Text = "sample.example.org";
-        Find<TextBox>(v => AutomationProperties.GetName(v) == "Название списка").Text = "Мой список";
+            DomainPicker().SelectedIndex == 0);
+        Click("Создать набор");
+        Find<TextBox>(v => AutomationProperties.GetName(v) == "Название набора").Text = "Мой набор";
+        DomainInput("Proxy").Text = "sample.example.org";
+        Click("Direct");
+        DomainInput("Direct").Text = "direct.example.net";
+        Click("Block");
+        DomainInput("Block").Text = "DIRECT.EXAMPLE.NET";
         Click("Готово");
-        Expect("domain list is staged", app.Data.DomainLists.Count == 0);
-        Click("Список доменов");
-        Expect("domain list reopens", Find<TextBox>(v => AutomationProperties.GetName(v) == "Название списка").Text == "Мой список");
+        Expect("a cross-section duplicate leaves the editor and draft intact",
+            Find<TextBlock>(v => v.Text.Contains("Direct и Block")).Text.Contains("direct.example.net"));
+        DomainInput("Block").Text = "ads.example.net";
+        Click("Proxy");
+        Expect("switching tabs preserves all entries", DomainInput("Proxy").Text == "sample.example.org");
+        Click("Готово");
+        Expect("domain set is staged", app.Data.DomainLists.Count == 0 && DomainPicker().SelectedIndex == 1);
+        Click("Открыть Block");
+        Expect("summary reopens the requested domain section", DomainInput("Block").Text == "ads.example.net");
+        Expect("delete confirmation stays hidden until requested",
+            !Walk<TextBlock>(app.modal).Any(v => v.Text.StartsWith("Удалить набор при", StringComparison.Ordinal)));
+        DomainInput("Block").Text = "discard.example.org";
         Click("Отмена");
+        DomainPicker().SelectedIndex = 0;
+        DomainPicker().SelectedIndex = 1;
+        Click("Изменить набор");
+        Expect("named domain set reopens", Find<TextBox>(v => AutomationProperties.GetName(v) == "Название набора").Text == "Мой набор");
+        Click("Создать копию набора");
+        Click("Готово");
+        Expect("copy is selected independently", DomainPicker().SelectedIndex == 2);
+        Click("Изменить набор");
+        Click("Удалить набор");
+        Click("Удалить");
+        Expect("deleted copy unbinds without losing original", DomainPicker().SelectedIndex == 0 && DomainPicker().Items.Count == 2);
+        DomainPicker().SelectedIndex = 1;
         Click("Добавить правило");
         Find<TextBox>(v => v.AcceptsReturn).Text = "*.example.org\napi.example.net";
         Click("Готово");
@@ -166,8 +193,9 @@ internal sealed partial class MainWindow
         Click("Применить");
         Expect("multiple routes, priority and approval", app.Data.Rules.Mode == TrafficMode.Except &&
             app.Data.Rules.Items.Count == 2 && app.Data.Rules.Items[0].Value == "api.example.net");
-        Expect("persistent domain list binding", app.Data.DomainLists.Single().Name == "Мой список" &&
-            app.Data.Rules.DomainListId == app.Data.DomainLists.Single().Id);
+        Expect("persistent domain set and cancel preserve every group", app.Data.DomainLists.Single().Name == "Мой набор" &&
+            app.Data.Rules.DomainListId == app.Data.DomainLists.Single().Id &&
+            app.Data.Rules.Groups is { Direct: ["direct.example.net"], Block: ["ads.example.net"], Proxy: ["sample.example.org"] });
         app.Go(1);
         app.AddProfile(1);
         Click("Вставить текст");

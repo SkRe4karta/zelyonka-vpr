@@ -18,14 +18,24 @@ internal sealed partial class MainWindow
         yield return ("import", false, false, 0, w => w.AddProfile(0));
         yield return ("proxy", false, true, 3, w => w.Push(w.ProxySettings));
         yield return ("quick-tun", true, true, 1, w => w.PickTunnel(w.Data.Pick(1)!));
-        yield return ("split-lists", true, true, 0, w =>
+        void DomainExample(MainWindow w, bool edit)
         {
             w.Data.Rules.ApplicationMode = SplitListMode.Only;
             w.Data.Rules.Applications = [@"C:\Apps\Browser.exe"];
-            w.Data.Rules.DomainMode = SplitListMode.Except;
-            w.Data.Rules.Domains = ["example.org"];
+            var library = new DomainLibrary(w.Data);
+            var draft = w.Data.Copy(w.Data.Rules);
+            library.SaveGroups(draft, null, "Работа", new()
+            {
+                Direct = ["example.org", "office.example.net"], Block = ["ads.example.org"],
+                Proxy = ["work.example.org", "docs.example.net", "chat.example.net"]
+            });
+            library.Publish(w.Data, null, draft);
             w.OpenRules();
-        });
+            if (edit) w.EditDomainSet(draft, library, null, library.Find(draft.DomainListId), () => { }, 2);
+        }
+        yield return ("split-lists", true, true, 0, w => DomainExample(w, false));
+        yield return ("domain-set", true, true, 0, w => DomainExample(w, true));
+        yield return ("compact-domains", false, false, 0, w => DomainExample(w, true));
         yield return ("compact-feed", false, true, 0, w =>
         {
             var source = w.PreviewSubscription();

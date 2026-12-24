@@ -93,7 +93,7 @@ internal static partial class Program
         yield return Connection("stopping", ConnectionStage.Stopping, "Отключение");
         yield return Connection("setup", ConnectionStage.Idle, "Отключено", pending: true);
         foreach (var scene in MainWindow.Scenes())
-            if (scene.Name is "compact-feed" or "xray-source" or "split-lists" or "new-wire" or "routes" or "member"
+            if (scene.Name is "compact-feed" or "xray-source" or "split-lists" or "domain-set" or "new-wire" or "routes" or "member"
                 or "dns" or "telemost" or "meeting" or "xhttp" or "peers" or "profile" or "proxy" or "long-rules" or "import"
                 || scene.Name.StartsWith("section-", StringComparison.Ordinal) || scene.Name.StartsWith("compact-", StringComparison.Ordinal))
                 yield return new(scene.Name, scene.Wide ? 700 : 408, 536, scene.Tab,

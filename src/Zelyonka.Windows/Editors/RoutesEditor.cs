@@ -186,7 +186,7 @@ internal sealed partial class MainWindow
             Gap(12), Field("Защита при обрыве", guard).MarginOf(0, 0, 0, 5), fallback,
             Gap(14), Line(), Gap(6), Between(Caption("Расширенные правила"), count),
             Detail("Проверяются до списков, сверху вниз. Первое совпадение определяет маршрут.").MarginOf(0, 0, 0, 10),
-            Field("Режим расширенных правил", mode, "«Весь трафик через VPN» приостанавливает только прямые правила ниже. Когда оба списка выключены, этот режим также задаёт маршрут по умолчанию."),
+            Field("Режим расширенных правил", mode, "«Весь трафик через VPN» приостанавливает прямые правила ниже. Если списки не задают маршрут для остального трафика, используется этот режим."),
             search, navigation, rules, footerNavigation, Gap(7), add);
         var form = V(active, active == null ? null : Gap(9), warning == null ? null : Note(warning, "info", "Warn", "WarnTint").MarginOf(0, 0, 0, 11),
             inherit, group, Gap(12),
@@ -243,8 +243,8 @@ internal sealed partial class MainWindow
             bool bypass = direct > 0 || policy.Default == PathChoice.Direct || policy.OnFailure == FailPolicy.Off;
             if (!inherited && (shared != 0 || bypass))
             {
-                Confirm(shared != 0 ? "Изменить общий список?" : "Проверить прямой выход",
-                    (shared == 0 ? "" : $"Список обновится и в других наборах правил ({shared}). Для каждого сохранится его режим.\n\n") +
+                Confirm(shared != 0 ? "Изменить общий набор?" : "Проверить прямой выход",
+                    (shared == 0 ? "" : $"Другие привязки к изменённым наборам — {shared}. В них тоже обновятся домены и маршруты.\n\n") +
                     explanation.Text + "\nПрямых правил — " + direct + ".\n" + fallback.Text +
                     (individual ? "" : "\nПрофилей с общим набором — " + Data.Profiles.Count(p => VisibleProfile(p) && p.CustomRules == null) + "."), "Применить", Yes);
             }
