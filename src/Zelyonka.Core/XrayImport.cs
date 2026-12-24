@@ -102,13 +102,13 @@ public static partial class XrayImport
         var result = new ImportResult();
         Dictionary<string, Profile>? seen = null;
         int count = 0;
-        void Node(Func<Profile> make)
+        void Node<T>(T entry, Func<T, Profile> make)
         {
             if (++count > 2048)
                 throw new ClientException("Допускается до 2048 узлов в подписке.");
             try
             {
-                var profile = make();
+                var profile = make(entry);
                 if (result.Profiles.Count == 0)
                 {
                     // The vault validates one canonical outbound at a time.
@@ -129,6 +129,26 @@ public static partial class XrayImport
                 result.Warn($"Узел {count}. Проверьте формат и обязательные поля.");
             }
         }
+        // Keep the summary cache local to this parse. Happ links can append
+        // proposals between JSON entries, so include those in original order.
+        List<string>? summaries = null;
+        void AddProposal(JsonObject cfg)
+        {
+            if (result.Proposals.Count >= 8 || cfg["routing"] is not JsonObject && cfg["dns"] == null)
+                return;
+            var proposal = ReadProposal(cfg);
+            if (result.Proposals.Count > 0)
+            {
+                summaries ??= new(8);
+                while (summaries.Count < result.Proposals.Count)
+                    summaries.Add(result.Proposals[summaries.Count].Summary());
+                string summary = proposal.Summary();
+                if (summaries.Contains(summary)) return;
+                summaries.Add(summary);
+            }
+            result.Proposals.Add(proposal);
+        }
+
         try
         {
             bool yaml = raw[0] is not ('{' or '[') && Yaml(raw);
@@ -141,7 +161,7 @@ public static partial class XrayImport
                     if (item is JsonValue v && v.TryGetValue<string>(out string? share))
                     {
                         if (FeedRouting.Read(share, result)) continue;
-                        Node(() => FromUri(share));
+                        Node(share, FromUri);
                         continue;
                     }
                     if (item is not JsonObject cfg)
@@ -151,7 +171,7 @@ public static partial class XrayImport
                     if (cfg["proxies"] is JsonArray proxies)
                     {
                         foreach (var node in proxies.OfType<JsonObject>())
-                            Node(() => CompatibleNode(node, true));
+                            Node(node, static n => CompatibleNode(n, true));
                         if (cfg["rules"] != null || cfg["dns"] != null || cfg["proxy-groups"] != null)
                             result.Warn("Группы, DNS и правила Clash/Mihomo пропущены. Проверьте собственные правила.");
                     }
@@ -159,7 +179,7 @@ public static partial class XrayImport
                     {
                         bool sing = outs.OfType<JsonObject>().Any(x => x["type"] != null && x["protocol"] == null);
                         if (!sing)
-                            ReadProposal(cfg, result);
+                            AddProposal(cfg);
                         else if (cfg["route"] != null || cfg["dns"] != null)
                             result.Warn("Маршруты и DNS sing-box пропущены. Проверьте собственные правила.");
                         if (cfg["inbounds"] != null || cfg["api"] != null || cfg["log"] != null)
@@ -172,33 +192,35 @@ public static partial class XrayImport
                             {
                                 if (Str(outbound, "type") is "selector" or "urltest" or "direct" or "block" or "dns")
                                     continue;
-                                Node(() => CompatibleNode(outbound, false));
+                                Node(outbound, static n => CompatibleNode(n, false));
                             }
                             else
-                                Node(() => FromJson(outbound, Str(cfg, "remarks", Str(cfg, "name"))));
+                                Node((outbound, cfg), static n => FromJson(n.outbound, Str(n.cfg, "remarks", Str(n.cfg, "name"))));
                         }
                     }
                     else if (cfg["servers"] is JsonArray servers && cfg["protocol"] == null)
                     {
                         foreach (var server in servers.OfType<JsonObject>())
-                            Node(() => Sip008(server));
+                            Node(server, Sip008);
                     }
                     else if (cfg["type"] != null && cfg["server"] != null)
-                        Node(() => CompatibleNode(cfg, cfg["server_port"] == null));
+                        Node(cfg, static n => CompatibleNode(n, n["server_port"] == null));
                     else if (cfg["server_port"] != null)
-                        Node(() => Sip008(cfg));
+                        Node(cfg, Sip008);
                     else
-                        Node(() => FromJson(cfg, Str(cfg, "remarks")));
+                        Node(cfg, static n => FromJson(n, Str(n, "remarks")));
                 }
             }
             else
             {
-                foreach (var line in raw.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                var lines = raw.AsSpan();
+                foreach (var range in lines.SplitAny("\r\n"))
                 {
-                    if (FeedRouting.Read(line, result)) continue;
-                    if (line.StartsWith('#'))
-                        continue;
-                    Node(() => FromUri(line));
+                    var trimmed = lines[range].Trim();
+                    if (trimmed.IsEmpty) continue;
+                    string line = trimmed.Length == raw.Length ? raw : trimmed.ToString();
+                    if (FeedRouting.Read(line, result) || line.StartsWith('#')) continue;
+                    Node(line, FromUri);
                 }
             }
         }
@@ -213,10 +235,8 @@ public static partial class XrayImport
         return result;
     }
 
-    private static void ReadProposal(JsonObject root, ImportResult result)
+    private static PolicyProposal ReadProposal(JsonObject root)
     {
-        if (root["routing"] is not JsonObject && root["dns"] == null)
-            return;
         var proposal = new PolicyProposal();
         if (root["dns"] is JsonObject dns && dns["servers"] is JsonArray servers)
         {
@@ -232,8 +252,10 @@ public static partial class XrayImport
                 };
                 if (IPAddress.TryParse(address, out var ip) && Networks.IsPublic(ip))
                 {
-                    if (!ips.Contains(ip.ToString()) && ips.Count < 8) ips.Add(ip.ToString());
-                    else if (!ips.Contains(ip.ToString())) proposal.Unsupported++;
+                    string server = ip.ToString();
+                    if (ips.Contains(server)) continue;
+                    if (ips.Count < 8) ips.Add(server);
+                    else proposal.Unsupported++;
                     continue;
                 }
                 if (servers.Count == 1 && (n is not JsonObject obj || obj["port"] == null) &&
@@ -252,7 +274,7 @@ public static partial class XrayImport
                 }
                 proposal.Unsupported++;
             }
-            proposal.Dns = ips.Distinct().Take(8).ToArray();
+            proposal.Dns = ips.ToArray();
         }
         if (root["routing"] is JsonObject route && route["rules"] is JsonArray rules)
         {
@@ -313,8 +335,7 @@ public static partial class XrayImport
                 }
             }
         }
-        if (result.Proposals.Count < 8 && !result.Proposals.Any(p => p.Summary() == proposal.Summary()))
-            result.Proposals.Add(proposal);
+        return proposal;
     }
 
     private static Profile Sip008(JsonObject n)

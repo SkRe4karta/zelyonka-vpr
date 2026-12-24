@@ -44,6 +44,37 @@ static partial class Checks
             var stats = Subscriptions.Merge(state, source, XrayImport.Parse(Entry(2) + "\n" + Entry(3)));
             Expect(stats is { Added: 2, Archived: 2 } && state.Profiles.Where(p => !p.Archived).All(p => p.Alias.Length == 0));
         });
+        Check("A provider label repeated on just one side cannot transfer local overrides", () =>
+        {
+            string Entry(int i) => Vless.Replace("12345678", "1234567" + i);
+            string group = string.Join('\n', Entry(1), Entry(2), Entry(3));
+            foreach (bool expanding in new[] { true, false })
+            {
+                var state = new ClientState();
+                var source = new Subscription();
+                Subscriptions.Merge(state, source, XrayImport.Parse(expanding ? Entry(0) : group));
+                foreach (var old in state.Profiles) old.Alias = "Legacy";
+                var stats = Subscriptions.Merge(state, source, XrayImport.Parse(expanding ? group : Entry(0)));
+                Expect(stats.Updated == 0 && stats.Added == (expanding ? 3 : 1) && stats.Archived == (expanding ? 1 : 3));
+                Expect(state.Profiles.All(p => p.Archived == (p.Alias == "Legacy")));
+            }
+        });
+        Check("Mixed line endings preserve comments, routing links, warning positions and the node limit", () =>
+        {
+            var input = XrayImport.Parse($"# note\r    {Vless} \n\n #routing: happ://routing/off \r\nbad://node\r\t{Trojan}");
+            Expect(input.Profiles.Count == 2 && input.Proposals.Single().Disable && input.RejectedNodes == 1);
+            Expect(input.Warnings.Single().StartsWith("Узел 2.", StringComparison.Ordinal));
+            Reject(() => XrayImport.Parse(string.Join('\r', Enumerable.Repeat(Trojan, 2049))));
+        });
+        Check("Repeated Xray policies mixed with Happ keep the first eight distinct proposals in order", () =>
+        {
+            string Config(int i) => SubscriptionJson.Replace("domain:example.org", $"domain:d{i}.example.org");
+            string feed = string.Join(',', Enumerable.Range(1, 10).SelectMany(i => new[] { Config(i), Config(i) }));
+            var parsed = XrayImport.Parse($"[{Config(0)},\"happ://routing/off\",{Config(0)},{feed}]");
+            Expect(parsed.Profiles.Count == 1 && parsed.Proposals.Count == 8 && parsed.Proposals[1].Disable);
+            Expect(parsed.Proposals.Where(p => !p.Disable).Select(p => p.Items.Single().Value)
+                .SequenceEqual(Enumerable.Range(0, 7).Select(i => $"d{i}.example.org")));
+        });
         Check("Skipped nodes preserve older entries independently of visible warnings", () =>
         {
             var state = new ClientState();

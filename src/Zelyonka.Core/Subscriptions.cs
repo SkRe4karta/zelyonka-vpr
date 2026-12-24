@@ -188,37 +188,53 @@ public static class Subscriptions
         return XrayImport.Digest((profile.Name == fallback ? "" : profile.Name) + "\n" + node.ToJsonString());
     }
 
-    public static UpdateStats Merge(ClientState model, Subscription sub, ImportResult input, bool allowReplaceMissing = true, bool automatic = false)
+    private static Dictionary<Guid, Profile> MatchNodes(List<Profile> nodes, Dictionary<Guid, Profile> remaining)
     {
-        var nodes = input.Profiles.Where(p => p.Name.Contains(sub.Filter, StringComparison.OrdinalIgnoreCase)).ToList();
-        if (nodes.Count == 0)
-            throw new ClientException("После фильтрации не осталось узлов. Прежняя версия сохранена.");
-        var previous = model.Profiles.Where(p => p.SubscriptionId == sub.Id).ToList();
-        var remaining = new HashSet<Guid>(previous.Select(p => p.Id));
-        var matches = new Dictionary<Guid, Profile>();
+        if (remaining.Count == 0) return [];
+        var matches = new Dictionary<Guid, Profile>(Math.Min(remaining.Count, nodes.Count));
+        var candidates = new Dictionary<string, (Profile? Old, Profile? New)>(remaining.Count, StringComparer.Ordinal);
+
         // Reserve exact credentials for all nodes before trying weaker keys.
-        // In particular a rotated credential must not steal an unchanged
-        // neighbour's identity when two entries have the same provider label.
+        // A duplicate on either side invalidates that key for the whole pass.
         void Match(Func<Profile, string> key)
         {
             if (remaining.Count == 0 || matches.Count == nodes.Count)
                 return;
-            var old = previous.Where(x => remaining.Contains(x.Id)).ToLookup(key, StringComparer.Ordinal);
-            foreach (var group in nodes.Where(x => !matches.ContainsKey(x.Id)).ToLookup(key, StringComparer.Ordinal))
+            candidates.Clear();
+            foreach (var old in remaining.Values)
             {
-                if (group.Key.Length == 0 || group.Count() != 1)
-                    continue;
-                var existing = old[group.Key];
-                if (existing.Count() != 1)
-                    continue;
-                var matched = existing.First();
-                remaining.Remove(matched.Id);
-                matches.Add(group.First().Id, matched);
+                var id = key(old);
+                if (!string.IsNullOrEmpty(id) && !candidates.TryAdd(id, (old, null)))
+                    candidates[id] = default;
+            }
+            foreach (var node in nodes)
+            {
+                if (matches.ContainsKey(node.Id)) continue;
+                var id = key(node);
+                if (candidates.TryGetValue(id, out var pair) && pair.Old != null)
+                    candidates[id] = pair.New == null ? (pair.Old, node) : default;
+            }
+            foreach (var (old, node) in candidates.Values)
+            {
+                if (old == null || node == null) continue;
+                remaining.Remove(old.Id);
+                matches.Add(node.Id, old);
             }
         }
         Match(p => p.Payload);
         Match(p => p.SourceId);
         Match(MovedHostKey);
+        return matches;
+    }
+
+    public static UpdateStats Merge(ClientState model, Subscription sub, ImportResult input, bool allowReplaceMissing = true, bool automatic = false)
+    {
+        var nodes = sub.Filter is { Length: 0 } ? input.Profiles :
+            input.Profiles.Where(p => p.Name.Contains(sub.Filter, StringComparison.OrdinalIgnoreCase)).ToList();
+        if (nodes.Count == 0)
+            throw new ClientException("После фильтрации не осталось узлов. Прежняя версия сохранена.");
+        var remaining = model.Profiles.Where(p => p.SubscriptionId == sub.Id).ToDictionary(p => p.Id);
+        var matches = MatchNodes(nodes, remaining);
         int added = 0, updated = 0, archived = 0;
         foreach (var incoming in nodes)
         {
@@ -243,8 +259,9 @@ public static class Subscriptions
             }
         }
         if (allowReplaceMissing && input.RejectedNodes == 0)
-            foreach (var item in previous.Where(x => remaining.Contains(x.Id) && !x.Archived))
+            foreach (var item in remaining.Values)
             {
+                if (item.Archived) continue;
                 item.Archived = true;
                 archived++;
             }
@@ -273,7 +290,8 @@ public static class Subscriptions
         if (choice != null)
         {
             var current = JsonSerializer.Deserialize<List<PolicyProposal>>(source.PendingPolicy)!;
-            if (!current.Any(x => JsonSerializer.Serialize(x) == JsonSerializer.Serialize(choice)))
+            var selected = JsonSerializer.Serialize(choice);
+            if (!current.Any(x => JsonSerializer.Serialize(x) == selected))
                 throw new ClientException("Состав предложений изменился. Откройте проверку заново.");
             SubscriptionPolicy.Approve(state, source, choice, dns, routes, direct);
         }
