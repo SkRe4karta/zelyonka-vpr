@@ -1,7 +1,7 @@
 #requires -Version 7.3
 [CmdletBinding()]
 param(
-    [string]$Guard = (Join-Path $PSScriptRoot '../src/Zelyonka.Windows/WfpGuard.cs'),
+    [string]$Guard = (Join-Path $PSScriptRoot '../src/Zelyonka.Windows/Networking/WfpGuard.cs'),
     [string]$Header
 )
 $ErrorActionPreference = 'Stop'

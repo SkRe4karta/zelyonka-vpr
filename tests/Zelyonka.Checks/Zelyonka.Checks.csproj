@@ -3,14 +3,14 @@
   <ItemGroup>
     <ProjectReference Include="../../src/Zelyonka.Core/Zelyonka.Core.csproj"/>
     <!-- Compile the real filter builder without the native firewall entry points. -->
-    <Compile Include="../../src/Zelyonka.Windows/WfpGuard.cs" Link="Windows/WfpGuard.cs"/>
-    <Compile Include="../../src/Zelyonka.Windows/AdapterSlot.cs" Link="Windows/AdapterSlot.cs"/>
-    <Compile Include="../../src/Zelyonka.Windows/ExitCheck.cs" Link="Windows/ExitCheck.cs"/>
-    <Compile Include="../../src/Zelyonka.Windows/MeetingSignals.cs" Link="Windows/MeetingSignals.cs"/>
-    <Compile Include="../../src/Zelyonka.Windows/LabSignals.cs" Link="Windows/LabSignals.cs"/>
-    <Compile Include="../../src/Zelyonka.Windows/LabDns.cs" Link="Windows/LabDns.cs"/>
-    <Compile Include="../../src/Zelyonka.Windows/LabDrop.cs" Link="Windows/LabDrop.cs"/>
-    <Compile Include="../../src/Zelyonka.Windows/WfpProblem.cs" Link="Windows/WfpProblem.cs"/>
+    <Compile Include="../../src/Zelyonka.Windows/Networking/WfpGuard.cs" Link="Windows/WfpGuard.cs"/>
+    <Compile Include="../../src/Zelyonka.Windows/Networking/AdapterSlot.cs" Link="Windows/AdapterSlot.cs"/>
+    <Compile Include="../../src/Zelyonka.Windows/Networking/ExitCheck.cs" Link="Windows/ExitCheck.cs"/>
+    <Compile Include="../../src/Zelyonka.Windows/Networking/MeetingSignals.cs" Link="Windows/MeetingSignals.cs"/>
+    <Compile Include="../../src/Zelyonka.Windows/Diagnostics/LabSignals.cs" Link="Windows/LabSignals.cs"/>
+    <Compile Include="../../src/Zelyonka.Windows/Diagnostics/LabDns.cs" Link="Windows/LabDns.cs"/>
+    <Compile Include="../../src/Zelyonka.Windows/Diagnostics/LabDrop.cs" Link="Windows/LabDrop.cs"/>
+    <Compile Include="../../src/Zelyonka.Windows/Networking/WfpProblem.cs" Link="Windows/WfpProblem.cs"/>
     <Using Include="Zelyonka.Core"/>
   </ItemGroup>
 </Project>
